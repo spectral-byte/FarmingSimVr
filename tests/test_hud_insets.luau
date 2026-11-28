@@ -1416,6 +1416,20 @@ test("VrHudGroupConsoleCommandIsRegisteredOnMapLoadAndRemovedOnUnload", function
     _G.removeConsoleCommand = nil
 end)
 
+test("VrPointerConeIsDescribedAsSelectingClickPointsAndManualAttachCouplingPoints", function()
+    local registered = {}
+    _G.addConsoleCommand = function(cmd, desc, funcName) registered[cmd] = desc end
+    _G.removeConsoleCommand = function() end
+    loadMapWith(makeHud())
+    local description = registered["vrPointerCone"]
+    assert(description ~= nil, "vrPointerCone is registered")
+    assert(string.find(description, "Click Point", 1, true) ~= nil, "it names Click Points: " .. description)
+    assert(string.find(description, "Coupling Point", 1, true) ~= nil, "it names Manual Attach Coupling Points: " .. description)
+    unloadMap()
+    _G.addConsoleCommand = nil
+    _G.removeConsoleCommand = nil
+end)
+
 test("GroupMarginsDoNotMoveTheHudSafeArea", function()
     loadMapWith(makeHud())
     setGroup("map", 0.05, 0.05)

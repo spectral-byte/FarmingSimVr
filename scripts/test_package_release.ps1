@@ -81,7 +81,24 @@ function Get-ZipEntryHash([string]$zipPath, [string]$entryName) {
     } finally { $zip.Dispose() }
 }
 
+function Get-ZipEntryText([string]$zipPath, [string]$entryName) {
+    $zip = [IO.Compression.ZipFile]::OpenRead($zipPath)
+    try {
+        $reader = New-Object IO.StreamReader($zip.GetEntry($entryName).Open(), [Text.Encoding]::UTF8)
+        try { $reader.ReadToEnd() } finally { $reader.Dispose() }
+    } finally { $zip.Dispose() }
+}
+
 function Assert-True([bool]$condition, [string]$message) { if (-not $condition) { throw $message } }
+
+function Get-BundledReadme([string]$root) {
+    $packaging = Invoke-Packaging $root
+    Assert-True ($packaging.ExitCode -eq 0) "Packaging exited with $($packaging.ExitCode):`n$($packaging.Output)"
+    $version = Get-ReleaseVersion $root
+    Get-ZipEntryText (Join-Path $root "build\release\FS25_VR_v$version.zip") "README.txt"
+}
+
+function Get-PublishedVersion([string]$root) { (Get-ReleaseVersion $root) -replace '\.0$', '' }
 function Assert-Exists([string]$path, [string]$what) { Assert-True (Test-Path $path) "$what should exist: $path" }
 
 function Test-Case([string]$name, [scriptblock]$body) {
@@ -199,6 +216,97 @@ foreach ($change in "GUID", "age") {
         Assert-True ($check.ExitCode -ne 0) "The check accepted a symbols zip whose PDB has another $change than the shipped Injector."
         Assert-True ((Get-OneLine $check.Output) -match "does not belong") "The message should say the PDB does not belong to the Injector:`n$($check.Output)"
     }
+}
+
+Test-Case "The bundled README.txt names the Setup exe by its published 3-part version" {
+    param($root)
+    Assert-True ((Get-ReleaseVersion $root) -match '^\d+\.\d+\.\d+\.0$') "The test expects a modDesc version of four numbers ending in .0."
+    $readme = Get-BundledReadme $root
+    $published = Get-PublishedVersion $root
+    Assert-True ($readme.Contains("FS25_VR_v${published}_Setup.exe")) "README.txt should name FS25_VR_v${published}_Setup.exe."
+    $named = @([regex]::Matches($readme, 'FS25_VR_v[0-9.]+_Setup\.exe') | ForEach-Object { $_.Value } | Select-Object -Unique)
+    Assert-True ($named.Count -eq 1) "README.txt should name only the published Setup exe, it names: $($named -join ', ')"
+}
+
+function Get-KeyLabel([string]$keys) {
+    $labels = foreach ($key in $keys -split ' ') {
+        switch -Regex ($key) {
+            '^KEY_rctrl$' { "Right Ctrl" }
+            '^KEY_numPad(\d)$' { "NumPad $($Matches[1])" }
+            '^KEY_([a-z])$' { $Matches[1].ToUpper() }
+            default { throw "The test has no label for the key $key." }
+        }
+    }
+    $labels -join ' + '
+}
+
+$gamepadButtonLabels = @{ "BUTTON_5" = "LB"; "BUTTON_6" = "RB"; "BUTTON_9" = "Back"; "BUTTON_10" = "Start"; "BUTTON_11" = "L3" }
+
+Test-Case "The bundled README.txt lists every modDesc.xml binding by its action name, keys and gamepad button" {
+    param($root)
+    $readme = Get-BundledReadme $root
+    [xml]$modDesc = Get-Content (Join-Path $root "mods\FS25_VRCompanion\modDesc.xml") -Raw
+    $actionNames = @{}
+    foreach ($text in $modDesc.modDesc.l10n.text) {
+        if ($text.name -like "input_*") { $actionNames[$text.name.Substring(6)] = $text.en }
+    }
+    $bound = @($modDesc.modDesc.inputBinding.actionBinding)
+    Assert-True ($bound.Count -ge 6) "modDesc.xml should bind at least the six VR actions, it binds $($bound.Count)."
+    foreach ($actionBinding in $bound) {
+        $name = $actionNames[$actionBinding.action]
+        Assert-True ($null -ne $name) "modDesc.xml has no input_$($actionBinding.action) text."
+        $line = @($readme -split "`r?`n" | Where-Object { $_ -match "^- $([regex]::Escape($name)):" })
+        Assert-True ($line.Count -eq 1) "README.txt should have exactly one controls line for '$name', it has $($line.Count)."
+        foreach ($binding in $actionBinding.binding) {
+            if ($binding.device -eq "KB_MOUSE_DEFAULT") {
+                $label = Get-KeyLabel $binding.input
+                Assert-True ($line[0].Contains($label)) "The '$name' line should list the key '$label' (modDesc.xml $($binding.input)): $($line[0])"
+            } elseif ($binding.device -eq "GAMEPAD_DEFAULT") {
+                $number = $binding.input -replace '^BUTTON_', ''
+                Assert-True ($line[0] -match "Button $number\b") "The '$name' line should list Button $number (modDesc.xml $($binding.input)): $($line[0])"
+                Assert-True ($line[0].Contains($gamepadButtonLabels[$binding.input])) "The '$name' line should name the pad button $($gamepadButtonLabels[$binding.input]): $($line[0])"
+            } else {
+                throw "The test does not know the device $($binding.device)."
+            }
+        }
+    }
+    Assert-True ($readme -notmatch '\bR3\b') "README.txt should not mention R3: no VR action is bound to it."
+}
+
+Test-Case "The bundled README.txt warns against the in-engine TAA like README.md and promises no TAA fix" {
+    param($root)
+    $readme = Get-OneLine (Get-BundledReadme $root)
+    Assert-True ($readme -match "DLSS/DLAA") "README.txt should recommend DLSS/DLAA."
+    Assert-True ($readme -match "FSR3") "README.txt should recommend FSR3."
+    Assert-True ($readme -match "(?i)(don't|do not) use (the )?in-engine TAA") "README.txt should tell players not to use the in-engine TAA."
+    Assert-True ($readme -notmatch "(?i)eliminat\w* TAA") "README.txt should not claim Sequential Dual-Pass eliminates TAA double vision."
+}
+
+$savedCommands = @(
+    "vrRenderingMode", "vrDesktopMirror", "vrFovOverscan", "vrMouseConfinement", "vrHudGroup", "vrHudGroupShow",
+    "vrHudSafeArea", "vrHudDepth", "vrHudState", "vrHudLoadNotification", "vrDialogDepth", "vrMenuDistance",
+    "vrSnapTurnAngle", "vrRecenterMode", "vrSeatOffset", "vrMotionControllers", "vrVirtualGamepad", "vrWheelGrab",
+    "vrHandTools", "vrToolHand", "vrChainsawReach", "vrObjectGrab", "vrPointerCone", "vrFishCatch"
+)
+
+Test-Case "The bundled README.txt documents every saved console command and only commands the Companion Mod registers" {
+    param($root)
+    $readme = Get-BundledReadme $root
+    $source = (Get-ChildItem (Join-Path $root "mods\FS25_VRCompanion\src") -Filter "*.lua" | ForEach-Object { Get-Content $_.FullName -Raw }) -join "`n"
+    foreach ($command in $savedCommands) {
+        Assert-True ($source.Contains("name = `"$command`"")) "The Companion Mod registers no console command $command, so the test's list is stale."
+        Assert-True ($readme -match "(?m)^\s+\* $command\b") "README.txt should list the console command $command."
+    }
+    foreach ($listed in [regex]::Matches($readme, '(?m)^\s+\* (vr\w+)') | ForEach-Object { $_.Groups[1].Value }) {
+        Assert-True ($source.Contains("name = `"$listed`"")) "README.txt lists $listed, which the Companion Mod does not register."
+    }
+}
+
+Test-Case "The bundled README.txt explains the older-version warning for 1.2.0-pre.1 and earlier releases" {
+    param($root)
+    $readme = Get-OneLine (Get-BundledReadme $root)
+    Assert-True ($readme -notmatch "1\.2 or earlier") "README.txt should not say the Injector of FS25 VR 1.2 or earlier is an older version: 1.2.0 reports its release."
+    Assert-True ($readme -match "an older version.{0,40}1\.2\.0-pre\.1") "README.txt should say the older-version warning comes from 1.2.0-pre.1 or earlier releases."
 }
 
 function Invoke-Deploy([string]$root, [string]$gameDir, [string]$documentsDir) {

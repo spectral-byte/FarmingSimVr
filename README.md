@@ -25,10 +25,15 @@ Two parts work together:
 - **VR HUD** split into four groups (Map, Speedometer, Info, Controls) that you can place, scale and show or hide. It cycles Full, Streamlined and Hidden.
 - **Floating menu layer** for 2D menus, with a mouse cursor.
 - **2D view toggle** between full VR and a floating virtual screen.
-- **Snap turn** (30°, 45° or 90°) on foot and in vehicles.
-- **Desktop mirror window** that stays unscaled whatever the headset resolution.
+- **Snap turn** by any angle above 0° up to 360° (90° by default) on foot and in vehicles.
+- **Desktop Mirror Window** that stays unscaled whatever the headset resolution.
+- **Seat Offset**: lean to where you want your eyes in a cab and press *Set VR seat position*, or type the offset in metres with `vrSeatOffset`. Each in-cab camera of each vehicle model keeps its own.
 - **Virtual Hands**: a gloved hand drawn where each Motion Controller is held. The trigger curls the index finger and the grip the other three. The Pointer Ray starts at the index fingertip and runs along the finger.
-- **Hand Tools** (on foot): the pressure washer lance, the flashlight, the chainsaw, the spray can, the horse brush and the fishing rod (Highlands Fishing DLC) sit in your Tool Hand, the right Motion Controller. Switch it off with `vrHandTools off`.
+- **Hand Tools** (on foot): the pressure washer lance, the flashlight, the chainsaw, the spray can, the horse brush and the fishing rod (Highlands Fishing DLC) sit in your Tool Hand, the right Motion Controller unless you choose the left with `vrToolHand left`. Switch it off with `vrHandTools off`.
+- **Wheel Grab** (in the in-cab camera): squeeze the grip with a Virtual Hand at the Steering Wheel's rim and turn it to steer, with one hand or both. Switch it off on its own with `vrWheelGrab off`.
+- **Object Grab** (on foot, empty hands): point the Pointer Ray at an object the game lets you pick up and squeeze the grip to pick it up, hold the grip to carry it, let go to drop it, or swing and let go to throw it. Switch it off with `vrObjectGrab off`.
+- **Virtual Gamepad**: the Motion Controllers' triggers, grips, thumbsticks and buttons as an Xbox-style pad in the game, bound in the game's Controls screen. Switch it off with `vrVirtualGamepad off`.
+- **Interactive Control Click Points** (with the Interactive Control mod): the icons it places in a cab or on a vehicle's exterior are selected with the Pointer Ray and pressed with the trigger.
 - **Animated Objects** (on foot): standing in the zone around a building's door or gate, or a barrier placed on the map, point the Pointer Ray at one of its moving parts (or touch it up close) and pull the trigger: it opens, closes, or turns back while it moves.
 - **Manual Attach** (on foot, with the Manual Attach mod): standing within its reach of a tractor's hitch, point at the hitch and pull the trigger to attach or detach an Implement. Point at the PTO stub to connect or disconnect the PTO, or at a hose coupler to connect or disconnect all the hoses.
 
@@ -73,10 +78,10 @@ To disable VR, rename or delete `version.dll`.
 
 | Action | Keyboard | Gamepad |
 | :--- | :--- | :--- |
-| Recenter view | `NumPad 5` | L3 (left stick click) |
+| Recenter view | `NumPad 5` | L3 (left stick click, Button 11) |
 | Set VR seat position | `Right Ctrl + NumPad 5` | none; bind a pad input in the Controls screen |
-| Toggle 3D VR / 2D window | `Right Ctrl + V` | Back (Button 9); on the Virtual Gamepad L3 + Start |
-| Cycle HUD (Full, Streamlined, Hidden) | `Right Ctrl + H` | Button 10 |
+| Toggle 3D VR / 2D window | `Right Ctrl + V` or `NumPad 0` | Back (Button 9); on the Virtual Gamepad L3 + Start |
+| Cycle HUD (Full, Streamlined, Hidden) | `Right Ctrl + H` | Start (Button 10) |
 | Snap turn left | `NumPad 4` | LB |
 | Snap turn right | `NumPad 6` | RB |
 
@@ -92,21 +97,27 @@ Open the console with `` ` `` / `~`. Commands that take arguments print their us
 | :--- | :--- |
 | `vrRenderingMode <afr\|dualpass\|toggle>` | Switch stereo mode |
 | `vrDesktopMirror [on\|off]` | Turn the Desktop Mirror Window on or off while the headset is in use, to save on a small amount of performance. Nothing changes in the headset. It shows by itself while the headset is asleep or on the dashboard and before a savegame has loaded. Saved, on by default. No arguments reports the current state |
-| `vrMouseConfinement [on\|off]` | Keep the Mouse locked on the game window while the headset is in use and the game window has focus. Takes effect at once. It always holds in the main menu until a savegame has loaded, and again after you leave to the main menu. Saved, on by default. No arguments reports the current state |
+| `vrMouseConfinement [on\|off]` | Keep the Desk Mouse on the game picture while the headset is in use and the game window has focus. Takes effect at once. It always holds in the main menu until a savegame has loaded, and again after you leave to the main menu. Saved, on by default. No arguments reports the current state |
 | `vrFovOverscan [0-20]` | Render the picture this many percent wider than the headset needs, so the black edges that can show at the borders during head movement stay covered. Takes effect at once. Saved, 0 by default. A higher value makes the picture slightly softer. No arguments reports the current value and the field of view being rendered |
 | `vrMenuDistance [1.0-5.0]` | How far in front of you, in metres, menus and 2D Floating Window Mode are shown. The panel keeps its size, so further away it fills less of the view. A menu that is showing moves at once, and the main menu uses it too, from the moment the game starts. Saved, 1.5 by default. No arguments reports the current value |
 | `vrHudDepth [1.0-5.0]` | How far away, in metres, the HUD is in the headset. The whole HUD moves back or forward like a panel in front of you: further away it looks smaller and sits nearer the middle of the view, nearer it grows toward the corners. Raise it if the HUD feels too close or too far out at the edges. Takes effect at once. Saved, 2.5 by default. No arguments reports the current value |
-| `vrSnapTurnAngle <degrees>` | Snap turn step (default `90`) |
+| `vrSnapTurnAngle <degrees>` | Snap turn step, any angle in (0, 360] (default `90`). Saved |
 | `vrHudGroup <map\|speedometer\|info\|controls> <horizontal> <vertical> [scale]` | Place and scale a HUD group |
 | `vrHudGroupShow <group> <streamlined\|full> <on\|off>` | Choose which groups show in each HUD state |
 | `vrHudSafeArea <horizontal> <vertical>` | Keep other HUD elements (warnings, notifications, other mods) inside the lens |
+| `vrHudState <0\|1\|2>` | Set the HUD state: 0 Hidden, 1 Streamlined, 2 Full. Saved |
+| `vrHudLoadNotification <true\|false>` | Show the HUD state in a notice when a savegame loads. Saved, off by default |
+| `vrDialogDepth [0.5-5.0]` | How far back, in metres, the fish catch dialog (Highlands Fishing DLC) reads in the headset. Saved, 2.5 by default. No arguments reports the current value |
+| `vrRecenterMode [Both\|VehicleOnly\|toggle]` | What *Recenter view* resets: `Both` the vehicle camera and the VR tracking space, `VehicleOnly` the vehicle camera alone. Saved. No arguments reports the current mode |
+| `vrChainsawReach [<metres> \| default \| game]` | How far past the tip of its bar the chainsaw in your Tool Hand still finds a tree: 0 to 3 metres (`0.15` for contact-only cutting), or `default` / `game` for the game's own reach and end of cut, the default. Saved. No arguments reports the current value |
+| `vrPointerCone [degrees]` | How wide, in degrees (0.5 to 45), the cone around the Pointer Ray is inside which the nearest Interactive Control Click Point or Manual Attach Coupling Point is selected. Saved, 5 by default. No arguments reports the current value |
 | `vrSeatOffset [<forward> <up> <right> \| reset]` | Move where your head rests in the cab you are in, in metres from the vehicle's own eye point (each axis up to 0.5 either way; saved, for that vehicle model and camera). Without arguments it prints the current offset |
 | `vrMotionControllers <on\|off>` | Use Motion Controllers (default `on`, saved). `off` makes the mod ignore Motion Controller input |
 | `vrVirtualGamepad <on\|off>` | The Motion Controllers' triggers, grips, thumbsticks and buttons as an Xbox pad in the game, bound in the game's Controls screen (default `on`, saved). Appears in the highest XInput slot no real pad occupies, `off` removes it from the game, either way without a restart, and it reads neutral while `vrMotionControllers` is `off`. |
 | `vrWheelGrab <on\|off>` | Wheel Grab: steer by squeezing the grip with a hand at the Steering Wheel's rim and turning it, in the in-cab camera (default `on`, saved). `off` switches only Wheel Grab off, e.g. to rest your hands near the wheel while driving with a Wheel Peripheral |
-| `vrHandTools <on\|off>` | Hand Tools: the pressure washer lance, the flashlight, the chainsaw, the spray can, the horse brush and the fishing rod go into your Tool Hand (the right Motion Controller) and follow it, so the lance washes, the flashlight shines, the chainsaw cuts, the spray can marks, the horse brush cleans and the rod casts where the hand points it (default `on`, saved). `off` leaves every Hand Tool as the game has it, and so does `vrMotionControllers off` |
+| `vrHandTools <on\|off>` | Hand Tools: the pressure washer lance, the flashlight, the chainsaw, the spray can, the horse brush and the fishing rod go into your Tool Hand (the right Motion Controller, or the left with `vrToolHand left`) and follow it, so the lance washes, the flashlight shines, the chainsaw cuts, the spray can marks, the horse brush cleans and the rod casts where the hand points it (default `on`, saved). `off` leaves every Hand Tool as the game has it, and so does `vrMotionControllers off` |
 | `vrToolHand <left\|right>` | Hand Tools: which Motion Controller is your Tool Hand, the one that holds the Hand Tool (default `right`, saved). With `left`, the tool sits in the left Virtual Hand, the left trigger uses it (and reads as released on the pad), and the right hand is the one that points at Click Points |
-| `vrObjectGrab <on\|off>` | Object Grab: on foot with empty hands, the Pointer Hand aims what the game targets by looking (the Pointer Ray lands on an object the hands can pick up, squeezing its grip there picks the object up, and the hand carries it as you hold the grip, with the angle it had when you grabbed it (the game's rotate and level actions still turn it); letting go of the grip drops it, or throws it along the way the hand is moving if the hand is moving fast enough (default `on`, saved). The game's own mass limit, pickup distance and super strength apply and `off` leaves picking up as the game has it, and so does `vrMotionControllers off` |
+| `vrObjectGrab <on\|off>` | Object Grab: on foot with empty hands, the Pointer Hand aims what the game targets by looking (the Pointer Ray lands on an object the hands can pick up, squeezing its grip there picks the object up, and the hand carries it as you hold the grip, with the angle it had when you grabbed it (the game's rotate and level actions still turn it); letting go of the grip drops it, or throws it along the way the hand is moving if the hand is moving fast enough) (default `on`, saved). The game's own mass limit, pickup distance and super strength apply and `off` leaves picking up as the game has it, and so does `vrMotionControllers off` |
 | `vrFishCatch [ask\|sell\|release]` | What happens when you catch a fish with the fishing rod (Highlands Fishing DLC). `ask` (the default) lets the game's sell-or-release dialog show. `sell` or `release` answers it for you the moment it opens and shows a short message instead: "Sold trout for 100 $" or "Released trout" (just "Fish sold" or "Fish released" if the dialog's text is not the English one). No arguments reports the current choice. Saved |
 
 ### Motion Controller buttons
@@ -126,7 +137,7 @@ When a savegame loads, a blinking warning says the Companion Mod is one version 
 1. Download the release you want from the GitHub releases page and take both files from it.
 2. Copy `version.dll` into the game's `x64` folder and `FS25_VRCompanion.zip` into `Documents\My Games\FarmingSimulator2025\mods\` (see Manual install), replacing the old ones. Do not unzip the mod. The Installer always places both.
 
-If the warning says the Injector is **an older version**, it is from FS25 VR 1.2 or earlier, which did not report which release it was. Install `version.dll` from the same release as the mod.
+If the warning says the Injector is **an older version**, it is from FS25 VR 1.2.0-pre.1 or an earlier release, which did not report which release it was. FS25 VR 1.2.0 and later do, and the warning then names the version. Install `version.dll` from the same release as the mod.
 
 Both logs name the two versions every time a savegame loads, matching or not: the game's `log.txt` (in `Documents\My Games\FarmingSimulator2025`) and `fs25_vr.log`. Include them in a bug report.
 
