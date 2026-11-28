@@ -150,12 +150,12 @@ function Wait-GuardedProcess($process, [string]$what, [int]$timeoutSeconds = 120
     }
     $process.ExitCode
 }
-function Install-Fs25Vr($world, [string[]]$extraArgs = @()) {
+function Install-Fs25Vr($world, [string[]]$extraArgs = @(), [switch]$AskForDocuments) {
     $setupArgs = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
               "/LOG=`"$($world.Root)\setup.log`"",
               "/DIR=`"$($world.Game)`"",
-              "/FS25VR_DOCUMENTS=`"$($world.Documents)`"",
               "/FS25VR_GAMEEXE=$($world.ExeName)")
+    if (-not $AskForDocuments) { $setupArgs += "/FS25VR_DOCUMENTS=`"$($world.Documents)`"" }
     $setupArgs += $extraArgs
     if (-not $isAdmin -and $setupArgs -notcontains "/CURRENTUSER") { $setupArgs += "/CURRENTUSER" }
     Wait-GuardedProcess (Start-Process -FilePath $SetupExe -ArgumentList $setupArgs -PassThru) "Setup"
@@ -386,6 +386,22 @@ Test-Case "Uninstall removes the Injector's crash dump along with fs25_vr.log" {
     Assert-Missing $p.Dump "The Injector's crash dump (fs25_vr_crash.dmp)"
     Assert-Exists $other "A dump of another tool in the x64 folder"
     Assert-True ($null -eq (Get-UninstallEntry)) "FS25 VR is still registered in Add/Remove Programs."
+}
+
+Test-Case "Uninstall removes the diagnostic eye bitmaps and keeps other pictures in the x64 folder" {
+    param($world)
+    New-FakeGame $world
+    New-FakeDocuments $world
+    Assert-InstallSucceeds $world
+    $eyes = @("fs25_vr_eye0.bmp", "fs25_vr_eye1.bmp") | ForEach-Object { Join-Path $world.Game "x64\$_" }
+    foreach ($eye in $eyes) { [IO.File]::WriteAllBytes($eye, [byte[]](0x42, 0x4D, 1, 2, 3, 4)) }
+    $other = Join-Path $world.Game "x64\screenshot.bmp"
+    [IO.File]::WriteAllBytes($other, [byte[]](0x42, 0x4D, 1, 2))
+
+    Uninstall-Fs25Vr
+
+    foreach ($eye in $eyes) { Assert-Missing $eye "The diagnostic eye bitmap $(Split-Path $eye -Leaf)" }
+    Assert-Exists $other "A bitmap of another tool in the x64 folder"
 }
 
 Test-Case "A folder without x64\FarmingSimulator2025Game.exe is refused" {
@@ -1551,6 +1567,35 @@ Test-Case "The uninstall leaves the LocalDumps key alone when another applicatio
         Remove-CrashDumpKey $sibling
         if (-not $existedBefore) { Remove-EmptyMachineKey $localDumpsKeyPath }
     }
+} -Needs Elevated
+
+function Use-DocumentsFolder([string]$path, [scriptblock]$body) {
+    $keyPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
+    $key = Get-Item -Path $keyPath
+    $original = $key.GetValue("Personal", $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    $kind = $key.GetValueKind("Personal")
+    try {
+        Set-ItemProperty -Path $keyPath -Name "Personal" -Value $path -Type ExpandString
+        & $body
+    } finally {
+        Set-ItemProperty -Path $keyPath -Name "Personal" -Value $original -Type $kind
+    }
+}
+
+Test-Case "The player's own Documents folder is found when its path has non-ASCII characters and Setup runs elevated" {
+    param($world)
+    $world.Documents = Join-Path $world.Root ("Dokumente " + [char]0xF6 + [char]0xE9 + [char]0x20AC)
+    New-FakeGame $world
+    Set-RealGameXml $world "2560" "1440" "fullscreen"
+    $p = Get-GamePaths $world
+
+    Use-DocumentsFolder $world.Documents {
+        $exit = Install-Fs25Vr $world @("/FS25VR_RESOLUTION=4000x2500") -AskForDocuments
+        Assert-True ($exit -eq 0) "Setup exited with $exit."
+    }
+
+    Assert-Exists $p.ModZip "The Companion Mod zip in the non-ASCII Documents folder"
+    Assert-SameBytes $p.GameXml (Get-GameXmlBytes (New-RealGameXml "4000" "2500" "windowed")) "game.xml in the non-ASCII Documents folder"
 } -Needs Elevated
 
 if ($isAdmin -and -not $localDumpsExistedAtStart) { try { Remove-EmptyMachineKey $localDumpsKeyPath } catch { Write-Warning "Cleanup of the LocalDumps key failed: $_" } }
