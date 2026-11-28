@@ -30,6 +30,10 @@ jobs:
           scripts/check_comments.ps1
           scripts/test_check_comments.ps1
 
+      - name: Check the Virtual Hand rigs
+        shell: pwsh
+        run: scripts/check_virtual_hand_rig.ps1 -Quiet -Curl
+
       - name: Set up MSVC developer environment
         shell: pwsh
         run: scripts/enter_msvc_env.ps1

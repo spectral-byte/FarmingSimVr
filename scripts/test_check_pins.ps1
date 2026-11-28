@@ -114,6 +114,12 @@ try {
         Assert-Rejected (Invoke-PinCheck $root) @("actions/download-artifact", "release.yml", "version")
     }
 
+    Test-Case "an Action referenced by commit with an empty trailing comment fails" {
+        $root = New-ScratchRepo
+        Edit-File (Join-Path $root $buildAndTest) '(?<=actions/cache@[0-9a-f]{40} #)[ \t]*v6' ''
+        Assert-Rejected (Invoke-PinCheck $root) @("actions/cache", "build-and-test.yml", "version")
+    }
+
     Test-Case "an Inno Setup install without a version fails" {
         $root = New-ScratchRepo
         Edit-File (Join-Path $root $buildAndTest) 'choco \w+ innosetup[^\r\n]*' 'choco install innosetup -y --no-progress'

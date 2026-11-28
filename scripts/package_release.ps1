@@ -13,7 +13,7 @@ Write-Host "Packaging FS25 VR Release..."
 & (Join-Path $PSScriptRoot "check_build_config.ps1") (Join-Path $repoRoot "build")
 
 if (-not (Test-Path $builtDll)) {
-    Write-Error "build\version.dll not found. Build project first (ninja -C build injector)."
+    Write-Error "build\version.dll not found. Build project first (cmake --preset local, then cmake --build build --target injector)."
 }
 
 if (-not (Test-Path $builtPdb)) {
@@ -85,6 +85,9 @@ Write-Host "[Package] Staged LICENSE"
 Push-Location $companionDir
 try {
     tar.exe -a -cf "$bundleDir\mods\FS25_VRCompanion.zip" modDesc.xml icon_vr.png src/*.lua models/* -C $repoRoot LICENSE
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "tar.exe failed to create $bundleDir\mods\FS25_VRCompanion.zip (exit code $LASTEXITCODE)."
+    }
     Copy-Item "$bundleDir\mods\FS25_VRCompanion.zip" "$releaseDir\FS25_VRCompanion.zip" -Force
     Write-Host "[Package] Packaged FS25_VRCompanion.zip"
 } finally {
@@ -295,6 +298,9 @@ $zipBundle = Join-Path $releaseDir "$bundleName.zip"
 Push-Location $bundleDir
 try {
     tar.exe -a -cf $zipBundle x64/version.dll mods/FS25_VRCompanion.zip README.txt LICENSE THIRD_PARTY_NOTICES.txt
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "tar.exe failed to create $zipBundle (exit code $LASTEXITCODE)."
+    }
     Write-Host "[Package] Created $zipBundle"
 } finally {
     Pop-Location
