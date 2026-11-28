@@ -327,12 +327,12 @@ end
 function VRCompanion:consoleCommandSetSnapTurnAngle(angleStr)
     local curDeg = self:getSnapTurnAngleDegrees()
     if angleStr == nil or angleStr == "" or string.lower(tostring(angleStr)) == "status" then
-        return string.format("Current VR snap turn angle: %.1f deg. Usage: vrSnapTurnAngle <degrees> (any angle in (0, 360], e.g. 30, 45, 90, 180)", curDeg)
+        return string.format("Current VR snap turn angle: %.1f deg. Usage: vrSnapTurnAngle <degrees> (any angle above 0 up to 360 degrees, e.g. 30, 45, 90, 180)", curDeg)
     end
 
     local deg = VRCompanion.parseFiniteNumber(angleStr)
     if deg == nil or deg <= 0 or deg > 360 then
-        return string.format("Usage: vrSnapTurnAngle <degrees> (valid: (0, 360], e.g. 30, 45, 90, 180, current: %.1f deg)", curDeg)
+        return string.format("Usage: vrSnapTurnAngle <degrees> (valid: any angle above 0 up to 360 degrees, e.g. 30, 45, 90, 180, current: %.1f deg)", curDeg)
     end
 
     self:setSnapTurnAngle(deg, true, true)

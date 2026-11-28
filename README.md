@@ -13,7 +13,7 @@ A VR mod for **Farming Simulator 25** (Direct3D 12). It works with any OpenXR ru
 Two parts work together:
 
 - **`version.dll`** is the Injector, placed in the game folder. The game loads it at startup. It hooks the swapchain through the system's `dxgi.dll`, runs the OpenXR session, and shares head poses with the game through the `VRBridge` table.
-- **`FS25_VRCompanion.zip`** is a Luau mod that runs inside the game. It reads `VRBridge` and drives the cameras, HUD, snap turn and view toggles.
+- **`FS25_VRCompanion.zip`** is a Luau mod that runs inside the game. It reads `VRBridge` and drives the cameras, HUD, Snap Turn and view toggles.
 
 ## Features
 
@@ -25,7 +25,7 @@ Two parts work together:
 - **VR HUD** split into four groups (Map, Speedometer, Info, Controls) that you can place, scale and show or hide. It cycles Full, Streamlined and Hidden.
 - **Floating menu layer** for 2D menus, with a mouse cursor.
 - **2D view toggle** between full VR and a floating virtual screen.
-- **Snap turn** by any angle above 0° up to 360° (90° by default) on foot and in vehicles.
+- **Snap Turn** by any angle above 0 up to 360 degrees (90 by default) on foot and in vehicles.
 - **Desktop Mirror Window** that stays unscaled whatever the headset resolution.
 - **Seat Offset**: lean to where you want your eyes in a cab and press *Set VR seat position*, or type the offset in metres with `vrSeatOffset`. Each in-cab camera of each vehicle model keeps its own.
 - **Virtual Hands**: a gloved hand drawn where each Motion Controller is held. The trigger curls the index finger and the grip the other three. The Pointer Ray starts at the index fingertip and runs along the finger.
@@ -82,8 +82,8 @@ To disable VR, rename or delete `version.dll`.
 | Set VR seat position | `Right Ctrl + NumPad 5` | none; bind a pad input in the Controls screen |
 | Toggle 3D VR / 2D window | `Right Ctrl + V` or `NumPad 0` | Back (Button 9); on the Virtual Gamepad L3 + Start |
 | Cycle HUD (Full, Streamlined, Hidden) | `Right Ctrl + H` | Start (Button 10) |
-| Snap turn left | `NumPad 4` | LB |
-| Snap turn right | `NumPad 6` | RB |
+| Snap Turn left | `NumPad 4` | LB |
+| Snap Turn right | `NumPad 6` | RB |
 
 You can rebind these in the in-game Controls menu under **FS25 VR**.
 
@@ -101,7 +101,7 @@ Open the console with `` ` `` / `~`. Commands that take arguments print their us
 | `vrFovOverscan [0-20]` | Render the picture this many percent wider than the headset needs, so the black edges that can show at the borders during head movement stay covered. Takes effect at once. Saved, 0 by default. A higher value makes the picture slightly softer. No arguments reports the current value and the field of view being rendered |
 | `vrMenuDistance [1.0-5.0]` | How far in front of you, in metres, menus and 2D Floating Window Mode are shown. The panel keeps its size, so further away it fills less of the view. A menu that is showing moves at once, and the main menu uses it too, from the moment the game starts. Saved, 1.5 by default. No arguments reports the current value |
 | `vrHudDepth [1.0-5.0]` | How far away, in metres, the HUD is in the headset. The whole HUD moves back or forward like a panel in front of you: further away it looks smaller and sits nearer the middle of the view, nearer it grows toward the corners. Raise it if the HUD feels too close or too far out at the edges. Takes effect at once. Saved, 2.5 by default. No arguments reports the current value |
-| `vrSnapTurnAngle <degrees>` | Snap turn step, any angle in (0, 360] (default `90`). Saved |
+| `vrSnapTurnAngle <degrees>` | Snap Turn step, any angle above 0 up to 360 degrees (default `90`). Saved |
 | `vrHudGroup <map\|speedometer\|info\|controls> <horizontal> <vertical> [scale]` | Place and scale a HUD group |
 | `vrHudGroupShow <group> <streamlined\|full> <on\|off>` | Choose which groups show in each HUD state |
 | `vrHudSafeArea <horizontal> <vertical>` | Keep other HUD elements (warnings, notifications, other mods) inside the lens |
@@ -122,7 +122,7 @@ Open the console with `` ` `` / `~`. Commands that take arguments print their us
 
 ### Motion Controller buttons
 
-The Motion Controllers' buttons, triggers, grips and thumbsticks reach the game as the Virtual Gamepad, an Xbox-style pad (`vrVirtualGamepad`, on by default). Bind it in the game's Controls screen like any gamepad, for any game action and for the VR actions (Snap turn, Recenter view, Cycle HUD, Toggle 3D VR / 2D window). Each control on each hand is its own pad input, so each one can be bound to any action you like.
+The Motion Controllers' buttons, triggers, grips and thumbsticks reach the game as the Virtual Gamepad, an Xbox-style pad (`vrVirtualGamepad`, on by default). Bind it in the game's Controls screen like any gamepad, for any game action and for the VR actions (Snap Turn, Recenter view, Cycle HUD, Toggle 3D VR / 2D window). Each control on each hand is its own pad input, so each one can be bound to any action you like.
 
 ## Troubleshooting
 
