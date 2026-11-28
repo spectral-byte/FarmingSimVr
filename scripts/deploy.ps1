@@ -1,5 +1,6 @@
 param(
-    [string]$GameDir = "C:\Program Files (x86)\Steam\steamapps\common\Farming Simulator 25"
+    [string]$GameDir = "C:\Program Files (x86)\Steam\steamapps\common\Farming Simulator 25",
+    [string]$DocumentsDir = [Environment]::GetFolderPath("MyDocuments")
 )
 
 $ErrorActionPreference = "Stop"
@@ -7,17 +8,52 @@ $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $builtDll = Join-Path $repoRoot "build\version.dll"
 $gameX64Dir = Join-Path $GameDir "x64"
-$documentsDir = [Environment]::GetFolderPath("MyDocuments")
-$modsDir = Join-Path $documentsDir "My Games\FarmingSimulator2025\mods"
+$myGamesDir = Join-Path $DocumentsDir "My Games\FarmingSimulator2025"
+
+function Get-ModsDirectory([string]$myGamesDir) {
+    $default = Join-Path $myGamesDir "mods"
+    $settingsPath = Join-Path $myGamesDir "gameSettings.xml"
+    if (-not (Test-Path -LiteralPath $settingsPath -PathType Leaf)) { return $default }
+    try {
+        [xml]$settings = Get-Content -LiteralPath $settingsPath -Raw
+    } catch {
+        Write-Warning "Could not read $settingsPath ($($_.Exception.Message)); using $default."
+        return $default
+    }
+    $node = $settings.SelectSingleNode("//modsDirectoryOverride")
+    if (-not $node -or $node.GetAttribute("active").Trim() -ne "true") { return $default }
+    $directory = $node.GetAttribute("directory").Trim().Replace("/", "\")
+    if (-not $directory) { return $default }
+    if ($directory.Length -gt 3) { $directory = $directory.TrimEnd("\") }
+    Write-Host "[Deploy] The mods directory override is active; deploying the Companion Mod to $directory"
+    $directory
+}
+
+if (-not (Test-Path -LiteralPath $builtDll -PathType Leaf)) {
+    Write-Error "build\version.dll not found. Build project first (cmake --build build --target injector)."
+}
+if (-not (Test-Path -LiteralPath $GameDir -PathType Container)) {
+    Write-Error "The game folder $GameDir does not exist. Pass the Farming Simulator 25 install folder with -GameDir."
+}
+if (-not (Test-Path -LiteralPath $gameX64Dir -PathType Container)) {
+    Write-Error "$GameDir has no x64 folder, so it is not a Farming Simulator 25 install. Pass the install folder with -GameDir."
+}
+if (-not (Test-Path -LiteralPath $myGamesDir -PathType Container)) {
+    Write-Error "$myGamesDir does not exist. Start Farming Simulator 25 once so it creates its user folder, or pass -DocumentsDir."
+}
+$modsDir = Get-ModsDirectory $myGamesDir
+if (-not (Test-Path -LiteralPath $modsDir -PathType Container)) {
+    try {
+        New-Item -ItemType Directory -Path $modsDir -Force | Out-Null
+    } catch {
+        Write-Error "Could not create the mods folder $modsDir ($($_.Exception.Message))."
+    }
+}
 
 Write-Host "Deploying FS25 VR artifacts..."
 
-if (Test-Path $builtDll) {
-    Copy-Item $builtDll (Join-Path $gameX64Dir "version.dll") -Force
-    Write-Host "[Deploy] Deployed version.dll to $gameX64Dir"
-} else {
-    Write-Error "build\version.dll not found. Build project first (cmake --build build --target injector)."
-}
+Copy-Item $builtDll (Join-Path $gameX64Dir "version.dll") -Force
+Write-Host "[Deploy] Deployed version.dll to $gameX64Dir"
 
 $oldInjector = Join-Path $gameX64Dir "dxgi.dll"
 if ((Test-Path $oldInjector) -and ([Diagnostics.FileVersionInfo]::GetVersionInfo($oldInjector).ProductName -eq "FS25 VR")) {
@@ -36,6 +72,10 @@ $destZip = Join-Path $modsDir "FS25_VRCompanion.zip"
 Push-Location $companionDir
 try {
     tar.exe -a -cf $destZip modDesc.xml icon_vr.png src/*.lua models/*
+    if ($LASTEXITCODE -ne 0) {
+        Remove-Item -LiteralPath $destZip -Force -ErrorAction SilentlyContinue
+        Write-Error "tar.exe failed to create $destZip (exit code $LASTEXITCODE)."
+    }
     Write-Host "[Deploy] Packaged and deployed FS25_VRCompanion.zip to $modsDir"
 } finally {
     Pop-Location
