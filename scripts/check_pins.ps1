@@ -13,7 +13,7 @@ function Get-RelativePath([string]$path) {
 function Split-Comment([string]$line, [string]$marker) {
     $index = $line.IndexOf($marker)
     if ($index -lt 0) { return @($line, "") }
-    @($line.Substring(0, $index), $line.Substring($index + 1).Trim())
+    @($line.Substring(0, $index), $line.Substring($index + $marker.Length).Trim())
 }
 
 function Get-CMakeFiles([string]$dir) {

@@ -8,7 +8,7 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $buildDir = Join-Path $repoRoot "build"
 foreach ($file in "version.dll", "version.pdb", "CMakeCache.txt") {
     if (-not (Test-Path (Join-Path $buildDir $file))) {
-        Write-Error "build\$file not found. Build the Injector first (cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo; cmake --build build --target injector)."
+        Write-Error "build\$file not found. Build the Injector first (cmake --preset local; cmake --build build --target injector)."
     }
 }
 
@@ -17,9 +17,11 @@ $failures = New-Object System.Collections.Generic.List[string]
 function New-ScratchRepo {
     $root = Join-Path ([IO.Path]::GetTempPath()) ("fs25vr-package-test-" + [Guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Path "$root\build" -Force | Out-Null
-    foreach ($dir in "scripts", "installer", "mods") {
+    foreach ($dir in "scripts", "mods") {
         Copy-Item (Join-Path $repoRoot $dir) (Join-Path $root $dir) -Recurse
     }
+    New-Item -ItemType Directory -Path "$root\installer" -Force | Out-Null
+    Copy-Item (Join-Path $repoRoot "installer\*.iss") "$root\installer"
     Copy-Item (Join-Path $repoRoot "LICENSE") $root
     foreach ($file in "version.dll", "version.pdb", "CMakeCache.txt") {
         Copy-Item (Join-Path $buildDir $file) "$root\build\$file"
@@ -31,12 +33,12 @@ function Remove-ScratchRepo([string]$root) {
     if ($root -and (Test-Path $root)) { Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
-function Invoke-ScratchScript([string]$root, [string]$script) {
+function Invoke-ScratchScript([string]$root, [string]$script, [string[]]$arguments = @()) {
     $out = Join-Path $root "$script.out.txt"
     $err = Join-Path $root "$script.err.txt"
     $shell = (Get-Process -Id $PID).Path
     $process = Start-Process -FilePath $shell -PassThru -Wait -NoNewWindow `
-        -ArgumentList @("-NoProfile", "-NonInteractive", "-File", "`"$root\scripts\$script.ps1`"") `
+        -ArgumentList (@("-NoProfile", "-NonInteractive", "-File", "`"$root\scripts\$script.ps1`"") + $arguments) `
         -RedirectStandardOutput $out -RedirectStandardError $err
     [pscustomobject]@{
         ExitCode = $process.ExitCode
@@ -197,6 +199,112 @@ foreach ($change in "GUID", "age") {
         Assert-True ($check.ExitCode -ne 0) "The check accepted a symbols zip whose PDB has another $change than the shipped Injector."
         Assert-True ((Get-OneLine $check.Output) -match "does not belong") "The message should say the PDB does not belong to the Injector:`n$($check.Output)"
     }
+}
+
+function Invoke-Deploy([string]$root, [string]$gameDir, [string]$documentsDir) {
+    Invoke-ScratchScript $root "deploy" @("-GameDir", "`"$gameDir`"", "-DocumentsDir", "`"$documentsDir`"")
+}
+
+function New-DeployTarget([string]$root) {
+    $gameDir = Join-Path $root "target\game"
+    $documentsDir = Join-Path $root "target\documents"
+    New-Item -ItemType Directory -Path "$gameDir\x64" -Force | Out-Null
+    New-Item -ItemType Directory -Path "$documentsDir\My Games\FarmingSimulator2025" -Force | Out-Null
+    [pscustomobject]@{
+        GameDir      = $gameDir
+        DocumentsDir = $documentsDir
+        GameSettings = "$documentsDir\My Games\FarmingSimulator2025\gameSettings.xml"
+        DefaultMods  = "$documentsDir\My Games\FarmingSimulator2025\mods"
+    }
+}
+
+function Set-ModsDirectoryOverride([string]$gameSettingsPath, [string]$active, [string]$directory) {
+    Set-Content -Path $gameSettingsPath -Encoding utf8 -Value "<?xml version=`"1.0`" encoding=`"utf-8`" standalone=`"no`"?>`r`n<gameSettings>`r`n    <modsDirectoryOverride active=`"$active`" directory=`"$directory`"/>`r`n</gameSettings>"
+}
+
+function Remove-CompanionIcon([string]$root) {
+    Remove-Item (Join-Path $root "mods\FS25_VRCompanion\icon_vr.png")
+}
+
+Test-Case "Packaging fails when tar cannot archive the Companion Mod and leaves no release zip" {
+    param($root)
+    Remove-CompanionIcon $root
+    $result = Invoke-Packaging $root
+    Assert-True ($result.ExitCode -ne 0) "Packaging succeeded although tar could not archive the Companion Mod:`n$($result.Output)"
+    Assert-True ((Get-OneLine $result.Output) -match "tar") "The message should say tar failed:`n$($result.Output)"
+    $produced = @(Get-ChildItem (Join-Path $root "build\release") -File -Filter "FS25_VR*" -ErrorAction SilentlyContinue)
+    Assert-True ($produced.Count -eq 0) "Nothing should be published, but found: $($produced.Name -join ', ')"
+}
+
+Test-Case "Deploy installs the Injector and the Companion Mod into the default mods folder" {
+    param($root)
+    $target = New-DeployTarget $root
+    $result = Invoke-Deploy $root $target.GameDir $target.DocumentsDir
+    Assert-True ($result.ExitCode -eq 0) "Deploy exited with $($result.ExitCode):`n$($result.Output)"
+    Assert-Exists "$($target.GameDir)\x64\version.dll" "The deployed Injector"
+    Assert-Exists "$($target.DefaultMods)\FS25_VRCompanion.zip" "The deployed Companion Mod"
+}
+
+Test-Case "Deploy honors an active modsDirectoryOverride and leaves the default mods folder alone" {
+    param($root)
+    $target = New-DeployTarget $root
+    $override = Join-Path $root "target\elsewhere\mods"
+    Set-ModsDirectoryOverride $target.GameSettings "true" ($override -replace "\\", "/")
+    $result = Invoke-Deploy $root $target.GameDir $target.DocumentsDir
+    Assert-True ($result.ExitCode -eq 0) "Deploy exited with $($result.ExitCode):`n$($result.Output)"
+    Assert-Exists "$override\FS25_VRCompanion.zip" "The Companion Mod in the override folder"
+    Assert-True (-not (Test-Path "$($target.DefaultMods)\FS25_VRCompanion.zip")) "The default mods folder should not get the Companion Mod while the override is active."
+}
+
+Test-Case "Deploy ignores an inactive modsDirectoryOverride" {
+    param($root)
+    $target = New-DeployTarget $root
+    $override = Join-Path $root "target\elsewhere\mods"
+    Set-ModsDirectoryOverride $target.GameSettings "false" ($override -replace "\\", "/")
+    $result = Invoke-Deploy $root $target.GameDir $target.DocumentsDir
+    Assert-True ($result.ExitCode -eq 0) "Deploy exited with $($result.ExitCode):`n$($result.Output)"
+    Assert-Exists "$($target.DefaultMods)\FS25_VRCompanion.zip" "The Companion Mod in the default mods folder"
+    Assert-True (-not (Test-Path "$override\FS25_VRCompanion.zip")) "The inactive override folder should not get the Companion Mod."
+}
+
+Test-Case "Deploy without a game folder says which folder is missing and deploys nothing" {
+    param($root)
+    $target = New-DeployTarget $root
+    $missing = Join-Path $root "target\no-such-game"
+    $result = Invoke-Deploy $root $missing $target.DocumentsDir
+    Assert-True ($result.ExitCode -ne 0) "Deploy succeeded without a game folder:`n$($result.Output)"
+    Assert-True ((Get-OneLine $result.Output).Contains("no-such-game")) "The message should name the missing game folder:`n$($result.Output)"
+    Assert-True (-not (Test-Path "$($target.DefaultMods)\FS25_VRCompanion.zip")) "Nothing should be deployed."
+}
+
+Test-Case "Deploy without the game's x64 folder says so and deploys nothing" {
+    param($root)
+    $target = New-DeployTarget $root
+    Remove-Item "$($target.GameDir)\x64"
+    $result = Invoke-Deploy $root $target.GameDir $target.DocumentsDir
+    Assert-True ($result.ExitCode -ne 0) "Deploy succeeded without the x64 folder:`n$($result.Output)"
+    Assert-True ($result.Output.Contains("x64")) "The message should name the missing x64 folder:`n$($result.Output)"
+    Assert-True (-not (Test-Path "$($target.DefaultMods)\FS25_VRCompanion.zip")) "Nothing should be deployed."
+}
+
+Test-Case "Deploy without the FS25 user folder says so and deploys nothing" {
+    param($root)
+    $target = New-DeployTarget $root
+    Remove-Item "$($target.DocumentsDir)\My Games" -Recurse
+    $result = Invoke-Deploy $root $target.GameDir $target.DocumentsDir
+    Assert-True ($result.ExitCode -ne 0) "Deploy succeeded without the FS25 user folder:`n$($result.Output)"
+    Assert-True ($result.Output.Contains("FarmingSimulator2025")) "The message should name the missing FS25 user folder:`n$($result.Output)"
+    Assert-True (-not (Test-Path "$($target.GameDir)\x64\version.dll")) "Nothing should be deployed."
+}
+
+Test-Case "Deploy fails when tar cannot archive the Companion Mod" {
+    param($root)
+    $target = New-DeployTarget $root
+    Remove-CompanionIcon $root
+    $result = Invoke-Deploy $root $target.GameDir $target.DocumentsDir
+    Assert-True ($result.ExitCode -ne 0) "Deploy succeeded although tar could not archive the Companion Mod:`n$($result.Output)"
+    Assert-True ((Get-OneLine $result.Output) -match "tar") "The message should say tar failed:`n$($result.Output)"
+    Assert-True ($result.Output -notmatch "Packaged and deployed") "Deploy must not report success:`n$($result.Output)"
 }
 
 if ($failures.Count -gt 0) {
