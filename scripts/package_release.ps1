@@ -29,6 +29,7 @@ $version = $modDesc.modDesc.version
 if ([string]::IsNullOrWhiteSpace($version)) {
     Write-Error "No <version> element found in $modDescPath."
 }
+$publishedVersion = $version -replace '\.0$', ''
 $bundleName = "FS25_VR_v$version"
 $bundleDir = Join-Path $releaseDir $bundleName
 
@@ -99,7 +100,7 @@ $readmeContent = @"
 
 RECOMMENDED: USE THE INSTALLER
 --------------------------------------------------------------------------------
-Run FS25_VR_v${version}_Setup.exe (published next to this zip on the GitHub Release).
+Run FS25_VR_v${publishedVersion}_Setup.exe (published next to this zip on the GitHub Release).
 It finds your Farming Simulator 25 folder (Steam, Epic Games or GIANTS) and
 pre-selects it; if there are several you pick one, and if none is found you
 browse to the folder that contains x64\FarmingSimulator2025Game.exe. It places the
@@ -110,7 +111,7 @@ Close the game first.
   enter your headset's per-eye width and height (640 to 8192). The Installer sets
   the game to windowed mode at that size and keeps a copy of your game.xml as
   game.xml.fs25vr-backup. Launch the game once first if there is no game.xml yet.
-- Silent install: FS25_VR_v${version}_Setup.exe /VERYSILENT /DIR="<game folder>"
+- Silent install: FS25_VR_v${publishedVersion}_Setup.exe /VERYSILENT /DIR="<game folder>"
   Add /FS25VR_RESOLUTION=WxH (for example /FS25VR_RESOLUTION=4000x2500) to set the
   Render Resolution without the wizard page. An invalid value fails the install.
   If game.xml can't be edited (for example it is read-only), FS25 VR stays
@@ -167,36 +168,67 @@ MANUAL INSTALLATION INSTRUCTIONS
 
 CONTROLS & KEYBINDINGS
 --------------------------------------------------------------------------------
-- Recenter VR View:               NumPad 5             or  Gamepad R3 (Right Stick Click / Button 11)
-- Toggle VR View Mode (3D / 2D):  Right Ctrl + V or 0  or  Gamepad L3 (Left Stick Click / Button 9)
-- Toggle VR HUD Mode:             Right Ctrl + H       or  Gamepad Button 10
-- VR Snap Turn Left:              NumPad 4             or  Gamepad LB (Left Bumper / Button 5)
-- VR Snap Turn Right:             NumPad 6             or  Gamepad RB (Right Bumper / Button 6)
+- Recenter VR View:        NumPad 5  or  Gamepad L3 (Left Stick Click / Button 11)
+- Set VR Seat Position:    Right Ctrl + NumPad 5  (no gamepad binding; bind one in the Controls screen)
+- Toggle VR View Mode:     Right Ctrl + V or NumPad 0  or  Gamepad Back (Button 9)   (switches 3D VR and 2D window)
+- Toggle VR HUD Mode:      Right Ctrl + H  or  Gamepad Start (Button 10)
+- VR Snap Turn Left:       NumPad 4  or  Gamepad LB (Left Bumper / Button 5)
+- VR Snap Turn Right:      NumPad 6  or  Gamepad RB (Right Bumper / Button 6)
 
 
 PERFORMANCE & SETTINGS
 --------------------------------------------------------------------------------
 - Sequential Dual-Pass (SDP):
-  Default high-fidelity mode. Clamps right-eye simulation delta to 0, completely
-  eliminating TAA double vision and DLSS ghosting. Recommended for RTX 3080/4080/4090.
+  Default mode. Renders both eyes each frame and suits high-end GPUs.
 
 - Alternate Frame Rendering (AFR):
   Alternates eye rendering per frame. Lightweight for midrange GPUs.
 
-- In-Game Console Commands (press ~ to open console):
+- Upscaling and anti-aliasing:
+  DLSS/DLAA and FSR3 work in both modes, with a separate history for each eye.
+  Do not use the in-engine TAA: it ghosts in VR.
+
+- In-Game Console Commands (press ~ to open console). Commands that take
+  arguments print their usage and current values when run without any. All of
+  these are saved:
   * vrRenderingMode <afr|dualpass|toggle>
-  * vrDesktopMirror [on|off]             (turn the Desktop Mirror Window on or off; saved, on by default, untested with frame generation)
-  * vrFovOverscan [0-20]                 (widen the field of view the eyes are rendered with, in percent, to hide black edges during head movement; saved, 0 by default)
-  * vrMouseConfinement [on|off]          (keep the Desk Mouse on the game picture while the headset is in use; saved, on by default)
+  * vrDesktopMirror [on|off]             (turn the Desktop Mirror Window on or off; on by default, untested with frame generation)
+  * vrFovOverscan [0-20]                 (widen the field of view the eyes are rendered with, in percent, to hide black edges during head movement; 0 by default)
+  * vrMouseConfinement [on|off]          (keep the Desk Mouse on the game picture while the headset is in use; on by default)
   * vrHudGroup <map|speedometer|info|controls> <horizontal> <vertical> [scale]
                                          (defaults: speedometer 0.30 0.20 0.82, map 0.30 0.22 0.82,
                                           info 0.30 0.30 0.82, controls 0.30 0.30 0.82)
+  * vrHudGroupShow <map|speedometer|info|controls> <streamlined|full> <on|off>
+                                         (which HUD groups show in the Streamlined and the Full HUD)
   * vrHudSafeArea <horizontal> <vertical>      (HUD Safe Area, default: 0.30 0.22)
   * vrHudDepth [1.0-5.0]                 (how far away the HUD is, in metres; further away it looks smaller and nearer
-                                          the middle of the view; saved, 2.5 by default)
+                                          the middle of the view; 2.5 by default)
+  * vrHudState <0|1|2>                   (the HUD state: 0 = Hidden, 1 = Streamlined, 2 = Full)
+  * vrHudLoadNotification <true|false>   (show the HUD state in a notice when a savegame loads; off by default)
+  * vrDialogDepth [0.5-5.0]              (how far back the fish catch dialog reads in the headset, in metres; 2.5 by default)
   * vrMenuDistance [1.0-5.0]             (how far away menus, the main menu included, and 2D Floating Window Mode
-                                          are shown, in metres; saved, 1.5 by default)
-  * vrSnapTurnAngle <degrees>            (default: 90)
+                                          are shown, in metres; 1.5 by default)
+  * vrSnapTurnAngle <degrees>            (any angle above 0 up to 360; default: 90)
+  * vrRecenterMode [Both|VehicleOnly|toggle]
+                                         (what Recenter VR View resets: Both = the vehicle camera and the VR tracking
+                                          space, VehicleOnly = the vehicle camera only)
+  * vrSeatOffset [<forward> <up> <right> | reset]
+                                         (move where your head rests in the cab you are in, in metres from the vehicle's
+                                          own eye point, up to 0.5 each way, kept for that vehicle model and camera;
+                                          Set VR Seat Position sets it from where your head is)
+  * vrMotionControllers <on|off>         (use the Motion Controllers; on by default)
+  * vrVirtualGamepad <on|off>            (the Motion Controllers as an Xbox pad you bind in the Controls screen; on by default)
+  * vrWheelGrab <on|off>                 (steer by gripping the Steering Wheel with a Virtual Hand; on by default)
+  * vrHandTools <on|off>                 (hold the pressure washer lance, flashlight, chainsaw, spray can, horse brush and
+                                          fishing rod in your Tool Hand; on by default)
+  * vrToolHand <left|right>              (which Motion Controller is the Tool Hand; right by default)
+  * vrChainsawReach [<metres> | default | game]
+                                         (how far past the tip of its bar the chainsaw finds a tree: 0 to 3 metres, or
+                                          the game's own reach; the game's own by default)
+  * vrObjectGrab <on|off>                (pick up objects with a Motion Controller's grip while on foot; on by default)
+  * vrPointerCone [degrees]              (how wide the cone around the Pointer Ray is inside which the nearest Click Point
+                                          or Manual Attach Coupling Point is selected, 0.5 to 45; 5 by default)
+  * vrFishCatch [ask|sell|release]       (answer the fish catch dialog of the Highlands Fishing DLC for you; ask by default)
 
 Settings are automatically saved in:
 Documents\My Games\FarmingSimulator2025\modSettings\FS25_VRCompanion\settings.xml
@@ -216,9 +248,10 @@ FS25_VRCompanion.zip into Documents\My Games\FarmingSimulator2025\mods\ (see
 MANUAL INSTALLATION INSTRUCTIONS), replacing the old ones. Do not unzip the mod.
 The Installer always places both.
 
-If the warning says the Injector is "an older version", it is from FS25 VR 1.2 or
-earlier, which did not report which release it was. Install version.dll from the
-same release as the mod.
+If the warning says the Injector is "an older version", it is from FS25 VR
+1.2.0-pre.1 or an earlier release, which did not report which release it was.
+FS25 VR 1.2.0 and later do, and the warning then names the version. Install
+version.dll from the same release as the mod.
 
 Both logs name the two versions every time a savegame loads, matching or not: the
 game's log.txt (in Documents\My Games\FarmingSimulator2025) and fs25_vr.log.
@@ -262,10 +295,10 @@ your machine, that is, a debugger that Windows starts when an application crashe
 
 UNINSTALLATION
 --------------------------------------------------------------------------------
-- Installed with the Installer: run FS25_VR_v${version}_Setup.exe again and choose
+- Installed with the Installer: run FS25_VR_v${publishedVersion}_Setup.exe again and choose
   "Uninstall" (the other choices are "Upgrade or reinstall" and "Cancel"), or
   uninstall "FS25 VR" from Add/Remove Programs. For scripts,
-  FS25_VR_v${version}_Setup.exe /FS25VR_UNINSTALL runs the uninstaller unattended
+  FS25_VR_v${publishedVersion}_Setup.exe /FS25VR_UNINSTALL runs the uninstaller unattended
   and exits with its exit code (non-zero if FS25 VR is not installed or the game
   is running).
   Uninstalling removes version.dll, FS25_VRCompanion.zip, fs25_vr.log and the
