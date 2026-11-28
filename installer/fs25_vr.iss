@@ -50,6 +50,8 @@ Source: "{#StageDir}\THIRD_PARTY_NOTICES.txt"; DestDir: "{commonappdata}\FS25 VR
 [UninstallDelete]
 Type: files; Name: "{app}\x64\fs25_vr.log"
 Type: files; Name: "{app}\x64\fs25_vr_crash.dmp"
+Type: files; Name: "{app}\x64\fs25_vr_eye0.bmp"
+Type: files; Name: "{app}\x64\fs25_vr_eye1.bmp"
 Type: dirifempty; Name: "{commonappdata}\FS25 VR"
 
 [Code]
@@ -107,7 +109,7 @@ begin
   try
     if not ExecAsOriginalUser(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
          '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "[IO.File]::WriteAllText(''' + PsPath +
-         ''', [Environment]::GetFolderPath(''MyDocuments''))"', '', SW_HIDE, ewWaitUntilTerminated, Code) then
+         ''', [Environment]::GetFolderPath(''MyDocuments''), [Text.Encoding]::UTF8)"', '', SW_HIDE, ewWaitUntilTerminated, Code) then
       Log('Could not ask the original user for their Documents folder: ' + SysErrorMessage(Code))
     else if Code <> 0 then
       Log('Asking the original user for their Documents folder failed with exit code ' + IntToStr(Code) + '.');
@@ -120,7 +122,9 @@ begin
   begin
     Log('The original user''s Documents folder ' + Result + ' does not exist.');
     Result := '';
-  end;
+  end
+  else if Result <> '' then
+    Log('The original user''s Documents folder was found: ' + Result);
 end;
 
 var

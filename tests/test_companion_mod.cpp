@@ -124,7 +124,7 @@ TEST_F(CompanionModTest, ReleaseBundleAndModZipShipTheGplLicense) {
     bool modZipShipsLicense = false;
     bool bundleZipShipsLicense = false;
     while (std::getline(lines, line)) {
-        if (line.find("tar.exe") == std::string::npos) continue;
+        if (line.find("tar.exe -a -cf") == std::string::npos) continue;
         bool hasLicense = line.find("LICENSE") != std::string::npos;
         if (line.find("FS25_VRCompanion.zip\" modDesc.xml") != std::string::npos) modZipShipsLicense = hasLicense;
         if (line.find("$zipBundle") != std::string::npos) bundleZipShipsLicense = hasLicense;

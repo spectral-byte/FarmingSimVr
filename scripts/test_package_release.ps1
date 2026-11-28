@@ -8,7 +8,7 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $buildDir = Join-Path $repoRoot "build"
 foreach ($file in "version.dll", "version.pdb", "CMakeCache.txt") {
     if (-not (Test-Path (Join-Path $buildDir $file))) {
-        Write-Error "build\$file not found. Build the Injector first (cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo; cmake --build build --target injector)."
+        Write-Error "build\$file not found. Build the Injector first (cmake --preset local; cmake --build build --target injector)."
     }
 }
 
@@ -17,9 +17,11 @@ $failures = New-Object System.Collections.Generic.List[string]
 function New-ScratchRepo {
     $root = Join-Path ([IO.Path]::GetTempPath()) ("fs25vr-package-test-" + [Guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Path "$root\build" -Force | Out-Null
-    foreach ($dir in "scripts", "installer", "mods") {
+    foreach ($dir in "scripts", "mods") {
         Copy-Item (Join-Path $repoRoot $dir) (Join-Path $root $dir) -Recurse
     }
+    New-Item -ItemType Directory -Path "$root\installer" -Force | Out-Null
+    Copy-Item (Join-Path $repoRoot "installer\*.iss") "$root\installer"
     Copy-Item (Join-Path $repoRoot "LICENSE") $root
     foreach ($file in "version.dll", "version.pdb", "CMakeCache.txt") {
         Copy-Item (Join-Path $buildDir $file) "$root\build\$file"
@@ -31,12 +33,12 @@ function Remove-ScratchRepo([string]$root) {
     if ($root -and (Test-Path $root)) { Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
-function Invoke-ScratchScript([string]$root, [string]$script) {
+function Invoke-ScratchScript([string]$root, [string]$script, [string[]]$arguments = @()) {
     $out = Join-Path $root "$script.out.txt"
     $err = Join-Path $root "$script.err.txt"
     $shell = (Get-Process -Id $PID).Path
     $process = Start-Process -FilePath $shell -PassThru -Wait -NoNewWindow `
-        -ArgumentList @("-NoProfile", "-NonInteractive", "-File", "`"$root\scripts\$script.ps1`"") `
+        -ArgumentList (@("-NoProfile", "-NonInteractive", "-File", "`"$root\scripts\$script.ps1`"") + $arguments) `
         -RedirectStandardOutput $out -RedirectStandardError $err
     [pscustomobject]@{
         ExitCode = $process.ExitCode
@@ -79,7 +81,24 @@ function Get-ZipEntryHash([string]$zipPath, [string]$entryName) {
     } finally { $zip.Dispose() }
 }
 
+function Get-ZipEntryText([string]$zipPath, [string]$entryName) {
+    $zip = [IO.Compression.ZipFile]::OpenRead($zipPath)
+    try {
+        $reader = New-Object IO.StreamReader($zip.GetEntry($entryName).Open(), [Text.Encoding]::UTF8)
+        try { $reader.ReadToEnd() } finally { $reader.Dispose() }
+    } finally { $zip.Dispose() }
+}
+
 function Assert-True([bool]$condition, [string]$message) { if (-not $condition) { throw $message } }
+
+function Get-BundledReadme([string]$root) {
+    $packaging = Invoke-Packaging $root
+    Assert-True ($packaging.ExitCode -eq 0) "Packaging exited with $($packaging.ExitCode):`n$($packaging.Output)"
+    $version = Get-ReleaseVersion $root
+    Get-ZipEntryText (Join-Path $root "build\release\FS25_VR_v$version.zip") "README.txt"
+}
+
+function Get-PublishedVersion([string]$root) { (Get-ReleaseVersion $root) -replace '\.0$', '' }
 function Assert-Exists([string]$path, [string]$what) { Assert-True (Test-Path $path) "$what should exist: $path" }
 
 function Test-Case([string]$name, [scriptblock]$body) {
@@ -197,6 +216,237 @@ foreach ($change in "GUID", "age") {
         Assert-True ($check.ExitCode -ne 0) "The check accepted a symbols zip whose PDB has another $change than the shipped Injector."
         Assert-True ((Get-OneLine $check.Output) -match "does not belong") "The message should say the PDB does not belong to the Injector:`n$($check.Output)"
     }
+}
+
+Test-Case "The bundled README.txt names the Setup exe by its published 3-part version" {
+    param($root)
+    Assert-True ((Get-ReleaseVersion $root) -match '^\d+\.\d+\.\d+\.0$') "The test expects a modDesc version of four numbers ending in .0."
+    $readme = Get-BundledReadme $root
+    $published = Get-PublishedVersion $root
+    Assert-True ($readme.Contains("FS25_VR_v${published}_Setup.exe")) "README.txt should name FS25_VR_v${published}_Setup.exe."
+    $named = @([regex]::Matches($readme, 'FS25_VR_v[0-9.]+_Setup\.exe') | ForEach-Object { $_.Value } | Select-Object -Unique)
+    Assert-True ($named.Count -eq 1) "README.txt should name only the published Setup exe, it names: $($named -join ', ')"
+}
+
+function Get-KeyLabel([string]$keys) {
+    $labels = foreach ($key in $keys -split ' ') {
+        switch -Regex ($key) {
+            '^KEY_rctrl$' { "Right Ctrl" }
+            '^KEY_numPad(\d)$' { "NumPad $($Matches[1])" }
+            '^KEY_([a-z])$' { $Matches[1].ToUpper() }
+            default { throw "The test has no label for the key $key." }
+        }
+    }
+    $labels -join ' + '
+}
+
+$gamepadButtonLabels = @{ "BUTTON_5" = "LB"; "BUTTON_6" = "RB"; "BUTTON_9" = "Back"; "BUTTON_10" = "Start"; "BUTTON_11" = "L3" }
+
+Test-Case "The bundled README.txt lists every modDesc.xml binding by its action name, keys and gamepad button" {
+    param($root)
+    $readme = Get-BundledReadme $root
+    [xml]$modDesc = Get-Content (Join-Path $root "mods\FS25_VRCompanion\modDesc.xml") -Raw
+    $actionNames = @{}
+    foreach ($text in $modDesc.modDesc.l10n.text) {
+        if ($text.name -like "input_*") { $actionNames[$text.name.Substring(6)] = $text.en }
+    }
+    $bound = @($modDesc.modDesc.inputBinding.actionBinding)
+    Assert-True ($bound.Count -ge 6) "modDesc.xml should bind at least the six VR actions, it binds $($bound.Count)."
+    foreach ($actionBinding in $bound) {
+        $name = $actionNames[$actionBinding.action]
+        Assert-True ($null -ne $name) "modDesc.xml has no input_$($actionBinding.action) text."
+        $line = @($readme -split "`r?`n" | Where-Object { $_ -match "^- $([regex]::Escape($name)):" })
+        Assert-True ($line.Count -eq 1) "README.txt should have exactly one controls line for '$name', it has $($line.Count)."
+        foreach ($binding in $actionBinding.binding) {
+            if ($binding.device -eq "KB_MOUSE_DEFAULT") {
+                $label = Get-KeyLabel $binding.input
+                Assert-True ($line[0].Contains($label)) "The '$name' line should list the key '$label' (modDesc.xml $($binding.input)): $($line[0])"
+            } elseif ($binding.device -eq "GAMEPAD_DEFAULT") {
+                $number = $binding.input -replace '^BUTTON_', ''
+                Assert-True ($line[0] -match "Button $number\b") "The '$name' line should list Button $number (modDesc.xml $($binding.input)): $($line[0])"
+                Assert-True ($line[0].Contains($gamepadButtonLabels[$binding.input])) "The '$name' line should name the pad button $($gamepadButtonLabels[$binding.input]): $($line[0])"
+            } else {
+                throw "The test does not know the device $($binding.device)."
+            }
+        }
+    }
+    Assert-True ($readme -notmatch '\bR3\b') "README.txt should not mention R3: no VR action is bound to it."
+}
+
+Test-Case "The bundled README.txt warns against the in-engine TAA like README.md and promises no TAA fix" {
+    param($root)
+    $readme = Get-OneLine (Get-BundledReadme $root)
+    Assert-True ($readme -match "DLSS/DLAA") "README.txt should recommend DLSS/DLAA."
+    Assert-True ($readme -match "FSR3") "README.txt should recommend FSR3."
+    Assert-True ($readme -match "(?i)(don't|do not) use (the )?in-engine TAA") "README.txt should tell players not to use the in-engine TAA."
+    Assert-True ($readme -notmatch "(?i)eliminat\w* TAA") "README.txt should not claim Sequential Dual-Pass eliminates TAA double vision."
+}
+
+$commandsLeftOutOfReadme = @(
+    "vrHudTrace", "vrHudEyeTest", "vrEyeSnapshot", "vrDialogDiagnostics", "vrDualPassPhysicsPause", "vrEyePairTrace",
+    "vrHandToolOffset", "vrHandToolsDiagnostics", "vrPointerDiagnostics", "vrMotionControllerStatus",
+    "vrObjectGrabDiagnostics", "vrPerfTrace", "vrVirtualHandsDiagnostics", "vrVirtualHandsGeometry",
+    "vrVirtualHandsTrace", "vrWheelGrabDiagnostics", "vr2DView", "vrToggleView",
+    "vrDlssMvScale", "vrDlssSharpness", "vrDlssPreset", "vrDlssSdpMvScale", "vrDlssMvFix", "vrDlssDepthModel",
+    "vrDlssNearClip", "vrDlssNearClipCab", "vrDlssNearClipOutside", "vrDlssNearClipOnFoot", "vrDlssDiag"
+)
+
+function Get-RegisteredConsoleCommands([string]$root) {
+    $source = (Get-ChildItem (Join-Path $root "mods\FS25_VRCompanion\src") -Filter "*.lua" | ForEach-Object { Get-Content $_.FullName -Raw }) -join "`n"
+    $methodsSeen = @{}
+    foreach ($entry in [regex]::Matches($source, 'name = "(vr\w+)"[^\r\n]*?method = "(\w+)"')) {
+        $name = $entry.Groups[1].Value
+        $method = $entry.Groups[2].Value
+        if ($methodsSeen.ContainsKey($method)) { continue }
+        $methodsSeen[$method] = $true
+        $name
+    }
+}
+
+Test-Case "The bundled README.txt documents every console command the Companion Mod registers except the diagnostic and session-only ones, and nothing else" {
+    param($root)
+    $readme = Get-BundledReadme $root
+    $registered = @(Get-RegisteredConsoleCommands $root)
+    Assert-True ($registered.Count -ge 40) "Only $($registered.Count) console commands were found in the Companion Mod source; the test's pattern no longer matches how they are registered."
+    foreach ($command in $commandsLeftOutOfReadme) {
+        Assert-True ($registered -contains $command) "The Companion Mod registers no console command $command, so the test's list of commands left out of README.txt is stale."
+    }
+    $documented = @($registered | Where-Object { $commandsLeftOutOfReadme -notcontains $_ })
+    foreach ($command in $documented) {
+        Assert-True ($readme -match "(?m)^\s+\* $command\b") "README.txt should list the console command $command, or the test should name it among the commands left out of it."
+    }
+    foreach ($listed in [regex]::Matches($readme, '(?m)^\s+\* (vr\w+)') | ForEach-Object { $_.Groups[1].Value }) {
+        Assert-True ($documented -contains $listed) "README.txt lists $listed, which the Companion Mod does not register or the test leaves out of README.txt."
+    }
+}
+
+Test-Case "The bundled README.txt explains the older-version warning for 1.2.0-pre.1 and earlier releases" {
+    param($root)
+    $readme = Get-OneLine (Get-BundledReadme $root)
+    Assert-True ($readme -notmatch "1\.2 or earlier") "README.txt should not say the Injector of FS25 VR 1.2 or earlier is an older version: 1.2.0 reports its release."
+    Assert-True ($readme -match "an older version.{0,40}1\.2\.0-pre\.1") "README.txt should say the older-version warning comes from 1.2.0-pre.1 or earlier releases."
+}
+
+function Invoke-Deploy([string]$root, [string]$gameDir, [string]$documentsDir) {
+    Invoke-ScratchScript $root "deploy" @("-GameDir", "`"$gameDir`"", "-DocumentsDir", "`"$documentsDir`"")
+}
+
+function New-DeployTarget([string]$root) {
+    $gameDir = Join-Path $root "target\game"
+    $documentsDir = Join-Path $root "target\documents"
+    New-Item -ItemType Directory -Path "$gameDir\x64" -Force | Out-Null
+    New-Item -ItemType Directory -Path "$documentsDir\My Games\FarmingSimulator2025" -Force | Out-Null
+    [pscustomobject]@{
+        GameDir      = $gameDir
+        DocumentsDir = $documentsDir
+        GameSettings = "$documentsDir\My Games\FarmingSimulator2025\gameSettings.xml"
+        DefaultMods  = "$documentsDir\My Games\FarmingSimulator2025\mods"
+    }
+}
+
+function Set-ModsDirectoryOverride([string]$gameSettingsPath, [string]$active, [string]$directory, [switch]$NoByteOrderMark) {
+    $xml = "<?xml version=`"1.0`" encoding=`"utf-8`" standalone=`"no`"?>`r`n<gameSettings>`r`n    <modsDirectoryOverride active=`"$active`" directory=`"$directory`"/>`r`n</gameSettings>"
+    [IO.File]::WriteAllText($gameSettingsPath, $xml, (New-Object Text.UTF8Encoding(-not $NoByteOrderMark)))
+}
+
+function Remove-CompanionIcon([string]$root) {
+    Remove-Item (Join-Path $root "mods\FS25_VRCompanion\icon_vr.png")
+}
+
+Test-Case "Packaging fails when tar cannot archive the Companion Mod and leaves no release zip" {
+    param($root)
+    Remove-CompanionIcon $root
+    $result = Invoke-Packaging $root
+    Assert-True ($result.ExitCode -ne 0) "Packaging succeeded although tar could not archive the Companion Mod:`n$($result.Output)"
+    Assert-True ((Get-OneLine $result.Output) -match "tar") "The message should say tar failed:`n$($result.Output)"
+    $produced = @(Get-ChildItem (Join-Path $root "build\release") -File -Filter "FS25_VR*" -ErrorAction SilentlyContinue)
+    Assert-True ($produced.Count -eq 0) "Nothing should be published, but found: $($produced.Name -join ', ')"
+    $partial = @(Get-ChildItem (Join-Path $root "build\release") -Recurse -File -Filter "*.zip" -ErrorAction SilentlyContinue)
+    Assert-True ($partial.Count -eq 0) "No partial zip should be left behind, but found: $($partial.FullName -join ', ')"
+}
+
+Test-Case "Deploy installs the Injector and the Companion Mod into the default mods folder" {
+    param($root)
+    $target = New-DeployTarget $root
+    $result = Invoke-Deploy $root $target.GameDir $target.DocumentsDir
+    Assert-True ($result.ExitCode -eq 0) "Deploy exited with $($result.ExitCode):`n$($result.Output)"
+    Assert-Exists "$($target.GameDir)\x64\version.dll" "The deployed Injector"
+    Assert-Exists "$($target.DefaultMods)\FS25_VRCompanion.zip" "The deployed Companion Mod"
+}
+
+Test-Case "Deploy honors an active modsDirectoryOverride and leaves the default mods folder alone" {
+    param($root)
+    $target = New-DeployTarget $root
+    $override = Join-Path $root "target\elsewhere\mods"
+    Set-ModsDirectoryOverride $target.GameSettings "true" ($override -replace "\\", "/")
+    $result = Invoke-Deploy $root $target.GameDir $target.DocumentsDir
+    Assert-True ($result.ExitCode -eq 0) "Deploy exited with $($result.ExitCode):`n$($result.Output)"
+    Assert-Exists "$override\FS25_VRCompanion.zip" "The Companion Mod in the override folder"
+    Assert-True (-not (Test-Path "$($target.DefaultMods)\FS25_VRCompanion.zip")) "The default mods folder should not get the Companion Mod while the override is active."
+}
+
+Test-Case "Deploy ignores an inactive modsDirectoryOverride" {
+    param($root)
+    $target = New-DeployTarget $root
+    $override = Join-Path $root "target\elsewhere\mods"
+    Set-ModsDirectoryOverride $target.GameSettings "false" ($override -replace "\\", "/")
+    $result = Invoke-Deploy $root $target.GameDir $target.DocumentsDir
+    Assert-True ($result.ExitCode -eq 0) "Deploy exited with $($result.ExitCode):`n$($result.Output)"
+    Assert-Exists "$($target.DefaultMods)\FS25_VRCompanion.zip" "The Companion Mod in the default mods folder"
+    Assert-True (-not (Test-Path "$override\FS25_VRCompanion.zip")) "The inactive override folder should not get the Companion Mod."
+}
+
+Test-Case "Deploy without a game folder says which folder is missing and deploys nothing" {
+    param($root)
+    $target = New-DeployTarget $root
+    $missing = Join-Path $root "target\no-such-game"
+    $result = Invoke-Deploy $root $missing $target.DocumentsDir
+    Assert-True ($result.ExitCode -ne 0) "Deploy succeeded without a game folder:`n$($result.Output)"
+    Assert-True ((Get-OneLine $result.Output).Contains("no-such-game")) "The message should name the missing game folder:`n$($result.Output)"
+    Assert-True (-not (Test-Path "$($target.DefaultMods)\FS25_VRCompanion.zip")) "Nothing should be deployed."
+}
+
+Test-Case "Deploy without the game's x64 folder says so and deploys nothing" {
+    param($root)
+    $target = New-DeployTarget $root
+    Remove-Item "$($target.GameDir)\x64"
+    $result = Invoke-Deploy $root $target.GameDir $target.DocumentsDir
+    Assert-True ($result.ExitCode -ne 0) "Deploy succeeded without the x64 folder:`n$($result.Output)"
+    Assert-True ($result.Output.Contains("x64")) "The message should name the missing x64 folder:`n$($result.Output)"
+    Assert-True (-not (Test-Path "$($target.DefaultMods)\FS25_VRCompanion.zip")) "Nothing should be deployed."
+}
+
+Test-Case "Deploy without the FS25 user folder says so and deploys nothing" {
+    param($root)
+    $target = New-DeployTarget $root
+    Remove-Item "$($target.DocumentsDir)\My Games" -Recurse
+    $result = Invoke-Deploy $root $target.GameDir $target.DocumentsDir
+    Assert-True ($result.ExitCode -ne 0) "Deploy succeeded without the FS25 user folder:`n$($result.Output)"
+    Assert-True ($result.Output.Contains("FarmingSimulator2025")) "The message should name the missing FS25 user folder:`n$($result.Output)"
+    Assert-True (-not (Test-Path "$($target.GameDir)\x64\version.dll")) "Nothing should be deployed."
+}
+
+Test-Case "Deploy fails when tar cannot archive the Companion Mod" {
+    param($root)
+    $target = New-DeployTarget $root
+    Remove-CompanionIcon $root
+    $result = Invoke-Deploy $root $target.GameDir $target.DocumentsDir
+    Assert-True ($result.ExitCode -ne 0) "Deploy succeeded although tar could not archive the Companion Mod:`n$($result.Output)"
+    Assert-True ((Get-OneLine $result.Output) -match "tar") "The message should say tar failed:`n$($result.Output)"
+    Assert-True ($result.Output -notmatch "Packaged and deployed") "Deploy must not report success:`n$($result.Output)"
+    Assert-True (-not (Test-Path "$($target.DefaultMods)\FS25_VRCompanion.zip")) "No partial Companion Mod zip should be left in the mods folder."
+}
+
+Test-Case "Deploy reads a UTF-8 gameSettings.xml without a byte order mark the way the game does" {
+    param($root)
+    $target = New-DeployTarget $root
+    $folder = "elsewhere " + [char]0xF6 + [char]0xDF + [char]0x20AC
+    $override = Join-Path (Join-Path $root "target") "$folder\mods"
+    Set-ModsDirectoryOverride $target.GameSettings "true" ($override -replace "\\", "/") -NoByteOrderMark
+    $result = Invoke-Deploy $root $target.GameDir $target.DocumentsDir
+    Assert-True ($result.ExitCode -eq 0) "Deploy exited with $($result.ExitCode):`n$($result.Output)"
+    Assert-Exists "$override\FS25_VRCompanion.zip" "The Companion Mod in the non-ASCII override folder"
+    Assert-True (-not (Test-Path "$($target.DefaultMods)\FS25_VRCompanion.zip")) "The default mods folder should not get the Companion Mod while the override is active."
 }
 
 if ($failures.Count -gt 0) {
