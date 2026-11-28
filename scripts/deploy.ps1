@@ -15,7 +15,8 @@ function Get-ModsDirectory([string]$myGamesDir) {
     $settingsPath = Join-Path $myGamesDir "gameSettings.xml"
     if (-not (Test-Path -LiteralPath $settingsPath -PathType Leaf)) { return $default }
     try {
-        [xml]$settings = Get-Content -LiteralPath $settingsPath -Raw
+        $settings = New-Object System.Xml.XmlDocument
+        $settings.Load((Resolve-Path -LiteralPath $settingsPath).ProviderPath)
     } catch {
         Write-Warning "Could not read $settingsPath ($($_.Exception.Message)); using $default."
         return $default
@@ -27,6 +28,14 @@ function Get-ModsDirectory([string]$myGamesDir) {
     if ($directory.Length -gt 3) { $directory = $directory.TrimEnd("\") }
     Write-Host "[Deploy] The mods directory override is active; deploying the Companion Mod to $directory"
     $directory
+}
+
+function Assert-TarSucceeded([string]$zipPath) {
+    if ($LASTEXITCODE -ne 0) {
+        $exitCode = $LASTEXITCODE
+        Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
+        Write-Error "tar.exe failed to create $zipPath (exit code $exitCode)."
+    }
 }
 
 if (-not (Test-Path -LiteralPath $builtDll -PathType Leaf)) {
@@ -72,10 +81,7 @@ $destZip = Join-Path $modsDir "FS25_VRCompanion.zip"
 Push-Location $companionDir
 try {
     tar.exe -a -cf $destZip modDesc.xml icon_vr.png src/*.lua models/*
-    if ($LASTEXITCODE -ne 0) {
-        Remove-Item -LiteralPath $destZip -Force -ErrorAction SilentlyContinue
-        Write-Error "tar.exe failed to create $destZip (exit code $LASTEXITCODE)."
-    }
+    Assert-TarSucceeded $destZip
     Write-Host "[Deploy] Packaged and deployed FS25_VRCompanion.zip to $modsDir"
 } finally {
     Pop-Location

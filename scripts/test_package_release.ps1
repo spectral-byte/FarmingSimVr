@@ -282,23 +282,41 @@ Test-Case "The bundled README.txt warns against the in-engine TAA like README.md
     Assert-True ($readme -notmatch "(?i)eliminat\w* TAA") "README.txt should not claim Sequential Dual-Pass eliminates TAA double vision."
 }
 
-$savedCommands = @(
-    "vrRenderingMode", "vrDesktopMirror", "vrFovOverscan", "vrMouseConfinement", "vrHudGroup", "vrHudGroupShow",
-    "vrHudSafeArea", "vrHudDepth", "vrHudState", "vrHudLoadNotification", "vrDialogDepth", "vrMenuDistance",
-    "vrSnapTurnAngle", "vrRecenterMode", "vrSeatOffset", "vrMotionControllers", "vrVirtualGamepad", "vrWheelGrab",
-    "vrHandTools", "vrToolHand", "vrChainsawReach", "vrObjectGrab", "vrPointerCone", "vrFishCatch"
+$commandsLeftOutOfReadme = @(
+    "vrHudTrace", "vrHudEyeTest", "vrEyeSnapshot", "vrDialogDiagnostics", "vrDualPassPhysicsPause", "vrEyePairTrace",
+    "vrHandToolOffset", "vrHandToolsDiagnostics", "vrPointerDiagnostics", "vrMotionControllerStatus",
+    "vrObjectGrabDiagnostics", "vrPerfTrace", "vrVirtualHandsDiagnostics", "vrVirtualHandsGeometry",
+    "vrVirtualHandsTrace", "vrWheelGrabDiagnostics", "vr2DView", "vrToggleView",
+    "vrDlssMvScale", "vrDlssSharpness", "vrDlssPreset", "vrDlssSdpMvScale", "vrDlssMvFix", "vrDlssDepthModel",
+    "vrDlssNearClip", "vrDlssNearClipCab", "vrDlssNearClipOutside", "vrDlssNearClipOnFoot", "vrDlssDiag"
 )
 
-Test-Case "The bundled README.txt documents every saved console command and only commands the Companion Mod registers" {
+function Get-RegisteredConsoleCommands([string]$root) {
+    $source = (Get-ChildItem (Join-Path $root "mods\FS25_VRCompanion\src") -Filter "*.lua" | ForEach-Object { Get-Content $_.FullName -Raw }) -join "`n"
+    $methodsSeen = @{}
+    foreach ($entry in [regex]::Matches($source, 'name = "(vr\w+)"[^\r\n]*?method = "(\w+)"')) {
+        $name = $entry.Groups[1].Value
+        $method = $entry.Groups[2].Value
+        if ($methodsSeen.ContainsKey($method)) { continue }
+        $methodsSeen[$method] = $true
+        $name
+    }
+}
+
+Test-Case "The bundled README.txt documents every console command the Companion Mod registers except the diagnostic and session-only ones, and nothing else" {
     param($root)
     $readme = Get-BundledReadme $root
-    $source = (Get-ChildItem (Join-Path $root "mods\FS25_VRCompanion\src") -Filter "*.lua" | ForEach-Object { Get-Content $_.FullName -Raw }) -join "`n"
-    foreach ($command in $savedCommands) {
-        Assert-True ($source.Contains("name = `"$command`"")) "The Companion Mod registers no console command $command, so the test's list is stale."
-        Assert-True ($readme -match "(?m)^\s+\* $command\b") "README.txt should list the console command $command."
+    $registered = @(Get-RegisteredConsoleCommands $root)
+    Assert-True ($registered.Count -ge 40) "Only $($registered.Count) console commands were found in the Companion Mod source; the test's pattern no longer matches how they are registered."
+    foreach ($command in $commandsLeftOutOfReadme) {
+        Assert-True ($registered -contains $command) "The Companion Mod registers no console command $command, so the test's list of commands left out of README.txt is stale."
+    }
+    $documented = @($registered | Where-Object { $commandsLeftOutOfReadme -notcontains $_ })
+    foreach ($command in $documented) {
+        Assert-True ($readme -match "(?m)^\s+\* $command\b") "README.txt should list the console command $command, or the test should name it among the commands left out of it."
     }
     foreach ($listed in [regex]::Matches($readme, '(?m)^\s+\* (vr\w+)') | ForEach-Object { $_.Groups[1].Value }) {
-        Assert-True ($source.Contains("name = `"$listed`"")) "README.txt lists $listed, which the Companion Mod does not register."
+        Assert-True ($documented -contains $listed) "README.txt lists $listed, which the Companion Mod does not register or the test leaves out of README.txt."
     }
 }
 
@@ -326,8 +344,9 @@ function New-DeployTarget([string]$root) {
     }
 }
 
-function Set-ModsDirectoryOverride([string]$gameSettingsPath, [string]$active, [string]$directory) {
-    Set-Content -Path $gameSettingsPath -Encoding utf8 -Value "<?xml version=`"1.0`" encoding=`"utf-8`" standalone=`"no`"?>`r`n<gameSettings>`r`n    <modsDirectoryOverride active=`"$active`" directory=`"$directory`"/>`r`n</gameSettings>"
+function Set-ModsDirectoryOverride([string]$gameSettingsPath, [string]$active, [string]$directory, [switch]$NoByteOrderMark) {
+    $xml = "<?xml version=`"1.0`" encoding=`"utf-8`" standalone=`"no`"?>`r`n<gameSettings>`r`n    <modsDirectoryOverride active=`"$active`" directory=`"$directory`"/>`r`n</gameSettings>"
+    [IO.File]::WriteAllText($gameSettingsPath, $xml, (New-Object Text.UTF8Encoding(-not $NoByteOrderMark)))
 }
 
 function Remove-CompanionIcon([string]$root) {
@@ -342,6 +361,8 @@ Test-Case "Packaging fails when tar cannot archive the Companion Mod and leaves 
     Assert-True ((Get-OneLine $result.Output) -match "tar") "The message should say tar failed:`n$($result.Output)"
     $produced = @(Get-ChildItem (Join-Path $root "build\release") -File -Filter "FS25_VR*" -ErrorAction SilentlyContinue)
     Assert-True ($produced.Count -eq 0) "Nothing should be published, but found: $($produced.Name -join ', ')"
+    $partial = @(Get-ChildItem (Join-Path $root "build\release") -Recurse -File -Filter "*.zip" -ErrorAction SilentlyContinue)
+    Assert-True ($partial.Count -eq 0) "No partial zip should be left behind, but found: $($partial.FullName -join ', ')"
 }
 
 Test-Case "Deploy installs the Injector and the Companion Mod into the default mods folder" {
@@ -413,6 +434,19 @@ Test-Case "Deploy fails when tar cannot archive the Companion Mod" {
     Assert-True ($result.ExitCode -ne 0) "Deploy succeeded although tar could not archive the Companion Mod:`n$($result.Output)"
     Assert-True ((Get-OneLine $result.Output) -match "tar") "The message should say tar failed:`n$($result.Output)"
     Assert-True ($result.Output -notmatch "Packaged and deployed") "Deploy must not report success:`n$($result.Output)"
+    Assert-True (-not (Test-Path "$($target.DefaultMods)\FS25_VRCompanion.zip")) "No partial Companion Mod zip should be left in the mods folder."
+}
+
+Test-Case "Deploy reads a UTF-8 gameSettings.xml without a byte order mark the way the game does" {
+    param($root)
+    $target = New-DeployTarget $root
+    $folder = "elsewhere " + [char]0xF6 + [char]0xDF + [char]0x20AC
+    $override = Join-Path (Join-Path $root "target") "$folder\mods"
+    Set-ModsDirectoryOverride $target.GameSettings "true" ($override -replace "\\", "/") -NoByteOrderMark
+    $result = Invoke-Deploy $root $target.GameDir $target.DocumentsDir
+    Assert-True ($result.ExitCode -eq 0) "Deploy exited with $($result.ExitCode):`n$($result.Output)"
+    Assert-Exists "$override\FS25_VRCompanion.zip" "The Companion Mod in the non-ASCII override folder"
+    Assert-True (-not (Test-Path "$($target.DefaultMods)\FS25_VRCompanion.zip")) "The default mods folder should not get the Companion Mod while the override is active."
 }
 
 if ($failures.Count -gt 0) {

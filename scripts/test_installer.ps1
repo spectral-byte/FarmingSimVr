@@ -1594,6 +1594,9 @@ Test-Case "The player's own Documents folder is found when its path has non-ASCI
         Assert-True ($exit -eq 0) "Setup exited with $exit."
     }
 
+    $log = [IO.File]::ReadAllText((Join-Path $world.Root "setup.log"))
+    Assert-True ($log -match "(?m)^.*The original user's Documents folder was found: .*Dokumente ") `
+        "setup.log does not say the original user's non-ASCII Documents folder was found, so Setup fell back to {userdocs}:`n$log"
     Assert-Exists $p.ModZip "The Companion Mod zip in the non-ASCII Documents folder"
     Assert-SameBytes $p.GameXml (Get-GameXmlBytes (New-RealGameXml "4000" "2500" "windowed")) "game.xml in the non-ASCII Documents folder"
 } -Needs Elevated

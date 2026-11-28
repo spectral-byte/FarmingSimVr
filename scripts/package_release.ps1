@@ -8,6 +8,14 @@ $releaseDir = Join-Path $repoRoot "build\release"
 $modDescPath = Join-Path $companionDir "modDesc.xml"
 $licensePath = Join-Path $repoRoot "LICENSE"
 
+function Assert-TarSucceeded([string]$zipPath) {
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $zipPath)) {
+        $exitCode = $LASTEXITCODE
+        Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
+        Write-Error "tar.exe failed to create $zipPath (exit code $exitCode)."
+    }
+}
+
 Write-Host "Packaging FS25 VR Release..."
 
 & (Join-Path $PSScriptRoot "check_build_config.ps1") (Join-Path $repoRoot "build")
@@ -86,9 +94,7 @@ Write-Host "[Package] Staged LICENSE"
 Push-Location $companionDir
 try {
     tar.exe -a -cf "$bundleDir\mods\FS25_VRCompanion.zip" modDesc.xml icon_vr.png src/*.lua models/* -C $repoRoot LICENSE
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "tar.exe failed to create $bundleDir\mods\FS25_VRCompanion.zip (exit code $LASTEXITCODE)."
-    }
+    Assert-TarSucceeded "$bundleDir\mods\FS25_VRCompanion.zip"
     Copy-Item "$bundleDir\mods\FS25_VRCompanion.zip" "$releaseDir\FS25_VRCompanion.zip" -Force
     Write-Host "[Package] Packaged FS25_VRCompanion.zip"
 } finally {
@@ -173,7 +179,7 @@ CONTROLS & KEYBINDINGS
 --------------------------------------------------------------------------------
 - Recenter VR View:        NumPad 5  or  Gamepad L3 (Left Stick Click / Button 11)
 - Set VR Seat Position:    Right Ctrl + NumPad 5  (no gamepad binding; bind one in the Controls screen)
-- Toggle VR View Mode:     Right Ctrl + V or NumPad 0  or  Gamepad Back (Button 9)   (switches 3D VR and 2D window)
+- Toggle VR View Mode:     Right Ctrl + V or NumPad 0  or  Gamepad Back (Button 9)   (switches between 3D VR and 2D Floating Window Mode)
 - Toggle VR HUD Mode:      Right Ctrl + H  or  Gamepad Start (Button 10)
 - VR Snap Turn Left:       NumPad 4  or  Gamepad LB (Left Bumper / Button 5)
 - VR Snap Turn Right:      NumPad 6  or  Gamepad RB (Right Bumper / Button 6)
@@ -211,7 +217,7 @@ PERFORMANCE & SETTINGS
   * vrDialogDepth [0.5-5.0]              (how far back the fish catch dialog reads in the headset, in metres; 2.5 by default)
   * vrMenuDistance [1.0-5.0]             (how far away menus, the main menu included, and 2D Floating Window Mode
                                           are shown, in metres; 1.5 by default)
-  * vrSnapTurnAngle <degrees>            (any angle above 0 up to 360; default: 90)
+  * vrSnapTurnAngle <degrees>            (any angle above 0 up to 360 degrees; default: 90)
   * vrRecenterMode [Both|VehicleOnly|toggle]
                                          (what Recenter VR View resets: Both = the vehicle camera and the VR tracking
                                           space, VehicleOnly = the vehicle camera only)
@@ -331,9 +337,7 @@ $zipBundle = Join-Path $releaseDir "$bundleName.zip"
 Push-Location $bundleDir
 try {
     tar.exe -a -cf $zipBundle x64/version.dll mods/FS25_VRCompanion.zip README.txt LICENSE THIRD_PARTY_NOTICES.txt
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "tar.exe failed to create $zipBundle (exit code $LASTEXITCODE)."
-    }
+    Assert-TarSucceeded $zipBundle
     Write-Host "[Package] Created $zipBundle"
 } finally {
     Pop-Location
@@ -341,9 +345,7 @@ try {
 
 $symbolsZip = Join-Path $releaseDir "${bundleName}_Symbols.zip"
 tar.exe -a -cf $symbolsZip -C $releaseDir version.pdb
-if ($LASTEXITCODE -ne 0 -or -not (Test-Path $symbolsZip)) {
-    Write-Error "Failed to create the symbols zip $symbolsZip (tar exit code $LASTEXITCODE)."
-}
+Assert-TarSucceeded $symbolsZip
 Write-Host "[Package] Created $symbolsZip"
 
 $iscc = @(

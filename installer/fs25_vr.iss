@@ -122,7 +122,9 @@ begin
   begin
     Log('The original user''s Documents folder ' + Result + ' does not exist.');
     Result := '';
-  end;
+  end
+  else if Result <> '' then
+    Log('The original user''s Documents folder was found: ' + Result);
 end;
 
 var
