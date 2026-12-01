@@ -373,7 +373,7 @@ TEST_F(SubsystemRegistryTest, EveryConsoleCommandTheModAddsExistsAfterMapLoadAnd
             "vrMotionControllers", "vrMotionControllerStatus", "vrPointerCone", "vrPointerDiagnostics",
             "vrVirtualHandsGeometry", "vrVirtualHandsDiagnostics", "vrVirtualHandsTrace", "vrVirtualGamepad",
             "vrHandTools", "vrHandToolsDiagnostics", "vrHandToolOffset", "vrToolHand", "vrChainsawReach",
-            "vrObjectGrab", "vrObjectGrabDiagnostics", "vrWheelGrab", "vrWheelGrabDiagnostics",
+            "vrObjectGrab", "vrObjectGrabDiagnostics", "vrWheelGrab", "vrWheelGrabDiagnostics", "vrCabControls", "vrCabControlsDiagnostics",
         }
         local function names()
             local list = {}

@@ -37,6 +37,8 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
     steering_vehicle       a cab vehicle with a Steering Wheel and the game's analog steering (StubSteer): the
                            Drivable.setSteeringInput that records every call, a Steering Wheel node and the per-frame
                            tick that moves the steering toward the input and turns the node (ADR-0027)
+    cylindered_vehicle     a vehicle with moving tools and joystick dashboards (StubCyl): the game's Cylindered.actionEventInput that
+                           records every call, the dashboards that tilt the joystick nodes and a tractor with a front loader (ADR-0061)
     hand_tool              a player on foot who holds Hand Tools (StubHandTool): the game's HandTool, Player and
                            PlayerTargeter, the pressure washer lance and another mod's tool (which the Companion Mod
                            does not support), with attachToolToCamera / getLookRay install variants and extension

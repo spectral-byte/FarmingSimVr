@@ -124,6 +124,8 @@ const std::vector<Notification>& Notifications() {
           "VR Object Grab: off (Saved)", "VR-Objektgreifen: aus (Gespeichert)" },
         { "Wheel Grab off", Command("vrWheelGrab", { "off" }),
           "VR Wheel Grab: off (Saved)", "VR-Lenkradgreifen: aus (Gespeichert)" },
+        { "Cab Controls on", Command("vrCabControls", { "on" }),
+          "VR Cab Controls: on (Saved)", "VR-Kabinensteuerung: an (Gespeichert)" },
         { "HUD Safe Area", Command("vrHudSafeArea", { "0.05", "0.04" }),
           "VR HUD Safe Area: Horizontal=0.05, Vertical=0.04 (Saved)",
           "VR-HUD-Sicherheitsbereich: Horizontal=0.05, Vertikal=0.04 (Gespeichert)" },
