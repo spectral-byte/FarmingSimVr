@@ -192,6 +192,14 @@ _Avoid_: Wheel, cab wheel, steering (alone)
 Holding the Steering Wheel with a Motion Controller to steer the vehicle being driven, from its in-cab camera, by squeezing the grip with the Virtual Hand at the rim, with one hand or both. The Steering Wheel turns exactly as far as the hands do, so full lock may take turning hand over hand; while it is held, the hand's steering wins over every other steering input, and letting go hands steering back to the game, which centres the wheel as it does for any other input. It can be switched off on its own.
 _Avoid_: Grab steering, hand steering, VR steering, wheel grip
 
+**Cab Joystick**:
+A joystick or lever modelled in a vehicle's cab that the game tilts to show the input of a moving tool, such as the arm or bucket of a front loader or a crane axis; the tool may belong to an attached implement instead of the vehicle. Found from the controlled vehicle's moving-tool dashboards, which name its node and its axis. A foot pedal modelled the same way is found too. Not an Interactive Control Click Point, and not the Virtual Gamepad's thumbsticks.
+_Avoid_: Controller (that is a Motion Controller), joystick (alone, a physical one), lever (alone)
+
+**Cab Lever Grab**:
+Holding a Cab Joystick with a Motion Controller, from the in-cab camera, by squeezing the grip with the Virtual Hand at the joystick and tilting it forward or back: the tilt moves the loader or crane by the same fraction of the joystick's range, and letting go of the grip returns the tool's input to neutral. It follows the game's own rules for which tools respond (control group, Easy Arm Control, a powered vehicle, no hired helper) and is off until switched on with `vrCabControls`, independently of Wheel Grab.
+_Avoid_: Joystick grab, lever grip, cab controls (alone, that is the switch)
+
 **Pointer Hand**:
 The Motion Controller currently pointing. It moves on its own to whichever Motion Controller the player is using, so neither hand is fixed as the pointer. Only the Pointer Hand casts a Pointer Ray. A hand holding the Steering Wheel is never the Pointer Hand, nor is the Tool Hand while it holds a Hand Tool, nor a hand carrying a Held Object, except in a menu. Squeezing the grip on foot with empty hands, while that hand points at an object Object Grab can pick up, makes it the Pointer Hand (see Object Grab).
 _Avoid_: Dominant hand, main hand, laser hand
