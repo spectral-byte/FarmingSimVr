@@ -3,9 +3,6 @@ VRCompanion = VRCompanion or {}
 VRCompanion.DEFAULT_WHEEL_GRAB_ENABLED = true
 VRCompanion.wheelGrabEnabled = VRCompanion.DEFAULT_WHEEL_GRAB_ENABLED
 
-VRCompanion.WHEEL_GRAB_GRIP_PRESS = 0.6
-VRCompanion.WHEEL_GRAB_GRIP_RELEASE = 0.4
-
 VRCompanion.WHEEL_GRAB_RING_INNER = 0.10
 VRCompanion.WHEEL_GRAB_RING_OUTER = 0.25
 VRCompanion.WHEEL_GRAB_RING_HALF_THICKNESS = 0.15
@@ -25,9 +22,10 @@ local HAND_NAMES = { [0] = "left", [1] = "right" }
 local function newState()
     return {
         hands = {
-            [0] = { gripDown = false, pressed = false, holding = false, angle = 0, tracked = false },
-            [1] = { gripDown = false, pressed = false, holding = false, angle = 0, tracked = false },
+            [0] = { holding = false, angle = 0 },
+            [1] = { holding = false, angle = 0 },
         },
+        grips = VRCompanion.Grab.newGrips(),
         vehicle = nil,
         wheelNode = nil,
         direction = nil,
@@ -45,6 +43,7 @@ end
 local state = newState()
 
 local engine = VRCompanion.getEngineGlobal
+local Grab = VRCompanion.Grab
 
 local function isNode(node)
     return node ~= nil and node ~= 0
@@ -190,29 +189,11 @@ local function findSteeringWheel(self)
     return vehicle, wheel, direction, nil
 end
 
-local function updateGrips(self)
-    for _, hand in ipairs(HANDS) do
-        local entry = state.hands[hand]
-        local pose = self:getHandState(hand)
-        local squeezed = false
-        if pose.tracked == true then
-            local threshold = entry.gripDown and self.WHEEL_GRAB_GRIP_RELEASE or self.WHEEL_GRAB_GRIP_PRESS
-            squeezed = (pose.grip or 0) >= threshold
-        end
-        entry.pressed = squeezed and not entry.gripDown and entry.tracked
-        entry.gripDown = squeezed
-        entry.tracked = pose.tracked == true
-    end
-end
-
 local MEASURE_FUNCTIONS = { "getParent", "worldToLocal", "getTranslation" }
 
 local function measureHand(self, hand, wheel)
-    local pose = self:getHandState(hand)
-    if pose.tracked ~= true or pose.gripPoseTracked ~= true then return nil, "grip pose not tracked" end
     state.scratch = state.scratch or {}
-    local ok, why = self:headRelativePoseToWorld(pose.gripPoseX, pose.gripPoseY, pose.gripPoseZ,
-        pose.gripPoseQx, pose.gripPoseQy, pose.gripPoseQz, pose.gripPoseQw, state.scratch)
+    local ok, why = Grab.locateHand(self, hand, state.scratch)
     if not ok then return nil, why end
     for _, name in ipairs(MEASURE_FUNCTIONS) do
         if type(engine(name)) ~= "function" then return nil, name .. " is not available" end
@@ -245,43 +226,6 @@ local function releaseHand(hand)
     local entry = state.hands[hand]
     entry.holding = false
     entry.pin = nil
-end
-
-local function pinHand(hand, wheel)
-    local entry = state.hands[hand]
-    entry.pin = nil
-    local worldToLocal, getWorldQuaternion = engine("worldToLocal"), engine("getWorldQuaternion")
-    if type(worldToLocal) ~= "function" or type(getWorldQuaternion) ~= "function" then return end
-    local world = state.scratch
-    local ok, lx, ly, lz, nx, ny, nz, nw = pcall(function()
-        local x, y, z = worldToLocal(wheel.node, world.x, world.y, world.z)
-        local qx, qy, qz, qw = getWorldQuaternion(wheel.node)
-        return x, y, z, qx, qy, qz, qw
-    end)
-    if not ok or type(lx) ~= "number" then return end
-    local qx, qy, qz, qw = VRCompanion.multiplyQuaternions(-nx, -ny, -nz, nw, world.qx, world.qy, world.qz, world.qw)
-    entry.pin = { node = wheel.node, x = lx, y = ly, z = lz, qx = qx, qy = qy, qz = qz, qw = qw }
-end
-
-local function pinInTheWorld(pin)
-    local localToWorld, getWorldQuaternion = engine("localToWorld"), engine("getWorldQuaternion")
-    if pin == nil or type(localToWorld) ~= "function" or type(getWorldQuaternion) ~= "function" then return nil end
-    local ok, x, y, z, nx, ny, nz, nw = pcall(function()
-        local px, py, pz = localToWorld(pin.node, pin.x, pin.y, pin.z)
-        local qx, qy, qz, qw = getWorldQuaternion(pin.node)
-        return px, py, pz, qx, qy, qz, qw
-    end)
-    if not ok or type(x) ~= "number" then return nil end
-    local qx, qy, qz, qw = VRCompanion.multiplyQuaternions(nx, ny, nz, nw, pin.qx, pin.qy, pin.qz, pin.qw)
-    return x, y, z, qx, qy, qz, qw
-end
-
-local function distanceToPin(hand)
-    local x, y, z = pinInTheWorld(state.hands[hand].pin)
-    if x == nil then return nil end
-    local world = state.scratch
-    local dx, dy, dz = world.x - x, world.y - y, world.z - z
-    return math.sqrt(dx * dx + dy * dy + dz * dz)
 end
 
 local function anyHolding()
@@ -333,7 +277,8 @@ local function sendSteering(vehicle, value)
 end
 
 function VRCompanion:updateWheelGrab(dt)
-    updateGrips(self)
+    local grips = state.grips
+    Grab.updateGrips(self, grips)
     local vehicle, wheel, direction, reason = findSteeringWheel(self)
     reportAvailability(reason)
     if wheel == nil or (state.vehicle ~= nil and (state.vehicle ~= vehicle or state.wheelNode ~= wheel.node or state.direction ~= direction)) then
@@ -351,17 +296,16 @@ function VRCompanion:updateWheelGrab(dt)
     local sum, count = 0, 0
     for _, hand in ipairs(HANDS) do
         local entry = state.hands[hand]
-        if entry.holding and not entry.gripDown then releaseHand(hand) end
+        if entry.holding and not grips[hand].gripDown then releaseHand(hand) end
         if entry.holding then
-            if not self:takeVirtualGamepadInput(hand, "grip") then
+            if not Grab.reserveGrip(self, hand) then
                 releaseHand(hand)
             else
                 local angle = measureHand(self, hand, wheel)
                 if angle == nil then
                     releaseHand(hand)
                 else
-                    local away = distanceToPin(hand)
-                    if away ~= nil and away > self.WHEEL_GRAB_PULL_AWAY_DISTANCE then
+                    if Grab.isPulledAway(entry.pin, state.scratch, self.WHEEL_GRAB_PULL_AWAY_DISTANCE) then
                         releaseHand(hand)
                     else
                         sum = sum + wrapAngle(angle - entry.angle)
@@ -370,11 +314,11 @@ function VRCompanion:updateWheelGrab(dt)
                     end
                 end
             end
-        elseif entry.pressed then
+        elseif grips[hand].pressed then
             local inUse = self:isHandInUse(hand)
             local angle, radial, axial = measureHand(self, hand, wheel)
             local atRim = inUse and angle ~= nil and ringDistance(self, radial, axial) == 0
-            local mayGrab = atRim and self:takeVirtualGamepadInput(hand, "grip") == true
+            local mayGrab = atRim and Grab.reserveGrip(self, hand)
             reportSqueeze(self, hand, inUse, angle, radial, axial)
             if mayGrab then
                 if not anyHolding() then
@@ -384,13 +328,13 @@ function VRCompanion:updateWheelGrab(dt)
                 end
                 entry.holding = true
                 entry.angle = angle
-                pinHand(hand, wheel)
+                entry.pin = Grab.pin(wheel.node, state.scratch)
                 self:pulseHand(hand, self.WHEEL_GRAB_GRAB_PULSE_MS, self.WHEEL_GRAB_GRAB_PULSE_STRENGTH)
             end
-        elseif self:isHandInUse(hand) and not entry.gripDown then
+        elseif Grab.isHoverCandidate(self, hand, grips) then
             local angle, radial, axial = measureHand(self, hand, wheel)
             if angle ~= nil and ringDistance(self, radial, axial) == 0 then
-                self:takeVirtualGamepadInput(hand, "grip")
+                Grab.reserveGrip(self, hand)
             end
         end
     end
@@ -430,7 +374,7 @@ end
 function VRCompanion:getWheelGrabHandPose(hand)
     local entry = state.hands[hand]
     if entry == nil or not entry.holding then return nil end
-    return pinInTheWorld(entry.pin)
+    return Grab.pinInTheWorld(entry.pin)
 end
 
 function VRCompanion:isSteeringWheelHeld()
@@ -501,7 +445,7 @@ local function describeHand(self, hand, wheel)
             local distance = ringDistance(self, radial, axial)
             where = distance == 0 and "inside the ring" or string.format("%.2f m from the ring", distance)
             detail = string.format(" (%.2f m from the axis, %.2f m from the plane)", radial, axial)
-            local away = state.hands[hand].holding and distanceToPin(hand) or nil
+            local away = state.hands[hand].holding and Grab.distanceToPin(state.hands[hand].pin, state.scratch) or nil
             if away ~= nil then
                 detail = detail .. string.format(", %.2f m from its pinned point", away)
             end
