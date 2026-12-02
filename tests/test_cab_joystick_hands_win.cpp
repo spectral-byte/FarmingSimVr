@@ -74,7 +74,7 @@ TEST_F(CompanionModTest, WhileAJoystickIsHeldKeyboardGamepadAndMouseCallsForItsT
     EXPECT_EQ(CallsWithValue(L, "loader", kArm, kGamepadValue), 0) << "gamepad calls were dropped";
     EXPECT_EQ(CallsWithValue(L, "loader", kArm, kMouseValue), 0) << "mouse calls were dropped";
     EXPECT_EQ(CallsTo(L, "loader", kArm), 3) << "and only the hand's call reached the tool, once a frame";
-    EXPECT_NEAR(ToolMove(L, "loader", kArm), 0.5, 0.05) << "so the tool holds what the hand asked for";
+    EXPECT_NEAR(ToolMove(L, "loader", kArm), 0.4444, 0.05) << "so the tool holds what the hand asked for";
     EXPECT_EQ(RunLuauChunk(L, R"luau(
         for _, call in ipairs(StubCyl.callsTo(loader, 1)) do
             assert(call.analog == true and call.mouse == false, "the hand's call is analog and not a mouse call")
@@ -103,7 +103,7 @@ TEST_F(CompanionModTest, CallsForOtherToolsAndOtherVehiclesPassWhileAJoystickIsH
     EXPECT_GE(CallsWithValue(L, "other", kArm, kGamepadValue), 3) << "a tool of another vehicle with the same index is untouched";
     EXPECT_NEAR(ToolMove(L, "loader", kBucket), 0.77, 1e-9);
     EXPECT_NEAR(ToolMove(L, "other", kArm), 0.66, 1e-9);
-    EXPECT_NEAR(ToolMove(L, "loader", kArm), 0.5, 0.05) << "while the held tool still follows the hand";
+    EXPECT_NEAR(ToolMove(L, "loader", kArm), 0.4444, 0.05) << "while the held tool still follows the hand";
 }
 
 TEST_F(CompanionModTest, EveryCallPassesUnchangedWithNothingHeldAndAgainAsSoonAsTheHandLetsGo) {

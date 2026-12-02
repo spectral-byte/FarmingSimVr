@@ -25,7 +25,7 @@ TEST_F(CompanionModTest, SqueezingTheGripWithTheHandAtTheJoystickAndTiltingItFor
     CAB_MOVE_HAND_TO(kRight, SwungAboutX(L, "armStick", 10.0));
     CAB_FRAMES(2);
 
-    EXPECT_NEAR(LastValueTo(L, "loader", kArm), 0.5, 0.02) << "10 degrees of a 20 degree swing is half deflection";
+    EXPECT_NEAR(LastValueTo(L, "loader", kArm), 0.4444, 0.02) << "10 degrees is 8 degrees past the 2 degree deadzone of the 18 that are left to full deflection";
     EXPECT_EQ(RunLuauChunk(L, R"luau(
         for index, call in ipairs(StubCyl.calls) do
             assert(call.vehicle == loader, "call " .. index .. " went to the cab, not the implement that owns the tool")
@@ -45,7 +45,7 @@ TEST_F(CompanionModTest, TiltingTheHandBackSendsANegativeValueAndASwingPastFullD
 
     CAB_GRAB(kLeft, SwungAboutX(L, "armStick", 0.0));
     CAB_MOVE_HAND_TO(kLeft, SwungAboutX(L, "armStick", -5.0));
-    EXPECT_NEAR(LastValueTo(L, "loader", kArm), -0.25, 0.02);
+    EXPECT_NEAR(LastValueTo(L, "loader", kArm), -0.1667, 0.02);
     CAB_MOVE_HAND_TO(kLeft, SwungAboutX(L, "armStick", 45.0));
     EXPECT_NEAR(LastValueTo(L, "loader", kArm), 1.0, 1e-6);
     CAB_MOVE_HAND_TO(kLeft, SwungAboutX(L, "armStick", -45.0));
@@ -75,7 +75,7 @@ TEST_F(CompanionModTest, TheTiltIsMeasuredFromWhereTheHandWasWhenTheGripWasSquee
     CAB_FRAMES(2);
     EXPECT_NEAR(LastValueTo(L, "loader", kArm), 0.0, 0.01);
     CAB_MOVE_HAND_TO(kRight, SwungAboutX(L, "armStick", 22.0));
-    EXPECT_NEAR(LastValueTo(L, "loader", kArm), 0.5, 0.02);
+    EXPECT_NEAR(LastValueTo(L, "loader", kArm), 0.4444, 0.02);
 }
 
 TEST_F(CompanionModTest, LettingGoOfTheGripSendsNeutralOnceAndNothingAfterThat) {
@@ -120,7 +120,7 @@ TEST_F(CompanionModTest, ADashboardWhoseRangeRunsTheOtherWayMapsAForwardTiltToTh
 
     CAB_GRAB(kRight, SwungAboutX(L, "armStick", 0.0));
     CAB_MOVE_HAND_TO(kRight, SwungAboutX(L, "armStick", 10.0));
-    EXPECT_NEAR(LastValueTo(L, "loader", kArm), -0.5, 0.02);
+    EXPECT_NEAR(LastValueTo(L, "loader", kArm), -0.4444, 0.02);
 }
 
 TEST_F(CompanionModTest, TheNodeTheGameTiltsFollowsTheHandsSwingAsTheSameFractionOfItsRange) {
@@ -144,8 +144,8 @@ TEST_F(CompanionModTest, TheValueSentUndoesTheToolsInvertedAxisAndTheGamesArmSen
 
     CAB_GRAB(kRight, SwungAboutX(L, "armStick", 0.0));
     CAB_MOVE_HAND_TO(kRight, SwungAboutX(L, "armStick", 10.0));
-    EXPECT_NEAR(LastValueTo(L, "loader", kArm), -0.25, 0.02) << "the value the game turns into half deflection";
-    EXPECT_NEAR(Number(L, "loader.spec_cylindered.movingTools[1].move"), 0.5, 0.02) << "the tool's move is as far as the hand";
+    EXPECT_NEAR(LastValueTo(L, "loader", kArm), -0.2222, 0.02) << "the value the game turns into the deflection";
+    EXPECT_NEAR(Number(L, "loader.spec_cylindered.movingTools[1].move"), 0.4444, 0.02) << "the tool's move is as far as the hand";
 }
 
 TEST_F(CompanionModTest, ATiltAboutZMovesAJoystickWhoseDashboardRotatesAboutZ) {
@@ -156,5 +156,5 @@ TEST_F(CompanionModTest, ATiltAboutZMovesAJoystickWhoseDashboardRotatesAboutZ) {
 
     CAB_GRAB(kRight, SwungAboutZ(L, "armStick", 0.0));
     CAB_MOVE_HAND_TO(kRight, SwungAboutZ(L, "armStick", 10.0));
-    EXPECT_NEAR(LastValueTo(L, "loader", kArm), 0.5, 0.02);
+    EXPECT_NEAR(LastValueTo(L, "loader", kArm), 0.4444, 0.02);
 }

@@ -229,6 +229,9 @@ PERFORMANCE & SETTINGS
   * vrVirtualGamepad <on|off>            (the Motion Controllers as an Xbox pad you bind in the Controls screen; on by default)
   * vrWheelGrab <on|off>                 (steer by gripping the Steering Wheel with a Virtual Hand; on by default)
   * vrCabControls <on|off>              (move a loader or crane with a joystick in the cab by gripping it with a Virtual Hand; off by default)
+  * vrCabControlsDeadzone [degrees]     (how far a hand tilts a Cab Joystick before it moves anything, 0 to 15; 2 by default)
+  * vrCabControlsFullDeflection [degrees]
+                                         (how far a hand tilts a Cab Joystick for full movement, 5 to 60; 20 by default)
   * vrHandTools <on|off>                 (hold the pressure washer lance, flashlight, chainsaw, spray can, horse brush and
                                           fishing rod in your Tool Hand; on by default)
   * vrToolHand <left|right>              (which Motion Controller is the Tool Hand; right by default)

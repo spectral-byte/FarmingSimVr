@@ -127,6 +127,8 @@ TEST_F(SubsystemSettingsTest, ASavedFileHoldsTheSameKeysAndValuesAsBeforeTheRegi
     )luau", "=saveEverySetting"), 0);
     EXPECT_EQ(EvalLua(L, "saved"),
         "vrSettings.cabControls=true\n"
+        "vrSettings.cabControlsDeadzone=2\n"
+        "vrSettings.cabControlsFullDeflection=20\n"
         "vrSettings.chainsawReach=0.15\n"
         "vrSettings.desktopMirror=false\n"
         "vrSettings.dlssNearClipCab=0.1\n"
