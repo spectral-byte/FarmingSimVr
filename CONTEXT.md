@@ -189,7 +189,7 @@ The modelled wheel in a vehicle's cab that turns as the vehicle steers. Not ever
 _Avoid_: Wheel, cab wheel, steering (alone)
 
 **Wheel Grab**:
-Holding the Steering Wheel with a Motion Controller to steer the vehicle being driven, from its in-cab camera, by squeezing the grip with the Virtual Hand at the rim, with one hand or both. The Steering Wheel turns exactly as far as the hands do, so full lock may take turning hand over hand; while it is held, the hand's steering wins over every other steering input, and letting go hands steering back to the game, which centres the wheel as it does for any other input. It can be switched off on its own.
+Holding the Steering Wheel with a Motion Controller to steer the vehicle being driven, from its in-cab camera, by squeezing the grip with the Virtual Hand at the rim, with one hand or both. By default the Steering Wheel turns exactly as far as the hands do, so full lock may take turning hand over hand; an optional saved gain (`vrWheelGrabGain`, 0.5 to 3.0, 1.0 by default) scales the hands' turn for players who want less of it; while it is held, the hand's steering wins over every other steering input, and letting go hands steering back to the game, which centres the wheel as it does for any other input. It can be switched off on its own.
 _Avoid_: Grab steering, hand steering, VR steering, wheel grip
 
 **Cab Joystick**:
