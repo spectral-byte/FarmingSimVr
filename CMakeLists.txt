@@ -245,6 +245,7 @@ add_executable(fs25_vr_tests
     tests/test_grab_module.cpp
     tests/test_cab_joystick_input.cpp
     tests/test_cab_joystick_game_changes.cpp
+    tests/test_cab_joystick_hands_win.cpp
     tests/test_cab_joystick_diagnostics.cpp
     tests/test_cab_joystick_settings.cpp
     tests/test_cab_joystick_availability.cpp
