@@ -31,7 +31,7 @@ Spec spectral-byte/FarmingSimVr-issues#250, ticket spectral-byte/FarmingSimVr-is
   Lets the player steer by taking hold of the Steering Wheel with a Motion Controller (spec #89, ADR-0027).
   In the in-cab camera of the vehicle being driven, squeezing the grip with the hand's grip position inside a
   ring around the Steering Wheel's centre takes hold of it; turning the hand turns the Steering Wheel by the
-  same angle, and letting go of the grip lets go. The vehicle is steered the way a Wheel Peripheral steers it:
+  same angle (times the optional gain, vrWheelGrabGain, 1.0 by default), and letting go of the grip lets go. The vehicle is steered the way a Wheel Peripheral steers it:
   every frame while the Steering Wheel is held, vehicle:setSteeringInput(value, true, InputDevice.CATEGORY.WHEEL)
   is called, and nothing else is touched (the vehicle's own steering value is never written, so the game keeps
   its steering rate limit, its end stops and its multiplayer sync). When nothing is held nothing is sent, and the
@@ -50,8 +50,9 @@ Spec spectral-byte/FarmingSimVr-issues#250, ticket spectral-byte/FarmingSimVr-is
   TURNING: a hand's angle about the axis is measured in the plane of the Steering Wheel, in the frame of the node ABOVE
   the Steering Wheel node (which does not turn with it), from the hand's grip position. Each frame the target angle moves by the
   AVERAGE of the angle changes of the hands that held on the update before and still hold (a hand that grabs or lets go on an
-  update is not counted on it, so it neither halves nor adds to the others' turn), starting from the Steering Wheel's actual angle at the first grab, and
-  is clamped to full lock each way (the angles at the vehicle's minimum and maximum rotated time) with no slack kept
+  update is not counted on it, so it neither halves nor adds to the others' turn), multiplied by the gain (1.0 by default, so the
+  Steering Wheel turns exactly as far as the hands do; 0.5 to 3.0 when the player sets vrWheelGrabGain), starting from the
+  Steering Wheel's actual angle at the first grab, and is clamped to full lock each way (the angles at the vehicle's minimum and maximum rotated time) with no slack kept
   past the stop: turning back moves the Steering Wheel at once. The steering value sent is the inverse of what the game does
   with a value (Wheels.lua updateVehiclePhysics), so the node comes to rest at the target:
     rotatedTime = angle / (inCabRotation * direction)
@@ -97,6 +98,7 @@ Spec spectral-byte/FarmingSimVr-issues#250, ticket spectral-byte/FarmingSimVr-is
 
   PUBLIC SURFACE
     VRCompanion.wheelGrabEnabled           boolean, default true, saved (`vrWheelGrab on|off`)
+    VRCompanion.wheelGrabGain              number 0.5 to 3.0, default 1.0 (DEFAULT_ / MIN_ / MAX_WHEEL_GRAB_GAIN), saved (`vrWheelGrabGain`)
     VRCompanion.GRAB_GRIP_PRESS / _RELEASE (VRCompanionGrab.lua)         grip value that grabs / lets go (0..1)
     VRCompanion.WHEEL_GRAB_RING_INNER / _OUTER              the default ring's radii from the Steering Wheel's axis (m)
     VRCompanion.WHEEL_GRAB_RING_HALF_THICKNESS              how far from the ring's plane the ring reaches (m), measured or default
@@ -111,10 +113,12 @@ Spec spectral-byte/FarmingSimVr-issues#250, ticket spectral-byte/FarmingSimVr-is
                                                               or nil when the hand does not hold
     VRCompanion:isWheelGrabAvailable() -> boolean, reason     whether a grab is possible now (as of the last update)
     VRCompanion:setWheelGrabEnabled(enabled, save)
+    VRCompanion:setWheelGrabGain(gain, save) -> boolean       false (nothing changed) unless gain is a finite number from 0.5 to 3.0
+    VRCompanion:saveWheelGrabGainSetting(xmlFile, xml) / loadWheelGrabGainSetting(xmlFile, xml)   settings chain, key vrSettings.wheelGrabGain
     VRCompanion:saveWheelGrabSetting(xmlFile, xml) / loadWheelGrabSetting(xmlFile, xml)   settings chain
     VRCompanion:getWheelGrabDiagnostics() -> string          the state of Wheel Grab, one line
     VRCompanion:loadWheelGrab() / resetWheelGrab()   map load / unload (registered with the core, with the two console commands)
-    Console: vrWheelGrab [on|off], vrWheelGrabDiagnostics
+    Console: vrWheelGrab [on|off], vrWheelGrabGain [<gain> | reset], vrWheelGrabDiagnostics
 
   Hooks into the rest of the mod:
     MotionControllers  updateMotionControllers -> updateWheelGrab(dt), after the hands are polled; the saved setting
@@ -161,6 +165,8 @@ Spec spectral-byte/FarmingSimVr-issues#250, ticket spectral-byte/FarmingSimVr-is
 - **`VRCompanion:updateWheelGrab`, `state.target`**: The first hand to take hold: the target starts from where the Steering Wheel actually is. A Steering Wheel already at a stop is "at full lock" from the start, so the stop is felt only after the target has left it and come back (the grab's own pulse is all this hand feels at the stop).
 - **`VRCompanion:updateWheelGrab`, `for _, hand in ipairs(HANDS) do`**: The target reached a stop: every holding hand feels it, once, until the target has left the stop again.
 - **`VRCompanion:updateWheelGrab`, `for _, hand in ipairs(HANDS) do releaseHand(hand) end`**: Wheel Grab gave up on the steering function: every hold ends, as if the grips were let go.
+- **`activeGain`, `VRCompanion:setWheelGrabGain`, `VRCompanion:consoleCommandWheelGrabGain`**: The gain multiplies the hands' averaged turn before the target is clamped to full lock, so the full-lock pulse, the rate-limited `setSteeringInput` call, the turned-seat and crab-steering directions and the "hands win" wrap are unchanged. A missing, non-numeric or out-of-range value, a console argument that is not a finite number from 0.5 to 3.0, and `reset` fall back to or stay at the default 1.0 or the value held, never to anything else. The console command with no argument reports the gain and the usage; a valid value or `reset` is saved and shown as a blinking confirmation in English and German.
+- **`diagnosticFields`, `string.format("steering gain: %.2f", activeGain(self))`**: The gain in use.
 - **`diagnosticFields`, `wrapText`**: Whether the wrap that drops other devices' steering while the Steering Wheel is held is in place.
 - **`VRCompanion:loadWheelGrab`**: Map load: the class is wrapped again (resetWheelGrab lifted the wrap with the last map).
 - **`registerSubsystem "wheelGrab"`**: Registered with the core (the registry is documented in VRCompanionCore.lua). No update hook: updateWheelGrab runs from the Motion Controller poll, right after the hands are polled. The map-load hook is the re-wrap; it runs at every map load, whether or not the engine has addConsoleCommand. Unload is in reverse file order, after the Virtual Gamepad and before the Virtual Hands and the Menu Pointer; none of them reads the wrap.

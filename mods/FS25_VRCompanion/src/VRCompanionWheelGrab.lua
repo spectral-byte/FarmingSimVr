@@ -3,6 +3,11 @@ VRCompanion = VRCompanion or {}
 VRCompanion.DEFAULT_WHEEL_GRAB_ENABLED = true
 VRCompanion.wheelGrabEnabled = VRCompanion.DEFAULT_WHEEL_GRAB_ENABLED
 
+VRCompanion.DEFAULT_WHEEL_GRAB_GAIN = 1.0
+VRCompanion.MIN_WHEEL_GRAB_GAIN = 0.5
+VRCompanion.MAX_WHEEL_GRAB_GAIN = 3.0
+VRCompanion.wheelGrabGain = VRCompanion.DEFAULT_WHEEL_GRAB_GAIN
+
 VRCompanion.WHEEL_GRAB_RING_INNER = 0.10
 VRCompanion.WHEEL_GRAB_RING_OUTER = 0.25
 VRCompanion.WHEEL_GRAB_RING_HALF_THICKNESS = 0.15
@@ -24,6 +29,10 @@ VRCompanion.WHEEL_GRAB_FULL_LOCK_PULSE_STRENGTH = 0.8
 VRCompanion.WHEEL_GRAB_STEERING_FAILURES_BEFORE_GIVING_UP = 3
 
 local HANDS = { 0, 1 }
+
+local function activeGain(self)
+    return VRCompanion.parseFiniteNumber(self.wheelGrabGain, self.MIN_WHEEL_GRAB_GAIN, self.MAX_WHEEL_GRAB_GAIN) or self.DEFAULT_WHEEL_GRAB_GAIN
+end
 
 local function newState()
     return {
@@ -446,7 +455,7 @@ function VRCompanion:updateWheelGrab(dt)
 
     local wasAtFullLock = state.atFullLock
     if count > 0 then
-        state.target = state.target + sum / count
+        state.target = state.target + activeGain(self) * sum / count
     end
     state.target = math.max(low, math.min(high, state.target))
     state.atFullLock = state.target <= low or state.target >= high
@@ -515,6 +524,58 @@ function VRCompanion:loadWheelGrabSetting(xmlFile, xml)
     end
 end
 
+local SETTING_KEY_GAIN = "vrSettings.wheelGrabGain"
+local GAIN_USAGE = "Usage: vrWheelGrabGain [<gain> | reset] (0.5 to 3.0, saved, 1.0 turns the Steering Wheel exactly as far as the hands)"
+
+local function parseGain(self, value)
+    return VRCompanion.parseFiniteNumber(value, self.MIN_WHEEL_GRAB_GAIN, self.MAX_WHEEL_GRAB_GAIN)
+end
+
+function VRCompanion:setWheelGrabGain(gain, save)
+    gain = parseGain(self, gain)
+    if gain == nil then return false end
+    self.wheelGrabGain = gain
+    if save then
+        self:saveConfiguration()
+    end
+    return true
+end
+
+function VRCompanion:saveWheelGrabGainSetting(xmlFile, xml)
+    if type(xml.setFloat) == "function" then
+        xml.setFloat(xmlFile, SETTING_KEY_GAIN, activeGain(self))
+    end
+end
+
+function VRCompanion:loadWheelGrabGainSetting(xmlFile, xml)
+    if type(xml.getFloat) ~= "function" then return end
+    local loaded = parseGain(self, xml.getFloat(xmlFile, SETTING_KEY_GAIN))
+    if loaded ~= nil then
+        self.wheelGrabGain = loaded
+    end
+end
+
+function VRCompanion:consoleCommandWheelGrabGain(arg)
+    if arg == nil or arg == "" then
+        return string.format("Wheel Grab gain is %.2f. %s", activeGain(self), GAIN_USAGE)
+    end
+    local gain = self.DEFAULT_WHEEL_GRAB_GAIN
+    if string.lower(tostring(arg)) ~= "reset" then
+        gain = parseGain(self, arg)
+    end
+    if gain == nil or not self:setWheelGrabGain(gain, true) then
+        return GAIN_USAGE
+    end
+    local mission = g_currentMission or _G.g_currentMission
+    if mission ~= nil and type(mission.showBlinkingWarning) == "function" then
+        pcall(function()
+            mission:showBlinkingWarning(VRCompanion.formatLocalisedText("vrWheelGrabGain_set", "VR Wheel Grab Gain: %.2f (Saved)", gain), 2500)
+        end)
+    end
+    print(string.format("[FS25_VR] Wheel Grab gain set to: %.2f", gain))
+    return string.format("Wheel Grab gain set to: %.2f (Saved)", gain)
+end
+
 local ON_OFF_COMMAND = {
     name = "Wheel Grab", console = "vrWheelGrab", setter = "setWheelGrabEnabled",
     textKey = "vrWheelGrab_set", textFallback = "VR Wheel Grab: %s (Saved)",
@@ -578,6 +639,7 @@ local function diagnosticFields(self)
         describeHand(self, 1, wheel, rim),
         sentText,
         string.format("at full lock: %s", state.atFullLock and "yes" or "no"),
+        string.format("steering gain: %.2f", activeGain(self)),
         wrapText,
     }
 end
@@ -605,11 +667,21 @@ end
 VRCompanion:registerSubsystem("wheelGrab", {
     mapLoad = function(self) self:loadWheelGrab() end,
     mapUnload = function(self) self:resetWheelGrab() end,
-    saveSettings = function(self, xmlFile, xml) self:saveWheelGrabSetting(xmlFile, xml) end,
-    loadSettings = function(self, xmlFile, xml) self:loadWheelGrabSetting(xmlFile, xml) end,
-    resetSettings = function(self) self.wheelGrabEnabled = self.DEFAULT_WHEEL_GRAB_ENABLED end,
+    saveSettings = function(self, xmlFile, xml)
+        self:saveWheelGrabSetting(xmlFile, xml)
+        self:saveWheelGrabGainSetting(xmlFile, xml)
+    end,
+    loadSettings = function(self, xmlFile, xml)
+        self:loadWheelGrabSetting(xmlFile, xml)
+        self:loadWheelGrabGainSetting(xmlFile, xml)
+    end,
+    resetSettings = function(self)
+        self.wheelGrabEnabled = self.DEFAULT_WHEEL_GRAB_ENABLED
+        self.wheelGrabGain = self.DEFAULT_WHEEL_GRAB_GAIN
+    end,
     consoleCommands = {
         { name = "vrWheelGrab", description = "Turn Wheel Grab, steering by holding the Steering Wheel with a Motion Controller, on or off (saved): vrWheelGrab [on|off]", method = "consoleCommandSetWheelGrab" },
+        { name = "vrWheelGrabGain", description = "Scale how far the Steering Wheel turns for each turn of your hands when you grip it, from 0.5 to 3.0 (saved; 1.0 turns it exactly as far as your hands): vrWheelGrabGain [<gain> | reset]", method = "consoleCommandWheelGrabGain" },
         { name = "vrWheelGrabDiagnostics", description = "Report the Steering Wheel, each hand's distance to the rim ring, the grab and the steering sent: vrWheelGrabDiagnostics", method = "consoleCommandWheelGrabDiagnostics" },
     },
 })
