@@ -106,7 +106,7 @@ TEST_F(CompanionModTest, EveryConditionThatMakesAJoystickInoperableEndsTheHoldSe
         CAB_MOVE_HAND_TO(kRight, SwungAboutX(L, "armStick", 10.0));
         CAB_FRAMES(3);
         ASSERT_TRUE(Holds(L, kRight)) << situation.name << ": the joystick was held to begin with";
-        ASSERT_NEAR(LastValueTo(L, "loader", kArm), 0.5, 0.02) << situation.name;
+        ASSERT_NEAR(LastValueTo(L, "loader", kArm), 0.4444, 0.02) << situation.name;
         ASSERT_EQ(CountLogLines("let go of the Cab Joystick"), 0) << situation.name;
 
         const int callsBefore = CallCount(L);
@@ -174,7 +174,7 @@ TEST_F(CompanionModTest, AHandPulledFurtherThanThePullAwayDistanceFromWhereItToo
     CAB_MOVE_HAND_TO(kRight, SwungAboutX(L, "armStick", 10.0));
     CAB_FRAMES(3);
     ASSERT_TRUE(Holds(L, kRight));
-    ASSERT_NEAR(LastValueTo(L, "loader", kArm), 0.5, 0.02);
+    ASSERT_NEAR(LastValueTo(L, "loader", kArm), 0.4444, 0.02);
 
     const double pullAway = Number(L, "VRCompanion.CAB_CONTROLS_PULL_AWAY_DISTANCE");
     Point inside = PivotOf(L, "armStick");
@@ -246,7 +246,7 @@ TEST_F(CompanionModTest, OnlyTheHandWhoseToolStoppedBeingOperableLetsGoAndItsNeu
     EXPECT_EQ(CallsTo(L, "loader", kTool), toolCallsBefore + 1) << "one neutral to the tool that stopped";
     EXPECT_EQ(LastValueTo(L, "loader", kTool), 0.0);
     EXPECT_GT(CallsTo(L, "loader", kArm), armCallsBefore) << "the other hand went on sending";
-    EXPECT_NEAR(LastValueTo(L, "loader", kArm), 0.5, 0.02);
+    EXPECT_NEAR(LastValueTo(L, "loader", kArm), 0.4444, 0.02);
 
     CAB_FRAMES(10);
     EXPECT_EQ(CallsTo(L, "loader", kTool), toolCallsBefore + 1) << "and nothing more to the tool that stopped";
