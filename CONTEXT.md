@@ -193,7 +193,7 @@ Holding the Steering Wheel with a Motion Controller to steer the vehicle being d
 _Avoid_: Grab steering, hand steering, VR steering, wheel grip
 
 **Cab Joystick**:
-A joystick or lever modelled in a vehicle's cab that the game tilts to show the input of a moving tool, such as the arm or bucket of a front loader or a crane axis; the tool may belong to an attached implement instead of the vehicle. Found from the controlled vehicle's moving-tool dashboards, which name its node and its axis; the dashboards of one stick (a node per tilt direction, nested, or both on one node) make one Cab Joystick with an axis for each, so a loader joystick has the arm and the tool, and a crane joystick its crane axes. A foot pedal modelled the same way is found too. Not an Interactive Control Click Point, and not the Virtual Gamepad's thumbsticks.
+A joystick or lever modelled in a vehicle's cab that the game tilts to show the input of a moving tool, such as the arm or bucket of a front loader or a crane axis; the tool may belong to an attached implement instead of the vehicle. Found from the controlled vehicle's moving-tool dashboards, which name its node and its axis; the dashboards of one stick (a node per tilt direction, nested, or both on one node) make one Cab Joystick with an axis for each, so a loader joystick has the arm and the tool, and a crane joystick its crane axes. Not an Interactive Control Click Point, and not the Virtual Gamepad's thumbsticks.
 _Avoid_: Controller (that is a Motion Controller), joystick (alone, a physical one), lever (alone)
 
 **Cab Lever Grab**:

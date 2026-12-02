@@ -29,7 +29,7 @@ The code had 7,039 comments, and 11,608 of its 123,000 lines were nothing else. 
 | [ADR-0058](0058-installer-decisions.md) | Installer |
 | [ADR-0059](0059-build-ci-and-tool-decisions.md) | Build, CI, Release Scripts and Tools |
 | [ADR-0060](0060-test-stub-and-fake-decisions.md) | Test Stubs and Fakes |
-| [ADR-0061](0061-cab-joystick-grab-finds-dashboards-and-sends-moving-tool-input.md) | Cab Controls (Cab Joystick grab), a decision with the notes behind its code |
+| [ADR-0061](0061-cab-lever-grab-finds-cab-joysticks-and-sends-moving-tool-input.md) | Cab Lever Grab (Cab Controls), a decision with the notes behind its code |
 
 ## Status
 Accepted.
