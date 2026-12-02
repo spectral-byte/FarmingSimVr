@@ -138,6 +138,10 @@ CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), modified: scaled, rigg
             <en>VR Wheel Grab: %s (Saved)</en>
             <de>VR-Lenkradgreifen: %s (Gespeichert)</de>
         </text>
+        <text name="vrWheelGrabGain_set">
+            <en>VR Wheel Grab Gain: %.2f (Saved)</en>
+            <de>VR-Lenkradgreifen-Verstärkung: %.2f (Gespeichert)</de>
+        </text>
         <text name="vrCabControls_set">
             <en>VR Cab Controls: %s (Saved)</en>
             <de>VR-Kabinensteuerung: %s (Gespeichert)</de>

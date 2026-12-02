@@ -107,6 +107,7 @@ TEST_F(SubsystemSettingsTest, ASavedFileHoldsTheSameKeysAndValuesAsBeforeTheRegi
         run("vrMotionControllers", "off")
         run("vrPointerCone", "7")
         run("vrWheelGrab", "off")
+        run("vrWheelGrabGain", "2")
         run("vrCabControls", "on")
         run("vrHandTools", "off")
         run("vrToolHand", "left")
@@ -181,7 +182,8 @@ TEST_F(SubsystemSettingsTest, ASavedFileHoldsTheSameKeysAndValuesAsBeforeTheRegi
         "vrSettings.virtualGamepad=true\n"
         "vrSettings.virtualGamepadDefaultsWritten=true\n"
         "vrSettings.virtualGamepadRecenterMigrated=true\n"
-        "vrSettings.wheelGrab=false");
+        "vrSettings.wheelGrab=false\n"
+        "vrSettings.wheelGrabGain=2");
 }
 
 TEST_F(SubsystemSettingsTest, AnOldFileLoadsToTheSameSettingsAndTheSameVRBridgeCallsAtMapLoad) {
@@ -190,6 +192,7 @@ TEST_F(SubsystemSettingsTest, AnOldFileLoadsToTheSameSettingsAndTheSameVRBridgeC
             ["vrSettings.motionControllers"] = false,
             ["vrSettings.pointerConeDegrees"] = 7,
             ["vrSettings.wheelGrab"] = false,
+            ["vrSettings.wheelGrabGain"] = 1.5,
             ["vrSettings.handTools"] = false,
             ["vrSettings.toolHand"] = "left",
             ["vrSettings.chainsawReach"] = "0.15",

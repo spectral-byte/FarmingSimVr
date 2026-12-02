@@ -228,6 +228,8 @@ PERFORMANCE & SETTINGS
   * vrMotionControllers <on|off>         (use the Motion Controllers; on by default)
   * vrVirtualGamepad <on|off>            (the Motion Controllers as an Xbox pad you bind in the Controls screen; on by default)
   * vrWheelGrab <on|off>                 (steer by gripping the Steering Wheel with a Virtual Hand; on by default)
+  * vrWheelGrabGain [<gain>|reset]       (how far the Steering Wheel turns for each turn of your hands in Wheel Grab,
+                                          0.5 to 3.0; 1.0 turns it exactly as far as your hands, the default)
   * vrCabControls <on|off>              (move a loader or crane with a joystick in the cab by gripping it with a Virtual Hand; off by default)
   * vrCabControlsDeadzone [degrees]     (how far a hand tilts a Cab Joystick before it moves anything, 0 to 15; 2 by default)
   * vrCabControlsFullDeflection [degrees]
