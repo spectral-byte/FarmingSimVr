@@ -243,6 +243,7 @@ add_executable(fs25_vr_tests
     tests/test_wheel_grab_ending.cpp
     tests/test_wheel_grab_two_hands.cpp
     tests/test_wheel_grab_gain.cpp
+    tests/test_wheel_grab_rim.cpp
     tests/test_grab_module.cpp
     tests/test_cab_joystick_input.cpp
     tests/test_cab_joystick_game_changes.cpp
