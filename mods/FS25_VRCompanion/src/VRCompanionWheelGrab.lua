@@ -7,6 +7,13 @@ VRCompanion.WHEEL_GRAB_RING_INNER = 0.10
 VRCompanion.WHEEL_GRAB_RING_OUTER = 0.25
 VRCompanion.WHEEL_GRAB_RING_HALF_THICKNESS = 0.15
 
+VRCompanion.WHEEL_GRAB_RIM_MIN_RADIUS = 0.08
+VRCompanion.WHEEL_GRAB_RIM_MAX_RADIUS = 0.40
+VRCompanion.WHEEL_GRAB_RIM_MAX_AXIAL_OFFSET = 0.20
+VRCompanion.WHEEL_GRAB_RIM_HUB_RADIUS = 0.06
+VRCompanion.WHEEL_GRAB_RIM_INNER_FRACTION = 0.5
+VRCompanion.WHEEL_GRAB_RIM_OUTER_MARGIN = 0.05
+
 VRCompanion.WHEEL_GRAB_PULL_AWAY_DISTANCE = 0.30
 
 VRCompanion.WHEEL_GRAB_GRAB_PULSE_MS = 30
@@ -36,6 +43,7 @@ local function newState()
         sent = nil,
         atFullLock = false,
         sendFailures = 0,
+        rims = setmetatable({}, { __mode = "k" }),
     }
 end
 
@@ -205,21 +213,114 @@ local function measureHand(self, hand, wheel)
     return math.atan2(-dz, dx), math.sqrt(dx * dx + dz * dz), dy
 end
 
-local function ringDistance(self, radial, axial)
-    local along = math.max(self.WHEEL_GRAB_RING_INNER - radial, radial - self.WHEEL_GRAB_RING_OUTER, 0)
-    local across = math.max(math.abs(axial) - self.WHEEL_GRAB_RING_HALF_THICKNESS, 0)
+local SPHERE_FUNCTIONS = { "getShapeBoundingSphere", "getShapeGeometryBoundingSphere" }
+local MAX_SHAPE_DEPTH = 3
+local NO_MEASURING_FUNCTION = "the engine offers no measuring function"
+
+local function isFinite(value)
+    return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
+end
+
+local function collectShapes(node, depth, shapes)
+    local getHasClassId, classIds = engine("getHasClassId"), engine("ClassIds")
+    if type(getHasClassId) ~= "function" or type(classIds) ~= "table" or classIds.SHAPE == nil then
+        table.insert(shapes, node)
+        return
+    end
+    if getHasClassId(node, classIds.SHAPE) == true then table.insert(shapes, node) end
+    local getNumOfChildren, getChildAt = engine("getNumOfChildren"), engine("getChildAt")
+    if depth >= MAX_SHAPE_DEPTH or type(getNumOfChildren) ~= "function" or type(getChildAt) ~= "function" then return end
+    for index = 0, getNumOfChildren(node) - 1 do
+        collectShapes(getChildAt(node, index), depth + 1, shapes)
+    end
+end
+
+local function sphereOnAxis(query, shape, node)
+    local x, y, z, radius = query(shape)
+    if not (isFinite(x) and isFinite(y) and isFinite(z) and isFinite(radius)) or radius <= 0 then return nil end
+    if shape ~= node then
+        local localToLocal = engine("localToLocal")
+        if type(localToLocal) ~= "function" then return nil end
+        local _, localY = localToLocal(shape, node, x, y, z)
+        if not isFinite(localY) then return nil end
+        y = localY
+    end
+    return y, radius
+end
+
+local function measureRim(self, node)
+    local query
+    for _, name in ipairs(SPHERE_FUNCTIONS) do
+        if type(engine(name)) == "function" then
+            query = engine(name)
+            break
+        end
+    end
+    if query == nil then return nil, NO_MEASURING_FUNCTION end
+    local shapes = {}
+    local ok, failure = pcall(collectShapes, node, 0, shapes)
+    if not ok then return nil, "a query raised (" .. tostring(failure) .. ")" end
+    if #shapes == 0 then return nil, "the Steering Wheel and its children have no shape" end
+    local axial, radius
+    for _, shape in ipairs(shapes) do
+        local okSphere, shapeAxial, shapeRadius = pcall(sphereOnAxis, query, shape, node)
+        if not okSphere then return nil, "a query raised (" .. tostring(shapeAxial) .. ")" end
+        if shapeAxial ~= nil and (radius == nil or shapeRadius > radius) then axial, radius = shapeAxial, shapeRadius end
+    end
+    if radius == nil then return nil, "the bounds are degenerate" end
+    if radius < self.WHEEL_GRAB_RIM_MIN_RADIUS or radius > self.WHEEL_GRAB_RIM_MAX_RADIUS then
+        return nil, string.format("the rim radius %.2f m is outside the limits %.2f to %.2f m", radius,
+            self.WHEEL_GRAB_RIM_MIN_RADIUS, self.WHEEL_GRAB_RIM_MAX_RADIUS)
+    end
+    if math.abs(axial) > self.WHEEL_GRAB_RIM_MAX_AXIAL_OFFSET then
+        return nil, string.format("the axial offset %.2f m is outside the limits of %.2f m either side",
+            axial, self.WHEEL_GRAB_RIM_MAX_AXIAL_OFFSET)
+    end
+    return { radius = radius, axial = axial }
+end
+
+local function rimOf(self, vehicle, wheel)
+    if not VRCompanion.nodeExists(wheel.node) then return { reason = "the wheel node does not exist" } end
+    local perVehicle = state.rims[vehicle]
+    if perVehicle == nil then
+        perVehicle = {}
+        state.rims[vehicle] = perVehicle
+    end
+    local rim = perVehicle[wheel.node]
+    if rim == nil then
+        local measured, reason = measureRim(self, wheel.node)
+        rim = measured or { reason = reason }
+        perVehicle[wheel.node] = rim
+    end
+    return rim
+end
+
+local function ringOf(self, rim)
+    if rim.radius == nil then
+        return self.WHEEL_GRAB_RING_INNER, self.WHEEL_GRAB_RING_OUTER, self.WHEEL_GRAB_RING_HALF_THICKNESS, 0
+    end
+    return math.max(self.WHEEL_GRAB_RIM_HUB_RADIUS, rim.radius * self.WHEEL_GRAB_RIM_INNER_FRACTION),
+        rim.radius + self.WHEEL_GRAB_RIM_OUTER_MARGIN, self.WHEEL_GRAB_RING_HALF_THICKNESS, rim.axial
+end
+
+local function ringDistance(self, rim, radial, axial)
+    local inner, outer, halfThickness, plane = ringOf(self, rim)
+    local along = math.max(inner - radial, radial - outer, 0)
+    local across = math.max(math.abs(axial - plane) - halfThickness, 0)
     return math.sqrt(along * along + across * across)
 end
 
-local function centreDistance(self, radial, axial)
-    local across = radial - (self.WHEEL_GRAB_RING_INNER + self.WHEEL_GRAB_RING_OUTER) / 2
-    return math.sqrt(across * across + axial * axial)
+local function centreDistance(self, rim, radial, axial)
+    local inner, outer, _, plane = ringOf(self, rim)
+    local across = radial - (inner + outer) / 2
+    local up = axial - plane
+    return math.sqrt(across * across + up * up)
 end
 
-local function nearerJoystickDistance(self, hand, radial, axial)
+local function nearerJoystickDistance(self, hand, rim, radial, axial)
     if type(self.getCabJoystickGrabDistance) ~= "function" then return nil end
     local distance = self:getCabJoystickGrabDistance(hand)
-    if distance ~= nil and Grab.chooseControl(centreDistance(self, radial, axial), distance) == "joystick" then
+    if distance ~= nil and Grab.chooseControl(centreDistance(self, rim, radial, axial), distance) == "joystick" then
         return distance
     end
     return nil
@@ -231,7 +332,7 @@ local function releaseHand(hand)
     entry.pin = nil
 end
 
-local function reportSqueeze(self, hand, inUse, angle, radial, axial, joystickDistance, holdsJoystick)
+local function reportSqueeze(self, hand, rim, inUse, angle, radial, axial, joystickDistance, holdsJoystick)
     local outcome
     if not inUse then
         outcome = "not taken: the hand has not moved in the last few seconds, so it is not in use"
@@ -240,10 +341,10 @@ local function reportSqueeze(self, hand, inUse, angle, radial, axial, joystickDi
     elseif holdsJoystick then
         outcome = "not taken: the hand holds a Cab Joystick"
     else
-        local distance = ringDistance(self, radial, axial)
+        local distance = ringDistance(self, rim, radial, axial)
         if distance == 0 and joystickDistance ~= nil then
             outcome = string.format("not taken: a Cab Joystick is nearer (%.2f m, the ring's centre line is %.2f m)",
-                joystickDistance, centreDistance(self, radial, axial))
+                joystickDistance, centreDistance(self, rim, radial, axial))
         elseif distance == 0 then
             outcome = "taken"
         else
@@ -288,6 +389,7 @@ function VRCompanion:updateWheelGrab(dt)
     end
 
     local low, high = angleLimits(vehicle, wheel, direction)
+    local rim = rimOf(self, vehicle, wheel)
     local sum, count = 0, 0
     for _, hand in ipairs(HANDS) do
         local entry = state.hands[hand]
@@ -312,11 +414,11 @@ function VRCompanion:updateWheelGrab(dt)
         elseif grips[hand].pressed then
             local inUse = self:isHandInUse(hand)
             local angle, radial, axial = measureHand(self, hand, wheel)
-            local atRim = inUse and angle ~= nil and ringDistance(self, radial, axial) == 0
+            local atRim = inUse and angle ~= nil and ringDistance(self, rim, radial, axial) == 0
             local holdsJoystick = self:isHandHoldingCabJoystick(hand) == true
-            local joystickDistance = atRim and not holdsJoystick and nearerJoystickDistance(self, hand, radial, axial) or nil
+            local joystickDistance = atRim and not holdsJoystick and nearerJoystickDistance(self, hand, rim, radial, axial) or nil
             local mayGrab = atRim and not holdsJoystick and joystickDistance == nil and Grab.reserveGrip(self, hand)
-            reportSqueeze(self, hand, inUse, angle, radial, axial, joystickDistance, holdsJoystick)
+            reportSqueeze(self, hand, rim, inUse, angle, radial, axial, joystickDistance, holdsJoystick)
             if mayGrab then
                 if not Grab.anyHolding(state.hands) then
                     state.target = actualAngle(vehicle, wheel, direction)
@@ -330,7 +432,7 @@ function VRCompanion:updateWheelGrab(dt)
             end
         elseif Grab.isHoverCandidate(self, hand, grips) then
             local angle, radial, axial = measureHand(self, hand, wheel)
-            if angle ~= nil and ringDistance(self, radial, axial) == 0 then
+            if angle ~= nil and ringDistance(self, rim, radial, axial) == 0 then
                 Grab.reserveGrip(self, hand)
             end
         end
@@ -375,13 +477,14 @@ function VRCompanion:getWheelGrabHandPose(hand)
 end
 
 function VRCompanion:getSteeringWheelGrabDistance(hand)
-    local _, wheel, _, reason = findSteeringWheel(self)
+    local vehicle, wheel, _, reason = findSteeringWheel(self)
     if wheel == nil then return nil, reason end
     local angle, radial, axial = measureHand(self, hand, wheel)
     if angle == nil then return nil, "the hand is not located (" .. tostring(radial) .. ")" end
-    local outside = ringDistance(self, radial, axial)
+    local rim = rimOf(self, vehicle, wheel)
+    local outside = ringDistance(self, rim, radial, axial)
     if outside > 0 then return nil, string.format("the hand is %.2f m from the ring", outside) end
-    return centreDistance(self, radial, axial)
+    return centreDistance(self, rim, radial, axial)
 end
 
 function VRCompanion:isSteeringWheelHeld()
@@ -421,7 +524,7 @@ function VRCompanion:consoleCommandSetWheelGrab(arg)
     return Grab.consoleCommandOnOff(self, arg, ON_OFF_COMMAND, self.wheelGrabEnabled ~= false)
 end
 
-local function describeHand(self, hand, wheel)
+local function describeHand(self, hand, wheel, rim)
     local pose = self:getHandState(hand)
     local where, detail = "no Steering Wheel to measure from", ""
     if wheel ~= nil then
@@ -429,7 +532,7 @@ local function describeHand(self, hand, wheel)
         if angle == nil then
             where = "not located (" .. tostring(radial) .. ")"
         else
-            local distance = ringDistance(self, radial, axial)
+            local distance = ringDistance(self, rim, radial, axial)
             where = distance == 0 and "inside the ring" or string.format("%.2f m from the ring", distance)
             detail = string.format(" (%.2f m from the axis, %.2f m from the plane)", radial, axial)
             local away = state.hands[hand].holding and Grab.distanceToPin(state.hands[hand].pin, state.scratch) or nil
@@ -447,10 +550,16 @@ local function diagnosticFields(self)
     local wheel, direction = nil, nil
     if vehicle ~= nil then wheel, direction = steeringWheelOf(vehicle) end
     local _, _, _, reason = findSteeringWheel(self)
-    local wheelText = "Steering Wheel: none"
+    local wheelText, rimText, rim = "Steering Wheel: none", "Steering Wheel rim: no Steering Wheel to measure", nil
     if wheel ~= nil then
         local low, high = angleLimits(vehicle, wheel, direction)
         wheelText = string.format("Steering Wheel: found (full lock %.2f to %.2f rad)", low, high)
+        rim = rimOf(self, vehicle, wheel)
+        if rim.radius ~= nil then
+            rimText = string.format("Steering Wheel rim measured: radius %.2f m, axial offset %.2f m", rim.radius, rim.axial)
+        else
+            rimText = "Steering Wheel rim not measured: default ring (" .. rim.reason .. ")"
+        end
     end
     local sentText = "steering sent: none (nothing held)"
     if state.sent ~= nil then sentText = string.format("steering sent: %.2f (analog, Wheel Peripheral)", state.sent) end
@@ -464,8 +573,9 @@ local function diagnosticFields(self)
         string.format("Wheel Grab: %s", self.wheelGrabEnabled ~= false and "on" or "off"),
         reason == nil and "available: yes" or ("available: no (" .. reason .. ")"),
         wheelText,
-        describeHand(self, 0, wheel),
-        describeHand(self, 1, wheel),
+        rimText,
+        describeHand(self, 0, wheel, rim),
+        describeHand(self, 1, wheel, rim),
         sentText,
         string.format("at full lock: %s", state.atFullLock and "yes" or "no"),
         wrapText,
