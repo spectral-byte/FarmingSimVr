@@ -47,6 +47,14 @@ function Grab.isHoverCandidate(mod, hand, grips)
     return mod:isHandInUse(hand) and not grips[hand].gripDown
 end
 
+function Grab.chooseControl(wheelDistance, joystickDistance)
+    if wheelDistance == nil and joystickDistance == nil then return nil end
+    if joystickDistance == nil then return "wheel" end
+    if wheelDistance == nil then return "joystick" end
+    if joystickDistance < wheelDistance then return "joystick" end
+    return "wheel"
+end
+
 function Grab.pin(node, world)
     local worldToLocal, getWorldQuaternion = engine("worldToLocal"), engine("getWorldQuaternion")
     if type(worldToLocal) ~= "function" or type(getWorldQuaternion) ~= "function" then return nil end

@@ -160,12 +160,12 @@ TEST_F(CompanionModTest, AHandThatIsHoldingTheSteeringWheelDoesNotTakeAJoystickA
     ASSERT_EQ(RunLuauChunk(L, R"luau(
         StubSteer.install()
         StubSteer.equip(cab.vehicle, { parent = cab.parent })
-        local x, y, z = StubSteer.rimPoint(cab.vehicle, 0.18, 0.0)
+        local x, y, z = StubSteer.rimPoint(cab.vehicle, 0.18, 0.0, 0.10)
         setTranslation(armStick, x, y, z)
     )luau", "=wheelAtTheJoystick"), 0);
     SetGameTime(10000);
 
-    CAB_GRAB(kRight, PivotOf(L, "armStick"));
+    CAB_GRAB(kRight, wheel_grab_test::RimPoint(L, 0.18, 0.0));
     EXPECT_EQ(EvalLua(L, "tostring(VRCompanion:isHandHoldingSteeringWheel(1))"), "true");
     EXPECT_FALSE(Holds(L, kRight));
 }

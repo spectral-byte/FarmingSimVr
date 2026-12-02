@@ -820,6 +820,12 @@ function VRCompanion:isHandHoldingCabJoystick(hand)
     return entry ~= nil and entry.holding
 end
 
+function VRCompanion:getCabJoystickGrabDistance(hand)
+    if state.reason ~= nil or state.hands[hand] == nil or not locateHand(self, hand) then return nil end
+    local _, distance = nearestGrabbable(self, hand)
+    return distance
+end
+
 function VRCompanion:getCabJoystickHandPose(hand)
     local entry = state.hands[hand]
     if entry == nil or not entry.holding then return nil end
@@ -1031,6 +1037,46 @@ local function describeHand(self, hand)
     return string.format("%s hand: %s, grip %.2f, %s%s%s", name, where, pose.grip or 0, holding, sentText, ended)
 end
 
+local function joystickCandidate(self, hand, reason)
+    if reason ~= nil then return nil, nil, reason end
+    local located, why = locateHand(self, hand)
+    if not located then return nil, nil, "the hand is not located (" .. tostring(why) .. ")" end
+    local joystick, distance = nearestGrabbable(self, hand)
+    if joystick ~= nil then return joystick, distance, nil end
+    local nearest, nearestDistance = nearestJoystick()
+    if nearest == nil then return nil, nil, "there is none" end
+    if nearestDistance > self.CAB_CONTROLS_GRAB_RADIUS then
+        return nil, nil, string.format("the nearest is %.2f m away, reach is %.2f m", nearestDistance, self.CAB_CONTROLS_GRAB_RADIUS)
+    end
+    if nearest.why ~= nil then return nil, nil, "the nearest cannot be used: " .. nearest.why end
+    return nil, nil, "the nearest is held by the other hand"
+end
+
+local function wheelCandidate(self, hand)
+    if type(self.getSteeringWheelGrabDistance) ~= "function" then return nil, "Wheel Grab is not loaded" end
+    return self:getSteeringWheelGrabDistance(hand)
+end
+
+local function describeChoice(self, hand, reason)
+    local name = (HAND_NAMES[hand]:gsub("^%l", string.upper))
+    if state.hands[hand].holding then return name .. " hand would take: nothing (it holds a Cab Joystick)" end
+    if self:isHandHoldingSteeringWheel(hand) == true then return name .. " hand would take: nothing (it holds the Steering Wheel)" end
+    local joystick, joystickDistance, joystickWhy = joystickCandidate(self, hand, reason)
+    local wheelDistance, wheelWhy = wheelCandidate(self, hand)
+    local rim = wheelDistance ~= nil and string.format("%.2f m from the ring's centre line", wheelDistance) or nil
+    local choice = Grab.chooseControl(wheelDistance, joystickDistance)
+    local unused = self:isHandInUse(hand) and "" or ", but the hand has not moved in the last few seconds, so it is not in use"
+    if choice == "joystick" then
+        local over = rim ~= nil and (", nearer than the Steering Wheel at " .. rim) or ""
+        return string.format("%s hand would take: Cab Joystick %s (%.2f m%s)%s", name, nodeName(joystick.node), joystickDistance, over, unused)
+    end
+    if choice == "wheel" then
+        local over = joystick ~= nil and string.format(", nearer than the Cab Joystick %s at %.2f m", nodeName(joystick.node), joystickDistance) or ""
+        return string.format("%s hand would take: the Steering Wheel (%s%s)%s", name, rim, over, unused)
+    end
+    return string.format("%s hand would take: nothing (the Steering Wheel: %s; Cab Joystick: %s)", name, tostring(wheelWhy), tostring(joystickWhy))
+end
+
 local function diagnosticFields(self)
     local vehicle = self:getControlledVehicle()
     local count = 0
@@ -1059,6 +1105,8 @@ local function diagnosticFields(self)
     end
     table.insert(fields, describeHand(self, 0))
     table.insert(fields, describeHand(self, 1))
+    table.insert(fields, describeChoice(self, 0, reason))
+    table.insert(fields, describeChoice(self, 1, reason))
     local wrapText = "moving tool input wrap: not installed"
     if wraps:problem() ~= nil then
         wrapText = "moving tool input wrap: gave up (" .. wraps:problem() .. ")"
