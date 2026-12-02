@@ -1,4 +1,5 @@
 #include "cab_joystick_axes_support.h"
+#include "cab_joystick_skid_steer_support.h"
 #include <string>
 
 namespace {
@@ -73,4 +74,25 @@ TEST_F(CompanionModTest, TheUpdateOfAJoystickAHandHoversOverAllocatesNothingPerU
 
     EXPECT_LE(BytesAllocatedPerUpdates(L, "VRCompanion:updateCabControls(16.6)"), kSlackBytes)
         << "Cab Controls allocated while a hand hovered over a joystick, over " << kUpdates << " updates";
+}
+
+TEST_F(CompanionModTest, TheUpdateOfAJoystickWithAHandleAllocatesNothingPerUpdateWhetherAHandHoldsItOrHoversOverIt) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartSkidSteerMod(L, bridge));
+    SetGameTime(10000);
+
+    CAB_BRING_HAND(kRight, PivotOf(L, "handTarget"));
+    ASSERT_FALSE(Holds(L, kRight));
+    EXPECT_LE(BytesAllocatedPerUpdates(L, "VRCompanion:updateCabControls(16.6)"), kSlackBytes)
+        << "Cab Controls allocated while a hand hovered over a joystick with a handle, over " << kUpdates << " updates";
+
+    CAB_GRAB(kRight, PivotOf(L, "handTarget"));
+    CAB_MOVE_HAND_TO(kRight, HandTargetSwungAboutX(L, 10.0));
+    CAB_FRAMES(3);
+    ASSERT_TRUE(Holds(L, kRight));
+    ASSERT_EQ(RunLuauChunk(L, "StubCyl.recording = false", "=stopRecording"), 0);
+    EXPECT_LE(BytesAllocatedPerUpdates(L, "VRCompanion:updateCabControls(16.6)"), kSlackBytes)
+        << "Cab Controls allocated while a hand held a joystick with a handle, over " << kUpdates << " updates";
+    ASSERT_TRUE(Holds(L, kRight));
 }
