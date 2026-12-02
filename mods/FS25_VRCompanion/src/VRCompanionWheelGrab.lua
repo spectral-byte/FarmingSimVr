@@ -218,6 +218,20 @@ local function ringDistance(self, radial, axial)
     return math.sqrt(along * along + across * across)
 end
 
+local function centreDistance(self, radial, axial)
+    local across = radial - (self.WHEEL_GRAB_RING_INNER + self.WHEEL_GRAB_RING_OUTER) / 2
+    return math.sqrt(across * across + axial * axial)
+end
+
+local function nearerJoystickDistance(self, hand, radial, axial)
+    if type(self.getCabJoystickGrabDistance) ~= "function" then return nil end
+    local distance = self:getCabJoystickGrabDistance(hand)
+    if distance ~= nil and Grab.chooseControl(centreDistance(self, radial, axial), distance) == "joystick" then
+        return distance
+    end
+    return nil
+end
+
 local function wrapAngle(angle)
     return (angle + math.pi) % (2 * math.pi) - math.pi
 end
@@ -241,15 +255,20 @@ local function reportAvailability(reason)
     state.reason = reason
 end
 
-local function reportSqueeze(self, hand, inUse, angle, radial, axial)
+local function reportSqueeze(self, hand, inUse, angle, radial, axial, joystickDistance, holdsJoystick)
     local outcome
     if not inUse then
         outcome = "not taken: the hand has not moved in the last few seconds, so it is not in use"
     elseif angle == nil then
         outcome = "not taken: the hand is not located (" .. tostring(radial) .. ")"
+    elseif holdsJoystick then
+        outcome = "not taken: the hand holds a Cab Joystick"
     else
         local distance = ringDistance(self, radial, axial)
-        if distance == 0 then
+        if distance == 0 and joystickDistance ~= nil then
+            outcome = string.format("not taken: a Cab Joystick is nearer (%.2f m, the ring's centre line is %.2f m)",
+                joystickDistance, centreDistance(self, radial, axial))
+        elseif distance == 0 then
             outcome = "taken"
         else
             outcome = string.format("not taken: %.2f m from the ring", distance)
@@ -318,8 +337,10 @@ function VRCompanion:updateWheelGrab(dt)
             local inUse = self:isHandInUse(hand)
             local angle, radial, axial = measureHand(self, hand, wheel)
             local atRim = inUse and angle ~= nil and ringDistance(self, radial, axial) == 0
-            local mayGrab = atRim and Grab.reserveGrip(self, hand)
-            reportSqueeze(self, hand, inUse, angle, radial, axial)
+            local holdsJoystick = self:isHandHoldingCabJoystick(hand) == true
+            local joystickDistance = atRim and not holdsJoystick and nearerJoystickDistance(self, hand, radial, axial) or nil
+            local mayGrab = atRim and not holdsJoystick and joystickDistance == nil and Grab.reserveGrip(self, hand)
+            reportSqueeze(self, hand, inUse, angle, radial, axial, joystickDistance, holdsJoystick)
             if mayGrab then
                 if not anyHolding() then
                     state.target = actualAngle(vehicle, wheel, direction)
@@ -375,6 +396,16 @@ function VRCompanion:getWheelGrabHandPose(hand)
     local entry = state.hands[hand]
     if entry == nil or not entry.holding then return nil end
     return Grab.pinInTheWorld(entry.pin)
+end
+
+function VRCompanion:getSteeringWheelGrabDistance(hand)
+    local _, wheel, _, reason = findSteeringWheel(self)
+    if wheel == nil then return nil, reason end
+    local angle, radial, axial = measureHand(self, hand, wheel)
+    if angle == nil then return nil, "the hand is not located (" .. tostring(radial) .. ")" end
+    local outside = ringDistance(self, radial, axial)
+    if outside > 0 then return nil, string.format("the hand is %.2f m from the ring", outside) end
+    return centreDistance(self, radial, axial)
 end
 
 function VRCompanion:isSteeringWheelHeld()
