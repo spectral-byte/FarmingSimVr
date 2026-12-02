@@ -23,6 +23,7 @@ struct Situation {
     std::function<void(lua_State*, FakeTrackedHeadset&)> begin;
     std::function<void(lua_State*, FakeTrackedHeadset&)> end;
     bool handStaysTracked = true;
+    bool sendsNeutral = true;
 };
 
 void Run(lua_State* L, const char* code) {
@@ -46,7 +47,9 @@ std::vector<Situation> Situations() {
     add("controlling the vehicle is not allowed", "cab.vehicle.stubControlAllowed = false", "cab.vehicle.stubControlAllowed = true");
     add("the controlled vehicle changes", "g_currentMission.controlledVehicle = otherVehicle",
         "g_currentMission.controlledVehicle = cab.vehicle");
+    all.back().sendsNeutral = false;
     add("the player gets out", "g_currentMission.controlledVehicle = nil", "g_currentMission.controlledVehicle = cab.vehicle");
+    all.back().sendsNeutral = false;
     add("Cab Controls are switched off", "runCommand('vrCabControls', 'off')", "runCommand('vrCabControls', 'on')");
     add("Motion Controllers are switched off", "runCommand('vrMotionControllers', 'off')", "runCommand('vrMotionControllers', 'on')");
     add("the Injector stops offering hand states", "_G.savedGetHandState = VRBridge.getHandState; VRBridge.getHandState = nil",
@@ -70,7 +73,7 @@ void FreshState(lua_State*& L) {
 
 }
 
-TEST_F(CompanionModTest, EverySituationThatMakesCabControlsInertEndsTheHoldAtOnceWithOneNeutralAndSendsNothingMore) {
+TEST_F(CompanionModTest, EverySituationThatMakesCabControlsInertEndsTheHoldAtOnceWithOneNeutralWhereTheVehicleIsStillControlledAndSendsNothingMore) {
     for (const Situation& situation : Situations()) {
         FreshState(L);
         FakeTrackedHeadset headset;
@@ -89,12 +92,12 @@ TEST_F(CompanionModTest, EverySituationThatMakesCabControlsInertEndsTheHoldAtOnc
         CAB_FRAMES(1);
         EXPECT_FALSE(Holds(L, kRight)) << situation.name << ": the hand still held the joystick";
         EXPECT_EQ(EvalLua(L, "tostring(VRCompanion:isCabJoystickHeld())"), "false") << situation.name;
-        EXPECT_EQ(CallCount(L), callsBefore + 1) << situation.name << ": exactly one call, the neutral";
-        EXPECT_EQ(LastValueTo(L, "loader", kArm), 0.0) << situation.name << ": and it was neutral";
+        EXPECT_EQ(CallCount(L), callsBefore + (situation.sendsNeutral ? 1 : 0)) << situation.name << ": one call, the neutral, only where the vehicle is still controlled";
+        if (situation.sendsNeutral) EXPECT_EQ(LastValueTo(L, "loader", kArm), 0.0) << situation.name << ": and it was neutral";
 
         headset.SetHandPose(kRight, HandAtWorld(SwungAboutX(L, "armStick", 20.0)), situation.handStaysTracked);
         CAB_FRAMES(30);
-        EXPECT_EQ(CallCount(L), callsBefore + 1) << situation.name << ": input went on";
+        EXPECT_EQ(CallCount(L), callsBefore + (situation.sendsNeutral ? 1 : 0)) << situation.name << ": input went on";
     }
 }
 
