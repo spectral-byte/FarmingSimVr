@@ -10,6 +10,8 @@
         StubCyl.calls = {}
         StubCyl.keys = {}
         StubCyl.failures = StubCyl.variant == "raises" and math.huge or 0
+        StubCyl.failingTool = nil
+        StubCyl.recording = true
         equipped = {}
         _G.GameSettings = { SETTING = { EASY_ARM_CONTROL = "easyArmControl", VEHICLE_ARM_SENSITIVITY = "vehicleArmSensitivity" } }
         _G.g_gameSettings = {
@@ -23,8 +25,13 @@
                 StubCyl.failures = StubCyl.failures - 1
                 error("Cylindered.actionEventInput: the moving tool branch is broken")
             end
-            table.insert(StubCyl.calls, { vehicle = self, action = actionName, value = inputValue, tool = callbackState,
-                analog = isAnalog, mouse = isMouse })
+            if StubCyl.failingTool ~= nil and StubCyl.failingTool.owner == self and StubCyl.failingTool.tool == callbackState then
+                error("Cylindered.actionEventInput: this one moving tool is broken")
+            end
+            if StubCyl.recording ~= false then
+                table.insert(StubCyl.calls, { vehicle = self, action = actionName, value = inputValue, tool = callbackState,
+                    analog = isAnalog, mouse = isMouse })
+            end
             local tool = self.spec_cylindered.movingTools[callbackState]
             if tool == nil then return end
             tool.lastInputTime = now()
@@ -44,6 +51,10 @@
     end
 
     function StubCyl.failNextCalls(count) StubCyl.failures = count end
+
+    function StubCyl.failTool(owner, toolIndex)
+        StubCyl.failingTool = owner ~= nil and { owner = owner, tool = toolIndex } or nil
+    end
 
     local DEVICES = {
         keyboard = { analog = false, mouse = false },
@@ -191,7 +202,14 @@
     function StubCyl.detach(vehicle, implementObject)
         local list = vehicle.spec_attacherJoints.attachedImplements
         for index, implement in ipairs(list) do
-            if implement.object == implementObject then table.remove(list, index) break end
+            if implement.object == implementObject then
+                for _, tool in ipairs(implementObject.spec_cylindered.movingTools) do
+                    tool.move = 0
+                    tool.externalMove = 0
+                end
+                table.remove(list, index)
+                break
+            end
         end
     end
 
