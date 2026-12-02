@@ -121,6 +121,39 @@ TEST_F(CompanionModTest, ARimPlaneFarFromTheNodeFallsBackToTheDefaultRing) {
     EXPECT_THE_DEFAULT_RING("outside the limits");
 }
 
+TEST_F(CompanionModTest, ASphereCentreFarOffTheAxisFallsBackToTheDefaultRing) {
+    START_CAB("bounds = { size = 'normal', centreX = 0.15 }");
+    EXPECT_THE_DEFAULT_RING("off the axis");
+}
+
+TEST_F(CompanionModTest, ASphereCentreFarOffTheAxisOfAChildShapeFallsBackToTheDefaultRing) {
+    START_CAB("bounds = { size = 'normal', centreX = 0.15, onChild = true }");
+    EXPECT_THE_DEFAULT_RING("off the axis");
+}
+
+TEST_F(CompanionModTest, ASphereCentreSlightlyOffTheAxisIsStillMeasured) {
+    START_CAB("bounds = { size = 'normal', centreX = 0.05 }");
+
+    const std::string report = Diagnostics(L);
+
+    EXPECT_NE(report.find("rim measured"), std::string::npos) << report;
+    EXPECT_NE(report.find("radius 0.20 m"), std::string::npos) << report;
+}
+
+TEST_F(CompanionModTest, ASteeringWheelNodeTheEngineNoLongerKnowsIsReportedAsTheSteeringWheel) {
+    START_CAB("bounds = 'normal'");
+    ASSERT_EQ(RunLuauChunk(L, R"luau(
+        local wheelNode = StubSteer.wheelNode(cab.vehicle)
+        _G.entityExists = function(node) return node ~= wheelNode end
+    )luau", "=forgetWheelNode"), 0);
+    FRAMES(2);
+
+    const std::string report = Diagnostics(L);
+
+    EXPECT_NE(report.find("default ring (the Steering Wheel node does not exist)"), std::string::npos) << report;
+    EXPECT_EQ(report.find("the wheel node"), std::string::npos) << report;
+}
+
 TEST_F(CompanionModTest, ASteeringWheelNodeIsMeasuredOnceHoweverOftenItIsGrabbed) {
     START_CAB("bounds = 'normal'");
 
