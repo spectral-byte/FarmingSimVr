@@ -326,6 +326,24 @@ local function centreDistance(self, rim, radial, axial)
     return math.sqrt(across * across + up * up)
 end
 
+local function rimCircle(self, rim)
+    if rim.radius ~= nil then return rim.radius, rim.axial end
+    return (self.WHEEL_GRAB_RING_INNER + self.WHEEL_GRAB_RING_OUTER) / 2, 0
+end
+
+local function distanceToRim(self, rim, radial, axial)
+    local radius, plane = rimCircle(self, rim)
+    local across, up = radial - radius, axial - plane
+    return math.sqrt(across * across + up * up)
+end
+
+local function pullAwayDistance(self, hand, rim, radial, axial)
+    if activeGain(self) == self.DEFAULT_WHEEL_GRAB_GAIN then
+        return Grab.distanceToPin(state.hands[hand].pin, state.scratch), "its pinned point"
+    end
+    return distanceToRim(self, rim, radial, axial), "the rim"
+end
+
 local function nearerJoystickDistance(self, hand, rim, radial, axial)
     if type(self.getCabJoystickGrabDistance) ~= "function" then return nil end
     local distance = self:getCabJoystickGrabDistance(hand)
@@ -407,11 +425,12 @@ function VRCompanion:updateWheelGrab(dt)
             if not Grab.reserveGrip(self, hand) then
                 releaseHand(hand)
             else
-                local angle = measureHand(self, hand, wheel)
+                local angle, radial, axial = measureHand(self, hand, wheel)
                 if angle == nil then
                     releaseHand(hand)
                 else
-                    if Grab.isPulledAway(entry.pin, state.scratch, self.WHEEL_GRAB_PULL_AWAY_DISTANCE) then
+                    local away = pullAwayDistance(self, hand, rim, radial, axial)
+                    if away ~= nil and away > self.WHEEL_GRAB_PULL_AWAY_DISTANCE then
                         releaseHand(hand)
                     else
                         sum = sum + Grab.wrapAngle(angle - entry.angle)
@@ -596,9 +615,10 @@ local function describeHand(self, hand, wheel, rim)
             local distance = ringDistance(self, rim, radial, axial)
             where = distance == 0 and "inside the ring" or string.format("%.2f m from the ring", distance)
             detail = string.format(" (%.2f m from the axis, %.2f m from the plane)", radial, axial)
-            local away = state.hands[hand].holding and Grab.distanceToPin(state.hands[hand].pin, state.scratch) or nil
+            local away, from
+            if state.hands[hand].holding then away, from = pullAwayDistance(self, hand, rim, radial, axial) end
             if away ~= nil then
-                detail = detail .. string.format(", %.2f m from its pinned point", away)
+                detail = detail .. string.format(", %.2f m from %s", away, from)
             end
         end
     end
