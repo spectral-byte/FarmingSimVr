@@ -117,6 +117,10 @@ local function isHoldingSteeringWheel(self, hand)
     return self:isHandHoldingSteeringWheel(hand) == true
 end
 
+local function isHoldingCabJoystick(self, hand)
+    return self:isHandHoldingCabJoystick(hand) == true
+end
+
 local function isHoldingHandTool(self, hand)
     return not self:isMenuQuadShown() and self:isHandHoldingHandTool(hand) == true
 end
@@ -126,7 +130,8 @@ local function isCarryingHeldObject(self, hand)
 end
 
 local function isPointerCandidate(self, hand)
-    return state.inUse[hand] and not isHoldingSteeringWheel(self, hand) and not isHoldingHandTool(self, hand)
+    return state.inUse[hand] and not isHoldingSteeringWheel(self, hand) and not isHoldingCabJoystick(self, hand)
+        and not isHoldingHandTool(self, hand)
         and not isCarryingHeldObject(self, hand)
 end
 
@@ -324,7 +329,7 @@ function VRCompanion:updateMotionControllers(dt)
     self:updateCabControls(dt)
     self:updateObjectGrab(dt)
     for _, hand in ipairs(HANDS) do
-        if isHoldingSteeringWheel(self, hand) or isCarryingHeldObject(self, hand)
+        if isHoldingSteeringWheel(self, hand) or isHoldingCabJoystick(self, hand) or isCarryingHeldObject(self, hand)
             or self:isHandKeptInUseByHandTool(hand) == true then
             state.inUse[hand] = true
             if now ~= nil then state.motion[hand].lastMovedMs = now end

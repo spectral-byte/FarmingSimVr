@@ -154,8 +154,26 @@
             isActive = options.isActive ~= false, hasRequiredConfigurations = true,
             move = 0, moveToSend = 0, smoothedMove = 0, lastInputTime = 0,
         }
+        StubCyl.setLimits(tool, options)
         table.insert(tools, tool)
         return #tools, tool
+    end
+
+    function StubCyl.setLimits(tool, options)
+        if options.rotMin ~= nil then
+            tool.rotMin, tool.rotMax = options.rotMin, options.rotMax
+            tool.rotationAxis = options.rotationAxis or 1
+            tool.rotSpeed = options.rotSpeed or 0.001
+            tool.curRot = { 0, 0, 0 }
+            tool.curRot[tool.rotationAxis] = options.curRot or options.rotMin
+        end
+        if options.transMin ~= nil then
+            tool.transMin, tool.transMax = options.transMin, options.transMax
+            tool.translationAxis = options.translationAxis or 3
+            tool.transSpeed = options.transSpeed or 0.001
+            tool.curTrans = { 0, 0, 0 }
+            tool.curTrans[tool.translationAxis] = options.curTrans or options.transMin
+        end
     end
 
     function StubCyl.addImplement(vehicle, options)
@@ -236,6 +254,8 @@
         return rx, ry, rz
     end
 
+    local function clamp(value, low, high) return math.max(low, math.min(high, value)) end
+
     function StubCyl.tick(dt)
         for _, vehicle in ipairs(equipped) do
             if vehicle.stubEventsOutdated then
@@ -246,6 +266,14 @@
         for _, key in ipairs(StubCyl.keys) do StubCyl.fire(key.owner, key.tool, key.value, key.device) end
         for _, vehicle in ipairs(equipped) do
             for _, tool in ipairs(vehicle.spec_cylindered.movingTools) do
+                if tool.rotMin ~= nil then
+                    local axis = tool.rotationAxis
+                    tool.curRot[axis] = clamp(tool.curRot[axis] + tool.move * tool.rotSpeed * dt, tool.rotMin, tool.rotMax)
+                end
+                if tool.transMin ~= nil then
+                    local axis = tool.translationAxis
+                    tool.curTrans[axis] = clamp(tool.curTrans[axis] + tool.move * tool.transSpeed * dt, tool.transMin, tool.transMax)
+                end
                 if tool.lastInputTime + 50 < now() then tool.smoothedMove = 0 end
             end
         end
