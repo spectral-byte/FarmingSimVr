@@ -15,6 +15,7 @@ VRCompanion.WHEEL_GRAB_RING_HALF_THICKNESS = 0.15
 VRCompanion.WHEEL_GRAB_RIM_MIN_RADIUS = 0.08
 VRCompanion.WHEEL_GRAB_RIM_MAX_RADIUS = 0.40
 VRCompanion.WHEEL_GRAB_RIM_MAX_AXIAL_OFFSET = 0.20
+VRCompanion.WHEEL_GRAB_RIM_MAX_OFF_AXIS = 0.10
 VRCompanion.WHEEL_GRAB_RIM_HUB_RADIUS = 0.06
 VRCompanion.WHEEL_GRAB_RIM_INNER_FRACTION = 0.5
 VRCompanion.WHEEL_GRAB_RIM_OUTER_MARGIN = 0.05
@@ -30,8 +31,14 @@ VRCompanion.WHEEL_GRAB_STEERING_FAILURES_BEFORE_GIVING_UP = 3
 
 local HANDS = { 0, 1 }
 
+local ONE_TO_ONE = 1.0
+
+local function parseGain(self, value)
+    return VRCompanion.parseFiniteNumber(value, self.MIN_WHEEL_GRAB_GAIN, self.MAX_WHEEL_GRAB_GAIN)
+end
+
 local function activeGain(self)
-    return VRCompanion.parseFiniteNumber(self.wheelGrabGain, self.MIN_WHEEL_GRAB_GAIN, self.MAX_WHEEL_GRAB_GAIN) or self.DEFAULT_WHEEL_GRAB_GAIN
+    return parseGain(self, self.wheelGrabGain) or self.DEFAULT_WHEEL_GRAB_GAIN
 end
 
 local function newState()
@@ -200,6 +207,8 @@ local function findSteeringWheel(self)
 end
 
 local MEASURE_FUNCTIONS = { "getParent", "worldToLocal", "getTranslation" }
+local MISSING_NODE = "the Steering Wheel node does not exist"
+local NODE_MISSING_RIM = { reason = MISSING_NODE }
 
 local function measureHand(self, hand, wheel)
     state.scratch = state.scratch or {}
@@ -208,15 +217,15 @@ local function measureHand(self, hand, wheel)
     for _, name in ipairs(MEASURE_FUNCTIONS) do
         if type(engine(name)) ~= "function" then return nil, name .. " is not available" end
     end
-    if wheel.node == nil or wheel.node == 0 then return nil, "the wheel node is missing" end
-    if not VRCompanion.nodeExists(wheel.node) then return nil, "the wheel node does not exist" end
+    if wheel.node == nil or wheel.node == 0 then return nil, "the Steering Wheel node is missing" end
+    if not VRCompanion.nodeExists(wheel.node) then return nil, MISSING_NODE end
     local getParent, worldToLocal, getTranslation = engine("getParent"), engine("worldToLocal"), engine("getTranslation")
     local okParent, parent = pcall(getParent, wheel.node)
-    if not okParent or parent == nil or parent == 0 then return nil, "the wheel node has no parent" end
+    if not okParent or parent == nil or parent == 0 then return nil, "the Steering Wheel node has no parent" end
     local okLocal, x, y, z = pcall(worldToLocal, parent, state.scratch.x, state.scratch.y, state.scratch.z)
     local okTrans, cx, cy, cz = pcall(getTranslation, wheel.node)
     if not okLocal or not okTrans or type(x) ~= "number" or type(cx) ~= "number" then
-        return nil, "the wheel node transform failed"
+        return nil, "the Steering Wheel node transform failed"
     end
     local dx, dy, dz = x - cx, y - cy, z - cz
     return math.atan2(-dz, dx), math.sqrt(dx * dx + dz * dz), dy
@@ -225,10 +234,6 @@ end
 local SPHERE_FUNCTIONS = { "getShapeBoundingSphere", "getShapeGeometryBoundingSphere" }
 local MAX_SHAPE_DEPTH = 3
 local NO_MEASURING_FUNCTION = "the engine offers no measuring function"
-
-local function isFinite(value)
-    return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
-end
 
 local function collectShapes(node, depth, shapes)
     local getHasClassId, classIds = engine("getHasClassId"), engine("ClassIds")
@@ -244,17 +249,24 @@ local function collectShapes(node, depth, shapes)
     end
 end
 
-local function sphereOnAxis(query, shape, node)
+local function allFinite(...)
+    for index = 1, select("#", ...) do
+        if not VRCompanion.isFiniteNumber((select(index, ...))) then return false end
+    end
+    return true
+end
+
+local function sphereInNode(query, shape, node)
     local x, y, z, radius = query(shape)
-    if not (isFinite(x) and isFinite(y) and isFinite(z) and isFinite(radius)) or radius <= 0 then return nil end
+    if not allFinite(x, y, z, radius) or radius <= 0 then return nil end
     if shape ~= node then
         local localToLocal = engine("localToLocal")
         if type(localToLocal) ~= "function" then return nil end
-        local _, localY = localToLocal(shape, node, x, y, z)
-        if not isFinite(localY) then return nil end
-        y = localY
+        local localX, localY, localZ = localToLocal(shape, node, x, y, z)
+        if not allFinite(localX, localY, localZ) then return nil end
+        x, y, z = localX, localY, localZ
     end
-    return y, radius
+    return y, radius, math.sqrt(x * x + z * z)
 end
 
 local function measureRim(self, node)
@@ -270,13 +282,19 @@ local function measureRim(self, node)
     local ok, failure = pcall(collectShapes, node, 0, shapes)
     if not ok then return nil, "a query raised (" .. tostring(failure) .. ")" end
     if #shapes == 0 then return nil, "the Steering Wheel and its children have no shape" end
-    local axial, radius
+    local axial, radius, offAxis
     for _, shape in ipairs(shapes) do
-        local okSphere, shapeAxial, shapeRadius = pcall(sphereOnAxis, query, shape, node)
+        local okSphere, shapeAxial, shapeRadius, shapeOffAxis = pcall(sphereInNode, query, shape, node)
         if not okSphere then return nil, "a query raised (" .. tostring(shapeAxial) .. ")" end
-        if shapeAxial ~= nil and (radius == nil or shapeRadius > radius) then axial, radius = shapeAxial, shapeRadius end
+        if shapeAxial ~= nil and (radius == nil or shapeRadius > radius) then
+            axial, radius, offAxis = shapeAxial, shapeRadius, shapeOffAxis
+        end
     end
     if radius == nil then return nil, "the bounds are degenerate" end
+    if offAxis > self.WHEEL_GRAB_RIM_MAX_OFF_AXIS then
+        return nil, string.format("the bounds are centred %.2f m off the axis, the limit is %.2f m", offAxis,
+            self.WHEEL_GRAB_RIM_MAX_OFF_AXIS)
+    end
     if radius < self.WHEEL_GRAB_RIM_MIN_RADIUS or radius > self.WHEEL_GRAB_RIM_MAX_RADIUS then
         return nil, string.format("the rim radius %.2f m is outside the limits %.2f to %.2f m", radius,
             self.WHEEL_GRAB_RIM_MIN_RADIUS, self.WHEEL_GRAB_RIM_MAX_RADIUS)
@@ -289,7 +307,7 @@ local function measureRim(self, node)
 end
 
 local function rimOf(self, vehicle, wheel)
-    if not VRCompanion.nodeExists(wheel.node) then return { reason = "the wheel node does not exist" } end
+    if not VRCompanion.nodeExists(wheel.node) then return NODE_MISSING_RIM end
     local perVehicle = state.rims[vehicle]
     if perVehicle == nil then
         perVehicle = {}
@@ -319,26 +337,23 @@ local function ringDistance(self, rim, radial, axial)
     return math.sqrt(along * along + across * across)
 end
 
-local function centreDistance(self, rim, radial, axial)
-    local inner, outer, _, plane = ringOf(self, rim)
-    local across = radial - (inner + outer) / 2
-    local up = axial - plane
+local function distanceToCircle(radial, axial, circleRadius, plane)
+    local across, up = radial - circleRadius, axial - plane
     return math.sqrt(across * across + up * up)
 end
 
-local function rimCircle(self, rim)
-    if rim.radius ~= nil then return rim.radius, rim.axial end
-    return (self.WHEEL_GRAB_RING_INNER + self.WHEEL_GRAB_RING_OUTER) / 2, 0
+local function centreDistance(self, rim, radial, axial)
+    local inner, outer, _, plane = ringOf(self, rim)
+    return distanceToCircle(radial, axial, (inner + outer) / 2, plane)
 end
 
 local function distanceToRim(self, rim, radial, axial)
-    local radius, plane = rimCircle(self, rim)
-    local across, up = radial - radius, axial - plane
-    return math.sqrt(across * across + up * up)
+    if rim.radius == nil then return centreDistance(self, rim, radial, axial) end
+    return distanceToCircle(radial, axial, rim.radius, rim.axial)
 end
 
 local function pullAwayDistance(self, hand, rim, radial, axial)
-    if activeGain(self) == self.DEFAULT_WHEEL_GRAB_GAIN then
+    if activeGain(self) == ONE_TO_ONE then
         return Grab.distanceToPin(state.hands[hand].pin, state.scratch), "its pinned point"
     end
     return distanceToRim(self, rim, radial, axial), "the rim"
@@ -430,7 +445,7 @@ function VRCompanion:updateWheelGrab(dt)
                     releaseHand(hand)
                 else
                     local away = pullAwayDistance(self, hand, rim, radial, axial)
-                    if away ~= nil and away > self.WHEEL_GRAB_PULL_AWAY_DISTANCE then
+                    if Grab.isFartherThan(away, self.WHEEL_GRAB_PULL_AWAY_DISTANCE) then
                         releaseHand(hand)
                     else
                         sum = sum + Grab.wrapAngle(angle - entry.angle)
@@ -545,10 +560,6 @@ end
 
 local SETTING_KEY_GAIN = "vrSettings.wheelGrabGain"
 local GAIN_USAGE = "Usage: vrWheelGrabGain [<gain> | reset] (0.5 to 3.0, saved, 1.0 turns the Steering Wheel exactly as far as the hands)"
-
-local function parseGain(self, value)
-    return VRCompanion.parseFiniteNumber(value, self.MIN_WHEEL_GRAB_GAIN, self.MAX_WHEEL_GRAB_GAIN)
-end
 
 function VRCompanion:setWheelGrabGain(gain, save)
     gain = parseGain(self, gain)

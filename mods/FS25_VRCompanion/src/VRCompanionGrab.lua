@@ -159,7 +159,10 @@ function Grab.distanceToPin(pin, world)
     return math.sqrt(dx * dx + dy * dy + dz * dz)
 end
 
-function Grab.isPulledAway(pin, world, distance)
-    local away = Grab.distanceToPin(pin, world)
+function Grab.isFartherThan(away, distance)
     return away ~= nil and away > distance
+end
+
+function Grab.isPulledAway(pin, world, distance)
+    return Grab.isFartherThan(Grab.distanceToPin(pin, world), distance)
 end
