@@ -5,6 +5,7 @@
     function StubSteer.install(variant)
         _G.InputDevice = { CATEGORY = { UNKNOWN = 0, KEYBOARD_MOUSE = 1, GAMEPAD = 2, WHEEL = 3 } }
         StubSteer.calls = {}
+        StubSteer.pedalCalls = {}
         StubSteer.variant = variant or "ok"
         StubSteer.original = nil
         StubSteer.sphereQueries = {}
@@ -28,6 +29,18 @@
                 last.axisSteerDeviceCategory = deviceCategory
             end
         end
+        local function pedal(name, axis)
+            return function(self, inputValue)
+                if StubSteer.pedalsRaise then error(name .. ": the pedal input is broken") end
+                if StubSteer.recording ~= false then
+                    table.insert(StubSteer.pedalCalls, { pedal = name, value = inputValue })
+                end
+                self.spec_drivable.lastInputValues[axis] = math.max(0, math.min(1, inputValue))
+            end
+        end
+        StubSteer.pedalsRaise = false
+        Drivable.setAccelerationPedalInput = pedal("accelerate", "axisAccelerate")
+        Drivable.setBrakePedalInput = pedal("brake", "axisBrake")
         if StubSteer.variant == "missing" then
             Drivable.setSteeringAxis = steer
         elseif StubSteer.variant == "reshaped" then
@@ -104,7 +117,7 @@
         vehicle.rotatedTime = options.rotatedTime or 0
         vehicle.stubPowered = options.powered ~= false
         vehicle.stubControlAllowed = options.controlAllowed ~= false
-        local spec = { axisSide = 0, lastInputValues = { axisSteer = 0, axisSteerIsAnalog = false } }
+        local spec = { axisSide = 0, lastInputValues = { axisSteer = 0, axisSteerIsAnalog = false, axisAccelerate = 0, axisBrake = 0 } }
         if vehicle.rotatedTime >= 0 then
             spec.axisSide = vehicle.maxRotTime ~= 0 and -vehicle.rotatedTime / vehicle.maxRotTime or 0
         else
@@ -130,6 +143,8 @@
         vehicle.stubHelper = options.helper == true
         vehicle.setSteeringInput = Drivable.setSteeringInput
         vehicle.setSteeringAxis = Drivable.setSteeringAxis
+        vehicle.setAccelerationPedalInput = Drivable.setAccelerationPedalInput
+        vehicle.setBrakePedalInput = Drivable.setBrakePedalInput
         if options.copyOfOriginal then
             vehicle.setSteeringInput = StubSteer.original
         end
@@ -185,6 +200,12 @@
             end
         end
         last.axisSteer = 0
+        local forward = math.max(-1, math.min(1, (last.axisAccelerate or 0) - (last.axisBrake or 0)))
+        spec.axisForward = forward
+        last.axisAccelerate, last.axisBrake = 0, 0
+        if forward ~= 0 and spec.cruiseControl ~= nil and spec.cruiseControl.state ~= 0 and vehicle.setCruiseControlState ~= nil then
+            vehicle:setCruiseControlState(0, true)
+        end
         local axisSide = vehicle:getSteeringDirection() * spec.axisSide
         if axisSide < 0 then
             vehicle.rotatedTime = math.min(-vehicle.maxRotTime * axisSide, vehicle.maxRotTime)

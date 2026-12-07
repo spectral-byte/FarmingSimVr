@@ -40,6 +40,13 @@
         if not options.noSpeedDir then
             StubCyl.addDashboard(vehicle, { node = speedDirNode, valueType = "motorized.speedDir" })
         end
+        StubDrive.cruiseCalls = {}
+        vehicle.spec_drivable.cruiseControl = { state = options.cruiseOn and 1 or 0 }
+        function vehicle:setCruiseControlState(state, byTheGame)
+            table.insert(StubDrive.cruiseCalls, { state = state, byTheGame = byTheGame == true })
+            self.spec_drivable.cruiseControl.state = state
+        end
+
         local rotation = math.rad(degrees)
         vehicle.spec_drivable.steeringWheel = { node = steeringNode, base = base, indoorRotation = rotation, outdoorRotation = rotation }
         StubSteer.shape(steeringNode, options.bounds)
@@ -51,11 +58,22 @@
         return cab
     end
 
-    function StubDrive.handAt(degrees)
+    function StubDrive.handAt(degrees, forwardDegrees)
         local parent = getParent(driveStick)
         local pivotX, pivotY, pivotZ = getTranslation(driveStick)
         local handX, handY, handZ = getTranslation(driveHandTarget)
         local radius = math.sqrt(handX * handX + handZ * handZ)
+        local reach = math.sqrt(radius * radius + handY * handY)
+        local lift = math.atan2(handY, radius) - math.rad(forwardDegrees or 0)
         local angle = math.atan2(-handZ, handX) + math.rad(degrees)
-        return localToWorld(parent, pivotX + radius * math.cos(angle), pivotY + handY, pivotZ - radius * math.sin(angle))
+        local flat = reach * math.cos(lift)
+        return localToWorld(parent, pivotX + flat * math.cos(angle), pivotY + reach * math.sin(lift), pivotZ - flat * math.sin(angle))
+    end
+
+    function StubDrive.cruiseCallsByAnyoneButTheGame()
+        local count = 0
+        for _, call in ipairs(StubDrive.cruiseCalls) do
+            if not call.byTheGame then count = count + 1 end
+        end
+        return count
     end

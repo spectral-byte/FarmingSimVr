@@ -23,8 +23,8 @@ inline std::string WheelGrabDiagnostics(lua_State* L) { return EvalLua(L, "runCo
 
 inline bool RimWasMeasured(lua_State* L) { return EvalLua(L, "tostring(next(StubSteer.sphereQueries) ~= nil)") == "true"; }
 
-inline Point DriveHandAt(lua_State* L, double degrees) {
-    const std::string call = "StubDrive.handAt(" + std::to_string(degrees) + ")";
+inline Point DriveHandAt(lua_State* L, double degrees, double forwardDegrees = 0.0) {
+    const std::string call = "StubDrive.handAt(" + std::to_string(degrees) + ", " + std::to_string(forwardDegrees) + ")";
     return { Number(L, "select(1, " + call + ")"), Number(L, "select(2, " + call + ")"), Number(L, "select(3, " + call + ")") };
 }
 
@@ -40,6 +40,29 @@ inline int SteeringCallsWithValue(lua_State* L, double value) {
     return static_cast<int>(Number(L, "(function() local n = 0 for _, call in ipairs(StubSteer.calls) do "
                                       "if math.abs(call.value - (" + std::to_string(value) + ")) < 1e-6 then n = n + 1 end end return n end)()"));
 }
+
+inline int PedalCalls(lua_State* L) { return static_cast<int>(Number(L, "#StubSteer.pedalCalls")); }
+
+inline int PedalCallsNamed(lua_State* L, const std::string& pedal) {
+    return static_cast<int>(Number(L, "(function() local n = 0 for _, call in ipairs(StubSteer.pedalCalls) do "
+                                      "if call.pedal == '" + pedal + "' then n = n + 1 end end return n end)()"));
+}
+
+inline double LastPedalValue(lua_State* L, const std::string& pedal) {
+    return Number(L, "(function() for i = #StubSteer.pedalCalls, 1, -1 do local call = StubSteer.pedalCalls[i] "
+                     "if call.pedal == '" + pedal + "' then return call.value end end return 0/0 end)()");
+}
+
+inline int PedalCallsWithValue(lua_State* L, double value) {
+    return static_cast<int>(Number(L, "(function() local n = 0 for _, call in ipairs(StubSteer.pedalCalls) do "
+                                      "if math.abs(call.value - (" + std::to_string(value) + ")) < 1e-6 then n = n + 1 end end return n end)()"));
+}
+
+inline void ClearPedalCalls(lua_State* L) { EXPECT_EQ(RunLuauChunk(L, "StubSteer.pedalCalls = {}", "=clearPedalCalls"), 0); }
+
+inline double CruiseState(lua_State* L) { return Number(L, "cab.vehicle.spec_drivable.cruiseControl.state"); }
+
+inline int CruiseCallsByAnyoneButTheGame(lua_State* L) { return static_cast<int>(Number(L, "StubDrive.cruiseCallsByAnyoneButTheGame()")); }
 
 inline double DriveStickAngle(lua_State* L) { return Number(L, "StubSteer.wheelAngle(cab.vehicle)"); }
 
