@@ -43,41 +43,6 @@ local askVehicle = Grab.askVehicle
 
 local state
 
-local function isHeldFor(owner, toolIndex)
-    if state.sending or VRCompanion.cabControlsEnabled == false or VRCompanion.motionControllersEnabled == false then
-        return false
-    end
-    for hand = 0, 1 do
-        local entry = state.hands[hand]
-        if entry.holding then
-            for index = 1, entry.axisCount do
-                local held = entry.axes[index]
-                if held.owner == owner and held.toolIndex == toolIndex then return true end
-            end
-        end
-    end
-    return false
-end
-
-local function makeWrapper(original)
-    return function(owner, actionName, value, toolIndex, ...)
-        if isHeldFor(owner, toolIndex) then return end
-        return original(owner, actionName, value, toolIndex, ...)
-    end
-end
-
-local wraps = VRCompanion.GameWraps.newSet({
-    owner = "cabControls",
-    giveUp = "Cab Controls disabled: %s. Loader and crane controls from the keyboard, a gamepad or a joystick are unchanged.",
-    nameAsSubject = true,
-    functions = {
-        [INPUT_FUNCTION] = {
-            class = "Cylindered", parameters = INPUT_PARAMETERS, describe = INPUT_DESCRIBE, make = makeWrapper,
-            missingClass = "Cylindered is missing",
-        },
-    },
-})
-
 local function newHold()
     return { holding = false, node = nil, axes = {}, axisCount = 0, vehicle = nil, pin = nil }
 end
@@ -108,6 +73,40 @@ local function newState()
 end
 
 state = newState()
+
+local function clearTable(table_)
+    for key in pairs(table_) do table_[key] = nil end
+end
+
+local function newSlot()
+    local count = state.slotCount + 1
+    local slot = state.slots[count]
+    if slot == nil then
+        slot = {}
+        state.slots[count] = slot
+    end
+    state.slotCount = count
+    return slot
+end
+
+local function findSlot(node, rotAxis)
+    for index = 1, state.slotCount do
+        local slot = state.slots[index]
+        if slot.node == node and slot.rotAxis == rotAxis then return slot end
+    end
+    return nil
+end
+
+local function setRange(slot, low, high)
+    slot.rangeAssumed = false
+    if type(low) ~= "number" or type(high) ~= "number" or low == high then
+        low, high = -VRCompanion.CAB_CONTROLS_ASSUMED_RANGE, VRCompanion.CAB_CONTROLS_ASSUMED_RANGE
+        slot.rangeAssumed = true
+    end
+    slot.minRot, slot.maxRot = low, high
+end
+
+local MovingTool = {}
 
 local function gameSetting(name)
     local settings, gameSettings = engine("g_gameSettings"), engine("GameSettings")
@@ -222,20 +221,13 @@ local function resolveTool(slot, vehicle)
     slot.owner, slot.toolIndex, slot.tool = owner, index, tool
     slot.why = toolProblem(owner, tool)
 end
-
-
 local function fillSlot(slot, node, dashboard, vehicle)
+    slot.output = MovingTool
     slot.node = node
     slot.dashboard = dashboard
     slot.axis = dashboard.axis
     slot.rotAxis = dashboard.rotAxis or PITCH_AXIS
-    local low, high = dashboard.minRot, dashboard.maxRot
-    slot.rangeAssumed = false
-    if type(low) ~= "number" or type(high) ~= "number" or low == high then
-        low, high = -VRCompanion.CAB_CONTROLS_ASSUMED_RANGE, VRCompanion.CAB_CONTROLS_ASSUMED_RANGE
-        slot.rangeAssumed = true
-    end
-    slot.minRot, slot.maxRot = low, high
+    setRange(slot, dashboard.minRot, dashboard.maxRot)
     resolveTool(slot, vehicle)
 end
 
@@ -247,14 +239,6 @@ local function dashboardScore(vehicle, dashboard)
     return TOOL_SILENT
 end
 
-local function findSlot(node, rotAxis)
-    for index = 1, state.slotCount do
-        local slot = state.slots[index]
-        if slot.node == node and slot.rotAxis == rotAxis then return slot end
-    end
-    return nil
-end
-
 local function considerDashboard(vehicle, dashboard)
     local node = dashboard.node
     if not VRCompanion.nodeExists(node) then return end
@@ -262,14 +246,7 @@ local function considerDashboard(vehicle, dashboard)
     if rotAxis == TWIST_AXIS then return end
     local existing = findSlot(node, rotAxis)
     if existing == nil then
-        local count = state.slotCount + 1
-        local slot = state.slots[count]
-        if slot == nil then
-            slot = {}
-            state.slots[count] = slot
-        end
-        state.slotCount = count
-        fillSlot(slot, node, dashboard, vehicle)
+        fillSlot(newSlot(), node, dashboard, vehicle)
         return
     end
     local existingScore = existing.why == nil and TOOL_RESPONDS or TOOL_SILENT
@@ -292,9 +269,200 @@ local function collectDashboards(vehicle, list, depth)
     end
 end
 
-local function clearTable(table_)
-    for key in pairs(table_) do table_[key] = nil end
+local function isHeldFor(owner, toolIndex)
+    if state.sending or VRCompanion.cabControlsEnabled == false or VRCompanion.motionControllersEnabled == false then
+        return false
+    end
+    for hand = 0, 1 do
+        local entry = state.hands[hand]
+        if entry.holding then
+            for index = 1, entry.axisCount do
+                local held = entry.axes[index]
+                if held.owner == owner and held.toolIndex == toolIndex then return true end
+            end
+        end
+    end
+    return false
 end
+
+local function makeWrapper(original)
+    return function(owner, actionName, value, toolIndex, ...)
+        if isHeldFor(owner, toolIndex) then return end
+        return original(owner, actionName, value, toolIndex, ...)
+    end
+end
+
+local wraps = VRCompanion.GameWraps.newSet({
+    owner = "cabControls",
+    giveUp = "Cab Controls disabled: %s. Loader and crane controls from the keyboard, a gamepad or a joystick are unchanged.",
+    nameAsSubject = true,
+    functions = {
+        [INPUT_FUNCTION] = {
+            class = "Cylindered", parameters = INPUT_PARAMETERS, describe = INPUT_DESCRIBE, make = makeWrapper,
+            missingClass = "Cylindered is missing",
+        },
+    },
+})
+
+local function installWrap()
+    local wasWrapped = wraps:isWrapped(INPUT_FUNCTION)
+    wraps:wrapAll()
+    if not wasWrapped and wraps:isWrapped(INPUT_FUNCTION) and type(VRCompanion.getControlledVehicle) == "function"
+        and VRCompanion:getControlledVehicle() ~= nil then
+        state.eventsPredateWrap = true
+    end
+end
+
+local function movingToolInputProblem(vehicle)
+    if wraps:problem() ~= nil then return wraps:problem() end
+    installWrap()
+    local problem = wraps:check()
+    if problem == nil and state.eventsPredateWrap then
+        state.eventsPredateWrap = false
+        askVehicle(vehicle, "requestActionEventUpdate")
+    end
+    return problem
+end
+
+local function inputProblemReason(vehicle)
+    local problem = movingToolInputProblem(vehicle)
+    if problem == nil then return nil end
+    if state.problemFor ~= problem then
+        state.problemFor = problem
+        state.problemText = "moving tool input is not supported (" .. problem .. ")"
+    end
+    return state.problemText
+end
+
+local function sendInput(owner, axis, toolIndex, value)
+    local class = engine("Cylindered")
+    state.sending = true
+    local ok, failure = pcall(class[INPUT_FUNCTION], owner, axis, value, toolIndex, true, false)
+    state.sending = false
+    return ok, failure
+end
+
+local function isAtLimit(value, low, high, epsilon)
+    if type(value) ~= "number" then return false end
+    if type(low) == "number" and type(high) == "number" and low < high then
+        return value <= low + epsilon or value >= high - epsilon
+    end
+    return false
+end
+
+function MovingTool.isAtEndStop(self, held)
+    local spec = held.owner ~= nil and held.owner.spec_cylindered or nil
+    local tool = type(spec) == "table" and type(spec.movingTools) == "table" and spec.movingTools[held.toolIndex] or nil
+    if type(tool) ~= "table" then return false end
+    local epsilon = self.CAB_CONTROLS_END_STOP_EPSILON
+    local rotation = type(tool.curRot) == "table" and tool.curRot[tool.rotationAxis or 1] or nil
+    local translation = type(tool.curTrans) == "table" and tool.curTrans[tool.translationAxis or 3] or nil
+    return isAtLimit(rotation, tool.rotMin, tool.rotMax, epsilon) or isAtLimit(translation, tool.transMin, tool.transMax, epsilon)
+end
+
+local function inputValueFor(axis, move)
+    local sign = axis.tool ~= nil and axis.tool.invertAxis == true and -1 or 1
+    return move / (armSensitivity() * sign)
+end
+
+local function ownerName(vehicle, owner)
+    if owner == nil then return "none" end
+    if owner == vehicle then return "the vehicle" end
+    local name = askVehicle(owner, "getName")
+    return type(name) == "string" and name or "an attached implement"
+end
+
+local AXIS_NAMES = { [1] = "X", [2] = "Y", [3] = "Z" }
+
+function MovingTool.discover(vehicle)
+    clearTable(state.seen)
+    local spec = vehicle.spec_dashboard
+    if type(spec) ~= "table" then return end
+    collectDashboards(vehicle, spec.criticalDashboards, 1)
+    collectDashboards(vehicle, spec.tickDashboards, 1)
+    collectDashboards(vehicle, spec.groupDashboards, 2)
+    local byType = spec.dashboardsByValueType
+    if type(byType) == "table" then collectDashboards(vehicle, byType[MOVING_TOOL_VALUE_TYPE], 1) end
+end
+
+function MovingTool.begin(self, held, slot)
+    held.owner, held.toolIndex, held.axis, held.dashboard = slot.owner, slot.toolIndex, slot.axis, slot.dashboard
+    held.failures = 0
+    held.atEndStop = MovingTool.isAtEndStop(self, held)
+end
+
+function MovingTool.problem(slot, held)
+    if slot.owner ~= held.owner then
+        if slot.owner == nil then return "the implement that owns the moving tool was detached" end
+        return "a different implement is attached at its joint"
+    end
+    if slot.tool == nil or slot.toolIndex ~= held.toolIndex then
+        return "the control group was switched or Easy Arm Control was toggled, so the player can no longer move its tool"
+    end
+    if slot.why ~= nil then return "the moving tool can no longer be moved (" .. slot.why .. ")" end
+    return nil
+end
+
+function MovingTool.send(self, held)
+    local value = inputValueFor(held.slot, held.move)
+    held.value = value
+    local ok, failure = sendInput(held.owner, held.axis, held.toolIndex, value)
+    if ok then
+        held.failures = 0
+        return false
+    end
+    held.failures = held.failures + 1
+    if held.failures < self.CAB_CONTROLS_INPUT_FAILURES_BEFORE_GIVING_UP then return false end
+    wraps:giveUp("Cylindered.actionEventInput raised: " .. tostring(failure))
+    return true
+end
+
+function MovingTool.neutral(vehicle, held)
+    if held.owner == nil or held.dashboard == nil then return "the implement is detached" end
+    if held.owner ~= vehicle and ownerOfDashboard(vehicle, held.dashboard) ~= held.owner then
+        return "the implement is detached"
+    end
+    if type(engine("Cylindered")) ~= "table" then return "the game's moving tool input is gone" end
+    sendInput(held.owner, held.axis, held.toolIndex, 0)
+    return nil
+end
+
+function MovingTool.name(held)
+    return tostring(held.axis)
+end
+
+function MovingTool.describe(vehicle, slot)
+    local text = string.format("axis %s, tilts about %s, range %.2f to %.2f rad%s, owner %s",
+        tostring(slot.axis), AXIS_NAMES[slot.rotAxis] or tostring(slot.rotAxis), slot.minRot, slot.maxRot,
+        slot.rangeAssumed and " (assumed)" or "", ownerName(vehicle, slot.owner))
+    if slot.toolIndex ~= nil then text = text .. string.format(", tool %d", slot.toolIndex) end
+    if slot.why ~= nil then text = text .. " (not usable: " .. slot.why .. ")" end
+    return text
+end
+
+function MovingTool.diagnostic()
+    if wraps:problem() ~= nil then return "moving tool input wrap: gave up (" .. wraps:problem() .. ")" end
+    if wraps:isWrapped(INPUT_FUNCTION) then return "moving tool input wrap: installed" end
+    return "moving tool input wrap: not installed"
+end
+
+function MovingTool.inputProblem(vehicle)
+    return inputProblemReason(vehicle)
+end
+
+function MovingTool.load()
+    installWrap()
+end
+
+function MovingTool.wrapAtLoad()
+    wraps:wrapAll()
+end
+
+function MovingTool.reset()
+    wraps:reset()
+end
+
+local OUTPUTS = { MovingTool }
 
 local function isSlotNode(node)
     for index = 1, state.slotCount do
@@ -424,39 +592,20 @@ local function discoverJoysticks(vehicle)
     state.joystickCount = 0
     state.slotCount = 0
     clearTable(state.byNode)
-    clearTable(state.seen)
     if state.grabPointsFor ~= vehicle then
         clearTable(state.grabPoints)
         state.grabPointsFor = vehicle
     end
-    local spec = vehicle.spec_dashboard
-    if type(spec) ~= "table" then return end
-    collectDashboards(vehicle, spec.criticalDashboards, 1)
-    collectDashboards(vehicle, spec.tickDashboards, 1)
-    collectDashboards(vehicle, spec.groupDashboards, 2)
-    local byType = spec.dashboardsByValueType
-    if type(byType) == "table" then collectDashboards(vehicle, byType[MOVING_TOOL_VALUE_TYPE], 1) end
+    for _, output in ipairs(OUTPUTS) do output.discover(vehicle) end
     groupSlots(vehicle)
 end
 
-local function installWrap()
-    local wasWrapped = wraps:isWrapped(INPUT_FUNCTION)
-    wraps:wrapAll()
-    if not wasWrapped and wraps:isWrapped(INPUT_FUNCTION) and type(VRCompanion.getControlledVehicle) == "function"
-        and VRCompanion:getControlledVehicle() ~= nil then
-        state.eventsPredateWrap = true
+local function outputsProblem(vehicle)
+    for _, output in ipairs(OUTPUTS) do
+        local problem = output.inputProblem(vehicle)
+        if problem ~= nil then return problem end
     end
-end
-
-local function movingToolInputProblem(vehicle)
-    if wraps:problem() ~= nil then return wraps:problem() end
-    installWrap()
-    local problem = wraps:check()
-    if problem == nil and state.eventsPredateWrap then
-        state.eventsPredateWrap = false
-        askVehicle(vehicle, "requestActionEventUpdate")
-    end
-    return problem
+    return nil
 end
 
 local function availability(self)
@@ -478,16 +627,6 @@ local function availability(self)
     return vehicle, nil
 end
 
-local function inputProblemReason(vehicle)
-    local problem = movingToolInputProblem(vehicle)
-    if problem == nil then return nil end
-    if state.problemFor ~= problem then
-        state.problemFor = problem
-        state.problemText = "moving tool input is not supported (" .. problem .. ")"
-    end
-    return state.problemText
-end
-
 local function refreshJoysticks(self)
     local vehicle, reason = availability(self)
     if reason ~= nil then
@@ -497,7 +636,7 @@ local function refreshJoysticks(self)
     end
     discoverJoysticks(vehicle)
     if state.joystickCount == 0 then return vehicle, NO_JOYSTICKS end
-    return vehicle, inputProblemReason(vehicle)
+    return vehicle, outputsProblem(vehicle)
 end
 
 local function locateHand(self, hand)
@@ -543,11 +682,6 @@ local function deflectionFor(self, axis, delta)
     return direction * fraction
 end
 
-local function inputValueFor(axis, move)
-    local sign = axis.tool ~= nil and axis.tool.invertAxis == true and -1 or 1
-    return move / (armSensitivity() * sign)
-end
-
 local function isHeldByOtherHand(hand, joystick)
     for _, other in ipairs(HANDS) do
         if other ~= hand and state.hands[other].holding and state.hands[other].node == joystick.node then return true end
@@ -573,37 +707,11 @@ local function nearestGrabbable(self, hand, world)
     return nearestJoystick(world, hand, self.CAB_CONTROLS_GRAB_RADIUS)
 end
 
-local function sendInput(owner, axis, toolIndex, value)
-    local class = engine("Cylindered")
-    state.sending = true
-    local ok, failure = pcall(class[INPUT_FUNCTION], owner, axis, value, toolIndex, true, false)
-    state.sending = false
-    return ok, failure
-end
-
-local function isAtLimit(value, low, high, epsilon)
-    if type(value) ~= "number" then return false end
-    if type(low) == "number" and type(high) == "number" and low < high then
-        return value <= low + epsilon or value >= high - epsilon
-    end
-    return false
-end
-
-local function isAtEndStop(self, held)
-    local spec = held.owner ~= nil and held.owner.spec_cylindered or nil
-    local tool = type(spec) == "table" and type(spec.movingTools) == "table" and spec.movingTools[held.toolIndex] or nil
-    if type(tool) ~= "table" then return false end
-    local epsilon = self.CAB_CONTROLS_END_STOP_EPSILON
-    local rotation = type(tool.curRot) == "table" and tool.curRot[tool.rotationAxis or 1] or nil
-    local translation = type(tool.curTrans) == "table" and tool.curTrans[tool.translationAxis or 3] or nil
-    return isAtLimit(rotation, tool.rotMin, tool.rotMax, epsilon) or isAtLimit(translation, tool.transMin, tool.transMax, epsilon)
-end
-
 local function pulseOnEndStop(self, hand, entry)
     local arrived = false
     for index = 1, entry.axisCount do
         local held = entry.axes[index]
-        local atStop = isAtEndStop(self, held)
+        local atStop = held.output.isAtEndStop(self, held)
         if atStop and not held.atEndStop then arrived = true end
         held.atEndStop = atStop
     end
@@ -620,21 +728,10 @@ local function clearHold(entry)
     entry.axisCount = 0
 end
 
-local function whyNothingIsSent(vehicle, entry, held)
+local function sendNeutral(vehicle, entry, held)
     if vehicle == nil or entry.vehicle ~= vehicle then return "the vehicle is no longer controlled" end
     if askVehicle(vehicle, "getIsEntered") == false then return "the vehicle is not entered" end
-    if held.owner == nil or held.dashboard == nil then return "the implement is detached" end
-    if held.owner ~= vehicle and ownerOfDashboard(vehicle, held.dashboard) ~= held.owner then
-        return "the implement is detached"
-    end
-    if type(engine("Cylindered")) ~= "table" then return "the game's moving tool input is gone" end
-    return nil
-end
-
-local function sendNeutral(vehicle, entry, held)
-    local notSent = whyNothingIsSent(vehicle, entry, held)
-    if notSent == nil then sendInput(held.owner, held.axis, held.toolIndex, 0) end
-    return notSent
+    return held.output.neutral(vehicle, held)
 end
 
 local function describeNeutrals(sent, total, firstNotSent)
@@ -725,11 +822,9 @@ local function beginHold(self, hand, joystick, vehicle, world)
                 entry.axes[count] = held
             end
             entry.axisCount = count
-            held.node, held.rotAxis = slot.node, slot.rotAxis
-            held.owner, held.toolIndex, held.axis, held.dashboard = slot.owner, slot.toolIndex, slot.axis, slot.dashboard
+            held.node, held.rotAxis, held.output = slot.node, slot.rotAxis, slot.output
             held.reference, held.tilt, held.move, held.value, held.slot = nil, 0, 0, nil, slot
-            held.failures = 0
-            held.atEndStop = isAtEndStop(self, held)
+            slot.output.begin(self, held, slot)
             if dx ~= nil then
                 local angle, radial = swingAbout(slot.rotAxis, dx, dy, dz)
                 if radial >= VRCompanion.CAB_CONTROLS_MIN_SWING_RADIUS then held.reference = angle end
@@ -772,14 +867,8 @@ local function axisProblem(joystick, held)
     for index = 1, joystick.axisCount do
         local slot = joystick.axes[index]
         if slot.node == held.node and slot.rotAxis == held.rotAxis then
-            if slot.owner ~= held.owner then
-                if slot.owner == nil then return "the implement that owns the moving tool was detached", nil end
-                return "a different implement is attached at its joint", nil
-            end
-            if slot.tool == nil or slot.toolIndex ~= held.toolIndex then
-                return "the control group was switched or Easy Arm Control was toggled, so the player can no longer move its tool", nil
-            end
-            if slot.why ~= nil then return "the moving tool can no longer be moved (" .. slot.why .. ")", nil end
+            local problem = held.output.problem(slot, held)
+            if problem ~= nil then return problem, nil end
             return nil, slot
         end
     end
@@ -794,20 +883,6 @@ local function heldAxesProblem(entry, joystick)
         held.slot = slot
     end
     return nil
-end
-
-local function sendAxis(self, held)
-    local value = inputValueFor(held.slot, held.move)
-    held.value = value
-    local ok, failure = sendInput(held.owner, held.axis, held.toolIndex, value)
-    if ok then
-        held.failures = 0
-        return false
-    end
-    held.failures = held.failures + 1
-    if held.failures < self.CAB_CONTROLS_INPUT_FAILURES_BEFORE_GIVING_UP then return false end
-    wraps:giveUp("Cylindered.actionEventInput raised: " .. tostring(failure))
-    return true
 end
 
 local function holdEndReason(self, hand, entry, vehicle)
@@ -844,7 +919,7 @@ local function updateHold(self, hand, vehicle)
                 held.move = deflectionFor(self, held.slot, held.tilt)
             end
         end
-        if sendAxis(self, held) then return true end
+        if held.output.send(self, held) then return true end
     end
     pulseOnEndStop(self, hand, entry)
     return false
@@ -1024,15 +1099,6 @@ local function nodeName(node)
     return tostring(node)
 end
 
-local function ownerName(vehicle, owner)
-    if owner == nil then return "none" end
-    if owner == vehicle then return "the vehicle" end
-    local name = askVehicle(owner, "getName")
-    return type(name) == "string" and name or "an attached implement"
-end
-
-local AXIS_NAMES = { [1] = "X", [2] = "Y", [3] = "Z" }
-
 local function describeJoystick(index, joystick)
     local text = string.format("Cab Joystick %d: %s (node %s), %d %s", index, nodeName(joystick.node), tostring(joystick.node),
         joystick.axisCount, joystick.axisCount == 1 and "axis" or "axes")
@@ -1042,20 +1108,11 @@ local function describeJoystick(index, joystick)
     return text
 end
 
-local function describeAxis(vehicle, slot)
-    local text = string.format("axis %s, tilts about %s, range %.2f to %.2f rad%s, owner %s",
-        tostring(slot.axis), AXIS_NAMES[slot.rotAxis] or tostring(slot.rotAxis), slot.minRot, slot.maxRot,
-        slot.rangeAssumed and " (assumed)" or "", ownerName(vehicle, slot.owner))
-    if slot.toolIndex ~= nil then text = text .. string.format(", tool %d", slot.toolIndex) end
-    if slot.why ~= nil then text = text .. " (not usable: " .. slot.why .. ")" end
-    return text
-end
-
 local function describeHold(entry)
     local parts = {}
     for index = 1, entry.axisCount do
         local held = entry.axes[index]
-        table.insert(parts, string.format("%s tilt %.1f deg, sent %.2f", tostring(held.axis), math.deg(held.tilt),
+        table.insert(parts, string.format("%s tilt %.1f deg, sent %.2f", held.output.name(held), math.deg(held.tilt),
             held.value or 0))
     end
     return table.concat(parts, "; ")
@@ -1151,20 +1208,14 @@ local function diagnosticFields(self)
         local joystick = state.joysticks[index]
         table.insert(fields, describeJoystick(index, joystick))
         for axisIndex = 1, joystick.axisCount do
-            table.insert(fields, "  " .. describeAxis(vehicle, joystick.axes[axisIndex]))
+            table.insert(fields, "  " .. joystick.axes[axisIndex].output.describe(vehicle, joystick.axes[axisIndex]))
         end
     end
     table.insert(fields, describeHand(self, 0))
     table.insert(fields, describeHand(self, 1))
     table.insert(fields, describeChoice(self, 0, reason))
     table.insert(fields, describeChoice(self, 1, reason))
-    local wrapText = "moving tool input wrap: not installed"
-    if wraps:problem() ~= nil then
-        wrapText = "moving tool input wrap: gave up (" .. wraps:problem() .. ")"
-    elseif wraps:isWrapped(INPUT_FUNCTION) then
-        wrapText = "moving tool input wrap: installed"
-    end
-    table.insert(fields, wrapText)
+    for _, output in ipairs(OUTPUTS) do table.insert(fields, output.diagnostic()) end
     return fields
 end
 
@@ -1180,16 +1231,16 @@ function VRCompanion:consoleCommandCabControlsDiagnostics()
 end
 
 function VRCompanion:loadCabControls()
-    installWrap()
+    for _, output in ipairs(OUTPUTS) do output.load() end
 end
 
 function VRCompanion:resetCabControls()
     endAllHolds(self:getControlledVehicle(), "the map was unloaded")
-    wraps:reset()
+    for _, output in ipairs(OUTPUTS) do output.reset() end
     state = newState()
 end
 
-wraps:wrapAll()
+for _, output in ipairs(OUTPUTS) do output.wrapAtLoad() end
 
 VRCompanion:registerSubsystem("cabControls", {
     mapLoad = function(self) self:loadCabControls() end,
