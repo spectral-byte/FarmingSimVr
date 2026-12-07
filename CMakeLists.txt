@@ -236,6 +236,7 @@ add_executable(fs25_vr_tests
     tests/test_virtual_gamepad_buttons.cpp
     tests/test_menu_scroll_back.cpp
     tests/test_wheel_grab_steering_wrap.cpp
+    tests/test_wheel_grab_shared_steering.cpp
     tests/test_wheel_grab.cpp
     tests/test_wheel_grab_pinned_hand.cpp
     tests/test_wheel_grab_vehicles.cpp
