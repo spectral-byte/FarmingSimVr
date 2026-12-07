@@ -18,7 +18,9 @@
                 StubSteer.wheelCallFailures = StubSteer.wheelCallFailures - 1
                 error("setSteeringInput: the Wheel Peripheral branch is broken")
             end
-            table.insert(StubSteer.calls, { value = inputValue, analog = isAnalog, category = deviceCategory })
+            if StubSteer.recording ~= false then
+                table.insert(StubSteer.calls, { value = inputValue, analog = isAnalog, category = deviceCategory })
+            end
             local last = self.spec_drivable.lastInputValues
             last.axisSteer = inputValue
             if inputValue ~= 0 then

@@ -901,7 +901,8 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
     an error and records nothing; the other categories work). StubSteer.failNextWheelCalls(n) makes only the next n
     such calls raise, in any variant.
     Run it BEFORE loading the Companion Mod to have Drivable there at file load, like the game; StubSteer.original is
-    the unwrapped function of the "ok" and "raises" variants.
+    the unwrapped function of the "ok" and "raises" variants. StubSteer.recording = false stops the record in
+    StubSteer.calls, for a test of what the Companion Mod allocates per update.
   StubSteer.keyboard / gamepad / wheelPeripheral (vehicle, value)  another device steering: the call it makes (by the
     variant's entry point); StubSteer.send(vehicle, value, isAnalog, category) is the general form.
   StubSteer.equip(vehicle, options) -> vehicle   makes a StubScene.cab vehicle steerable. Like the game it COPIES

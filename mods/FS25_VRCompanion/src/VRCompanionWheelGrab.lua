@@ -52,6 +52,7 @@ local function newState()
         wheelNode = nil,
         direction = nil,
         target = 0,          -- the target angle of the Steering Wheel (radians, unwrapped) while held
+        steering = { owner = nil, vehicle = nil, hands = { [0] = false, [1] = false } },
         sending = false,
         reason = "not updated yet",
         reported = nil,
@@ -75,9 +76,12 @@ end
 
 local STEERING_FUNCTION = "setSteeringInput"
 
+local STEERING_SWITCHES = { wheelGrab = "wheelGrabEnabled", cabControls = "cabControlsEnabled" }
+
 local function isHeldIn(vehicle)
-    return vehicle ~= nil and state.vehicle == vehicle and (state.hands[0].holding or state.hands[1].holding)
-        and not state.sending and VRCompanion.wheelGrabEnabled ~= false and VRCompanion.motionControllersEnabled ~= false
+    local claim = state.steering
+    return vehicle ~= nil and claim.vehicle == vehicle and claim.owner ~= nil and not state.sending
+        and VRCompanion[STEERING_SWITCHES[claim.owner]] ~= false and VRCompanion.motionControllersEnabled ~= false
 end
 
 local function makeWrapper(original)
@@ -108,8 +112,10 @@ local function unwrapInstance()
     wraps:liftInstance()
 end
 
+local INSTANCE_FUNCTIONS = { STEERING_FUNCTION }
+
 local function wrapInstance(vehicle)
-    wraps:wrapInstance(vehicle, { STEERING_FUNCTION })
+    wraps:wrapInstance(vehicle, INSTANCE_FUNCTIONS)
 end
 
 local function steeringInputProblem(vehicle)
@@ -123,6 +129,72 @@ local function steeringInputProblem(vehicle)
         wraps:giveUp(problem)
     end
     return problem
+end
+
+local function endClaim()
+    local claim = state.steering
+    claim.owner, claim.vehicle = nil, nil
+    claim.hands[0], claim.hands[1] = false, false
+    state.sendFailures = 0
+    unwrapInstance()
+end
+
+local function claimSteering(owner, hand, vehicle)
+    local claim = state.steering
+    if STEERING_SWITCHES[owner] == nil then return false, "unknown owner " .. tostring(owner) end
+    if hand ~= 0 and hand ~= 1 then return false, "unknown hand " .. tostring(hand) end
+    if type(vehicle) ~= "table" then return false, "no vehicle" end
+    if claim.owner ~= nil and (claim.owner ~= owner or claim.vehicle ~= vehicle) then
+        return false, "steering is claimed by " .. claim.owner
+    end
+    local problem = steeringInputProblem(vehicle)
+    if problem ~= nil then return false, problem end
+    claim.owner, claim.vehicle = owner, vehicle
+    claim.hands[hand] = true
+    wrapInstance(vehicle)
+    return true
+end
+
+local function releaseSteering(owner, hand)
+    local claim = state.steering
+    if claim.owner ~= owner or claim.hands[hand] == nil then return end
+    claim.hands[hand] = false
+    if not (claim.hands[0] or claim.hands[1]) then endClaim() end
+end
+
+local function liftInstanceUnlessClaimed()
+    if state.steering.owner == nil then unwrapInstance() end
+end
+
+local function sendSteering(owner, vehicle, value)
+    local claim = state.steering
+    if claim.owner ~= owner or claim.vehicle ~= vehicle then return false end
+    wrapInstance(vehicle)
+    if value == nil then return false end
+    state.sending = true
+    local ok, failure = pcall(vehicle.setSteeringInput, vehicle, value, true, engine("InputDevice").CATEGORY.WHEEL)
+    state.sending = false
+    if ok then
+        state.sendFailures = 0
+        return false
+    end
+    state.sendFailures = state.sendFailures + 1
+    if state.sendFailures < VRCompanion.WHEEL_GRAB_STEERING_FAILURES_BEFORE_GIVING_UP then return false end
+    wraps:giveUp("setSteeringInput raised: " .. tostring(failure))
+    endClaim()
+    return true
+end
+
+function VRCompanion:claimSteering(owner, hand, vehicle)
+    return claimSteering(owner, hand, vehicle)
+end
+
+function VRCompanion:releaseSteering(owner, hand)
+    releaseSteering(owner, hand)
+end
+
+function VRCompanion:sendSteering(owner, vehicle, value)
+    return sendSteering(owner, vehicle, value)
 end
 
 wrapClass()
@@ -377,9 +449,10 @@ local function releaseHand(hand)
     local entry = state.hands[hand]
     entry.holding = false
     entry.pin = nil
+    releaseSteering("wheelGrab", hand)
 end
 
-local function reportSqueeze(self, hand, rim, inUse, angle, radial, axial, joystickDistance, holdsJoystick)
+local function reportSqueeze(self, hand, rim, inUse, angle, radial, axial, joystickDistance, holdsJoystick, claimedByAnother)
     local outcome
     if not inUse then
         outcome = "not taken: the hand has not moved in the last few seconds, so it is not in use"
@@ -387,6 +460,8 @@ local function reportSqueeze(self, hand, rim, inUse, angle, radial, axial, joyst
         outcome = "not taken: the hand is not located (" .. tostring(radial) .. ")"
     elseif holdsJoystick then
         outcome = "not taken: the hand holds a Cab Joystick"
+    elseif claimedByAnother and ringDistance(self, rim, radial, axial) == 0 then
+        outcome = "not taken: another control holds the steering"
     else
         local distance = ringDistance(self, rim, radial, axial)
         if distance == 0 and joystickDistance ~= nil then
@@ -405,20 +480,6 @@ local function reportSqueeze(self, hand, rim, inUse, angle, radial, axial, joyst
     print(string.format("[FS25_VR] Wheel Grab: %s grip squeezed, Steering Wheel %s%s", Grab.HAND_NAMES[hand], outcome, where))
 end
 
-local function sendSteering(vehicle, value)
-    state.sending = true
-    local ok, failure = pcall(vehicle.setSteeringInput, vehicle, value, true, engine("InputDevice").CATEGORY.WHEEL)
-    state.sending = false
-    if ok then
-        state.sendFailures = 0
-        return false
-    end
-    state.sendFailures = state.sendFailures + 1
-    if state.sendFailures < VRCompanion.WHEEL_GRAB_STEERING_FAILURES_BEFORE_GIVING_UP then return false end
-    wraps:giveUp("setSteeringInput raised: " .. tostring(failure))
-    return true
-end
-
 function VRCompanion:updateWheelGrab(dt)
     local grips = state.grips
     Grab.updateGrips(self, grips)
@@ -428,10 +489,10 @@ function VRCompanion:updateWheelGrab(dt)
         for _, hand in ipairs(HANDS) do releaseHand(hand) end
     end
     if not Grab.anyHolding(state.hands) then
-        state.vehicle, state.wheelNode, state.direction, state.sent, state.atFullLock, state.sendFailures = nil, nil, nil, nil, false, 0
+        state.vehicle, state.wheelNode, state.direction, state.sent, state.atFullLock = nil, nil, nil, nil, false
     end
     if wheel == nil then
-        unwrapInstance()
+        liftInstanceUnlessClaimed()
         return
     end
 
@@ -465,9 +526,11 @@ function VRCompanion:updateWheelGrab(dt)
             local atRim = inUse and angle ~= nil and ringDistance(self, rim, radial, axial) == 0
             local holdsJoystick = self:isHandHoldingCabJoystick(hand) == true
             local joystickDistance = atRim and not holdsJoystick and nearerJoystickDistance(self, hand, rim, radial, axial) or nil
-            local mayGrab = atRim and not holdsJoystick and joystickDistance == nil and Grab.reserveGrip(self, hand)
-            reportSqueeze(self, hand, rim, inUse, angle, radial, axial, joystickDistance, holdsJoystick)
-            if mayGrab then
+            local steeringClaimedByAnother = state.steering.owner ~= nil and state.steering.owner ~= "wheelGrab"
+            local mayGrab = atRim and not holdsJoystick and joystickDistance == nil and not steeringClaimedByAnother
+                and Grab.reserveGrip(self, hand)
+            reportSqueeze(self, hand, rim, inUse, angle, radial, axial, joystickDistance, holdsJoystick, steeringClaimedByAnother)
+            if mayGrab and claimSteering("wheelGrab", hand, vehicle) then
                 if not Grab.anyHolding(state.hands) then
                     state.target = actualAngle(vehicle, wheel, direction)
                     state.atFullLock = state.target <= low or state.target >= high
@@ -486,11 +549,10 @@ function VRCompanion:updateWheelGrab(dt)
         end
     end
     if not Grab.anyHolding(state.hands) then
-        state.vehicle, state.wheelNode, state.direction, state.sent, state.atFullLock, state.sendFailures = nil, nil, nil, nil, false, 0
-        unwrapInstance()
+        state.vehicle, state.wheelNode, state.direction, state.sent, state.atFullLock = nil, nil, nil, nil, false
+        liftInstanceUnlessClaimed()
         return
     end
-    wrapInstance(vehicle)
 
     local wasAtFullLock = state.atFullLock
     if count > 0 then
@@ -507,7 +569,7 @@ function VRCompanion:updateWheelGrab(dt)
     end
     local value = steeringValue(vehicle, wheel, direction, state.target)
     state.sent = value
-    if value ~= nil and sendSteering(vehicle, value) then
+    if sendSteering("wheelGrab", vehicle, value) then
         for _, hand in ipairs(HANDS) do releaseHand(hand) end
         state.vehicle, state.wheelNode, state.direction, state.sent, state.atFullLock = nil, nil, nil, nil, false
     end
