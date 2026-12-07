@@ -44,6 +44,12 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
     cylindered_skid_steer  a skid steer with moving tools of its own, an empty attacher joint named by its joystick dashboards
                            and a joystick whose hand target sits 0.43 m from its pivot, for StubCyl (run after
                            cylindered_vehicle; ADR-0061)
+    drive_joystick_vehicle a skid steer whose steering node is a Drive Joystick (StubDrive.cab): the skid steer of
+                           cylindered_skid_steer with the Drivable steering node turned 10 degrees about a horizontal axis,
+                           a left-arm hand target 0.43 m from its pivot and a `speedDir` dashboard on its parent, with
+                           variants for no `speedDir` dashboard, a vertical axis and another rotation, no hand target, no
+                           loader stick and a normal Steering Wheel (run after steering_vehicle and
+                           cylindered_skid_steer; ADR-0061)
     hand_tool              a player on foot who holds Hand Tools (StubHandTool): the game's HandTool, Player and
                            PlayerTargeter, the pressure washer lance and another mod's tool (which the Companion Mod
                            does not support), with attachToolToCamera / getLookRay install variants and extension

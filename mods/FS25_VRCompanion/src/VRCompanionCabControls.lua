@@ -9,6 +9,8 @@ VRCompanion.CAB_CONTROLS_ASSUMED_RANGE = math.rad(20)
 VRCompanion.CAB_CONTROLS_INPUT_FAILURES_BEFORE_GIVING_UP = 3
 VRCompanion.CAB_CONTROLS_PULL_AWAY_DISTANCE = 0.30
 VRCompanion.CAB_CONTROLS_MAX_HANDLE_DISTANCE = 0.6
+VRCompanion.CAB_CONTROLS_DRIVE_JOYSTICK_MAX_ROTATION = math.rad(30)
+VRCompanion.CAB_CONTROLS_DRIVE_JOYSTICK_MAX_ELEVATION = math.rad(45)
 
 VRCompanion.DEFAULT_CAB_CONTROLS_DEADZONE_DEGREES = 2
 VRCompanion.DEFAULT_CAB_CONTROLS_FULL_DEFLECTION_DEGREES = 20
@@ -27,6 +29,7 @@ local HANDS = { 0, 1 }
 local HAND_CHAINS = { "rightArm", "leftArm" }
 
 local MOVING_TOOL_VALUE_TYPE = "cylindered.movingTool"
+local SPEED_DIRECTION_VALUE_TYPE = "motorized.speedDir"
 local PITCH_AXIS = 1
 local TWIST_AXIS = 2
 local MAX_NESTING = 16
@@ -60,6 +63,8 @@ local function newState()
         found = {},
         grabPoints = {},
         grabPointsFor = nil,
+        drives = setmetatable({}, { __mode = "k" }),
+        drive = nil,
         reason = "not updated yet",
         reported = nil,
         lastEnd = {},
@@ -107,6 +112,7 @@ local function setRange(slot, low, high)
 end
 
 local MovingTool = {}
+local DriveJoystick = {}
 
 local function gameSetting(name)
     local settings, gameSettings = engine("g_gameSettings"), engine("GameSettings")
@@ -447,6 +453,7 @@ function MovingTool.diagnostic()
 end
 
 function MovingTool.inputProblem(vehicle)
+    if state.slotCount == 0 then return nil end
     return inputProblemReason(vehicle)
 end
 
@@ -462,7 +469,7 @@ function MovingTool.reset()
     wraps:reset()
 end
 
-local OUTPUTS = { MovingTool }
+local OUTPUTS = { MovingTool, DriveJoystick }
 
 local function isSlotNode(node)
     for index = 1, state.slotCount do
@@ -565,6 +572,102 @@ local function grabPointFor(vehicle, joystick)
     return grab
 end
 
+local function axisElevation(vehicle, node)
+    local localToLocal = engine("localToLocal")
+    if type(localToLocal) ~= "function" or not VRCompanion.nodeExists(vehicle.rootNode) then return nil end
+    local okBase, bx, by, bz = pcall(localToLocal, node, vehicle.rootNode, 0, 0, 0)
+    local okTip, tx, ty, tz = pcall(localToLocal, node, vehicle.rootNode, 0, 1, 0)
+    if not okBase or not okTip or type(bx) ~= "number" or type(tx) ~= "number" then return nil end
+    local dx, dy, dz = tx - bx, ty - by, tz - bz
+    local length = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if length == 0 then return nil end
+    return math.asin(math.min(1, math.abs(dy) / length))
+end
+
+local function tiltsNode(dashboard, node)
+    local tilted = dashboard.node
+    return tilted ~= nil and (tilted == node or isBelow(node, tilted))
+end
+
+local function listTiltsByVehicleSpeed(list, node, depth)
+    if type(list) ~= "table" then return false end
+    for _, dashboard in pairs(list) do
+        if type(dashboard) == "table" then
+            local valueType = dashboard.valueType
+            if valueType ~= nil then
+                if type(valueType) == "table" and valueType.fullName == SPEED_DIRECTION_VALUE_TYPE and tiltsNode(dashboard, node) then
+                    return true
+                end
+            elseif depth > 1 and listTiltsByVehicleSpeed(dashboard, node, depth - 1) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function hasDriveAxis(vehicle, node)
+    local spec = vehicle.spec_dashboard
+    if type(spec) ~= "table" then return false end
+    local byType = spec.dashboardsByValueType
+    return listTiltsByVehicleSpeed(spec.criticalDashboards, node, 1) or listTiltsByVehicleSpeed(spec.tickDashboards, node, 1)
+        or listTiltsByVehicleSpeed(spec.groupDashboards, node, 2)
+        or (type(byType) == "table" and listTiltsByVehicleSpeed(byType[SPEED_DIRECTION_VALUE_TYPE], node, 1))
+end
+
+local function classifySteeringNode(vehicle, wheel)
+    local node = wheel.node
+    local record = { steeringNode = node, isDrive = false }
+    local rotation = type(wheel.indoorRotation) == "number" and math.abs(wheel.indoorRotation) or nil
+    if rotation == nil or rotation == 0 or rotation > VRCompanion.CAB_CONTROLS_DRIVE_JOYSTICK_MAX_ROTATION then return record end
+    local elevation = axisElevation(vehicle, node)
+    if elevation == nil or elevation > VRCompanion.CAB_CONTROLS_DRIVE_JOYSTICK_MAX_ELEVATION then return record end
+    record.isDrive = true
+    record.node = node
+    record.axisCount = 1
+    record.axes = { { node = node } }
+    record.hasDriveAxis = hasDriveAxis(vehicle, node)
+    local target = handTargetOf(vehicle, record)
+    local offset = target ~= nil and distanceBetween(target, node) or nil
+    record.grabNode, record.grabOffset = node, 0
+    if offset ~= nil and offset <= VRCompanion.CAB_CONTROLS_MAX_HANDLE_DISTANCE then
+        record.grabNode, record.grabOffset = target, offset
+    end
+    return record
+end
+
+local function driveJoystickOf(vehicle)
+    if type(vehicle) ~= "table" then return nil end
+    local drivable = vehicle.spec_drivable
+    local wheel = type(drivable) == "table" and drivable.steeringWheel or nil
+    if type(wheel) ~= "table" or not VRCompanion.nodeExists(wheel.node) then return nil end
+    local record = state.drives[vehicle]
+    if record == nil or record.steeringNode ~= wheel.node then
+        record = classifySteeringNode(vehicle, wheel)
+        state.drives[vehicle] = record
+    end
+    if record.isDrive then return record end
+    return nil
+end
+
+function VRCompanion:findDriveJoystick(vehicle)
+    return driveJoystickOf(vehicle)
+end
+
+function DriveJoystick.discover(vehicle)
+    state.drive = driveJoystickOf(vehicle)
+end
+
+function DriveJoystick.inputProblem()
+    return nil
+end
+
+function DriveJoystick.load() end
+
+function DriveJoystick.wrapAtLoad() end
+
+function DriveJoystick.reset() end
+
 local function groupSlots(vehicle)
     for index = 1, state.slotCount do
         local slot = state.slots[index]
@@ -631,11 +734,12 @@ local function refreshJoysticks(self)
     local vehicle, reason = availability(self)
     if reason ~= nil then
         state.joystickCount = 0
+        state.drive = nil
         clearTable(state.byNode)
         return vehicle, reason
     end
     discoverJoysticks(vehicle)
-    if state.joystickCount == 0 then return vehicle, NO_JOYSTICKS end
+    if state.joystickCount == 0 and state.drive == nil then return vehicle, NO_JOYSTICKS end
     return vehicle, outputsProblem(vehicle)
 end
 
@@ -1108,6 +1212,13 @@ local function describeJoystick(index, joystick)
     return text
 end
 
+function DriveJoystick.diagnostic()
+    local drive = state.drive
+    if drive == nil then return nil end
+    return string.format("Drive Joystick: %s (node %s), axes: %s, grab point %s, %.2f m from the pivot", nodeName(drive.node),
+        tostring(drive.node), drive.hasDriveAxis and "steering, drive" or "steering", nodeName(drive.grabNode), drive.grabOffset)
+end
+
 local function describeHold(entry)
     local parts = {}
     for index = 1, entry.axisCount do
@@ -1193,10 +1304,11 @@ local function diagnosticFields(self)
         count = state.joystickCount
     else
         state.joystickCount = 0
+        state.drive = nil
         clearTable(state.byNode)
     end
     local _, reason = availability(self)
-    if reason == nil and count == 0 then reason = NO_JOYSTICKS end
+    if reason == nil and count == 0 and state.drive == nil then reason = NO_JOYSTICKS end
     local fields = {
         string.format("Cab Controls: %s", self.cabControlsEnabled == true and "on" or "off"),
         reason == nil and "available: yes" or ("available: no (" .. reason .. ")"),
@@ -1215,7 +1327,10 @@ local function diagnosticFields(self)
     table.insert(fields, describeHand(self, 1))
     table.insert(fields, describeChoice(self, 0, reason))
     table.insert(fields, describeChoice(self, 1, reason))
-    for _, output in ipairs(OUTPUTS) do table.insert(fields, output.diagnostic()) end
+    for _, output in ipairs(OUTPUTS) do
+        local field = output.diagnostic()
+        if field ~= nil then table.insert(fields, field) end
+    end
     return fields
 end
 

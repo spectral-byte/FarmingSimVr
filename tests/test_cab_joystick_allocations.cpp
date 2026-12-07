@@ -1,3 +1,4 @@
+#include "cab_joystick_drive_support.h"
 #include "cab_joystick_axes_support.h"
 #include "cab_joystick_skid_steer_support.h"
 #include <string>
@@ -95,4 +96,19 @@ TEST_F(CompanionModTest, TheUpdateOfAJoystickWithAHandleAllocatesNothingPerUpdat
     EXPECT_LE(BytesAllocatedPerUpdates(L, "VRCompanion:updateCabControls(16.6)"), kSlackBytes)
         << "Cab Controls allocated while a hand held a joystick with a handle, over " << kUpdates << " updates";
     ASSERT_TRUE(Holds(L, kRight));
+}
+
+TEST_F(CompanionModTest, TheUpdatesOfAVehicleWithADriveJoystickAllocateNothingPerUpdateInCabControlsOrWheelGrab) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartDriveJoystickMod(L, bridge));
+    SetGameTime(10000);
+    CAB_FRAMES(3);
+    ASSERT_NE(CabControlsDiagnostics(L).find("Drive Joystick"), std::string::npos);
+    ASSERT_EQ(RunLuauChunk(L, "StubCyl.recording = false", "=stopRecording"), 0);
+
+    EXPECT_LE(BytesAllocatedPerUpdates(L, "VRCompanion:updateCabControls(16.6)"), kSlackBytes)
+        << "Cab Controls allocated on a vehicle with a Drive Joystick, over " << kUpdates << " updates";
+    EXPECT_LE(BytesAllocatedPerUpdates(L, "VRCompanion:updateWheelGrab(16.6)"), kSlackBytes)
+        << "Wheel Grab allocated on a vehicle with a Drive Joystick, over " << kUpdates << " updates";
 }
