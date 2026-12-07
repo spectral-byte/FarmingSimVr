@@ -35,7 +35,7 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
                            the actions and their bindings per device, addBinding, saveToXMLFile, with variants that lack
                            the API or raise
     steering_vehicle       a cab vehicle with a Steering Wheel and the game's analog steering (StubSteer): the
-                           Drivable.setSteeringInput that records every call, a Steering Wheel node and the per-frame
+                           Drivable.setSteeringInput and the pedal setters that record every call, a Steering Wheel node and the per-frame
                            tick that moves the steering toward the input and turns the node (ADR-0027), and, for a cab that asks
                            for `bounds`, the engine's bounding-sphere, shape-class and child functions that Wheel Grab's rim
                            measurement reads (ADR-0049)
@@ -48,8 +48,11 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
                            cylindered_skid_steer with the Drivable steering node turned 10 degrees about a horizontal axis,
                            a left-arm hand target 0.43 m from its pivot and a `speedDir` dashboard on its parent, with
                            variants for no `speedDir` dashboard, a vertical axis and another rotation, no hand target, no
-                           loader stick, a turned seat, a hired helper and a normal Steering Wheel, and
-                           StubDrive.handAt(degrees), the grab point swung about the steering axis (run after steering_vehicle and
+                           loader stick, a turned seat, a hired helper, cruise control on (`cruiseOn`, with a spy on
+                           `setCruiseControlState` in StubDrive.cruiseCalls that tells the game's own call from another)
+                           and a normal Steering Wheel, and
+                           StubDrive.handAt(degrees, forwardDegrees), the grab point swung about the steering axis and tilted
+                           forward (toward the node's -Y, the vehicle's front) (run after steering_vehicle and
                            cylindered_skid_steer; ADR-0061)
     hand_tool              a player on foot who holds Hand Tools (StubHandTool): the game's HandTool, Player and
                            PlayerTargeter, the pressure washer lance and another mod's tool (which the Companion Mod
@@ -903,7 +906,13 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
     such calls raise, in any variant.
     Run it BEFORE loading the Companion Mod to have Drivable there at file load, like the game; StubSteer.original is
     the unwrapped function of the "ok" and "raises" variants. StubSteer.recording = false stops the record in
-    StubSteer.calls, for a test of what the Companion Mod allocates per update.
+    StubSteer.calls and the pedals in StubSteer.pedalCalls, for a test of what the Companion Mod allocates per update.
+    The class also has setAccelerationPedalInput and setBrakePedalInput (the game's Drivable: copied onto each vehicle by
+    equip like setSteeringInput), which record { pedal = "accelerate" or "brake", value } in StubSteer.pedalCalls and store the
+    clamped value like the game; StubSteer.pedalsRaise = true makes both raise. Each StubSteer.step tick reads axisAccelerate
+    minus axisBrake into spec.axisForward, clears both pedals like Drivable:onUpdate, and, for a vehicle with a
+    spec_drivable.cruiseControl that is on and a non-zero axisForward, calls vehicle:setCruiseControlState(0, true) as
+    the game does in updateVehiclePhysics.
   StubSteer.keyboard / gamepad / wheelPeripheral (vehicle, value)  another device steering: the call it makes (by the
     variant's entry point); StubSteer.send(vehicle, value, isAnalog, category) is the general form.
   StubSteer.equip(vehicle, options) -> vehicle   makes a StubScene.cab vehicle steerable. Like the game it COPIES

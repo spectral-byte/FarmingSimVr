@@ -286,6 +286,7 @@ TEST_F(CompanionModTest, VrCabControlsDiagnosticsNamesTheDriveJoystickAHandCould
     CAB_MOVE_HAND_TO(kLeft, DriveHandAt(L, 11.0));
     CAB_FRAMES(3);
     reply = CabControlsDiagnostics(L);
-    EXPECT_TRUE(Contains(reply, "holding joystickLeft (steering tilt 11.0 deg, sent -0.50)")) << reply;
+    EXPECT_TRUE(Contains(reply, "holding joystickLeft (steering tilt 11.0 deg, sent -0.50; drive tilt ")) << reply;
+    EXPECT_TRUE(Contains(reply, " deg, sent 0.00)")) << reply;
     EXPECT_TRUE(Contains(reply, "Left hand would take: nothing (it holds a Drive Joystick)")) << reply;
 }
