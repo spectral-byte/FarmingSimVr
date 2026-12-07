@@ -173,6 +173,10 @@ local function steeringValue(vehicle, wheel, direction, angle)
     return math.max(-1, math.min(1, value))
 end
 
+local function hasDriveJoystick(self, vehicle)
+    return type(self.findDriveJoystick) == "function" and self:findDriveJoystick(vehicle) ~= nil
+end
+
 local function findSteeringWheel(self)
     if self.wheelGrabEnabled == false then return nil, nil, nil, "Wheel Grab is off" end
     if self.motionControllersEnabled == false then return nil, nil, nil, "Motion Controllers are off" end
@@ -186,6 +190,7 @@ local function findSteeringWheel(self)
     end
     local wheel, direction = steeringWheelOf(vehicle)
     if wheel == nil then return vehicle, nil, nil, "the vehicle has no Steering Wheel" end
+    if hasDriveJoystick(self, vehicle) then return vehicle, nil, nil, "the vehicle steers with a Drive Joystick" end
     if engine("InputDevice") == nil or engine("InputDevice").CATEGORY == nil or engine("InputDevice").CATEGORY.WHEEL == nil then
         return vehicle, nil, nil, "the vehicle takes no steering input"
     end
@@ -640,7 +645,7 @@ end
 local function diagnosticFields(self)
     local vehicle = self:getControlledVehicle()
     local wheel, direction = nil, nil
-    if vehicle ~= nil then wheel, direction = steeringWheelOf(vehicle) end
+    if vehicle ~= nil and not hasDriveJoystick(self, vehicle) then wheel, direction = steeringWheelOf(vehicle) end
     local _, _, _, reason = findSteeringWheel(self)
     local wheelText, rimText, rim = "Steering Wheel: none", "Steering Wheel rim: no Steering Wheel to measure", nil
     if wheel ~= nil then
