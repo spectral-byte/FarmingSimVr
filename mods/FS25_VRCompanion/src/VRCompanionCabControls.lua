@@ -39,6 +39,9 @@ local NO_JOYSTICKS = "the vehicle has no Cab Joysticks"
 local INPUT_FUNCTION = "actionEventInput"
 local INPUT_PARAMETERS = 6
 local INPUT_DESCRIBE = "(vehicle, actionName, value, toolIndex, isAnalog, isMouse)"
+local STEERING_OWNER = "cabControls"
+local CAB_JOYSTICK = "Cab Joystick"
+local DRIVE_JOYSTICK = "Drive Joystick"
 
 local engine = VRCompanion.getEngineGlobal
 local Grab = VRCompanion.Grab
@@ -47,7 +50,7 @@ local askVehicle = Grab.askVehicle
 local state
 
 local function newHold()
-    return { holding = false, node = nil, axes = {}, axisCount = 0, vehicle = nil, pin = nil }
+    return { holding = false, node = nil, axes = {}, axisCount = 0, vehicle = nil, pin = nil, noun = CAB_JOYSTICK }
 end
 
 local function newState()
@@ -65,6 +68,7 @@ local function newState()
         grabPointsFor = nil,
         drives = setmetatable({}, { __mode = "k" }),
         drive = nil,
+        driveJoystick = { axes = { {} } },
         reason = "not updated yet",
         reported = nil,
         lastEnd = {},
@@ -433,6 +437,8 @@ function MovingTool.neutral(vehicle, held)
     return nil
 end
 
+function MovingTool.release() end
+
 function MovingTool.name(held)
     return tostring(held.axis)
 end
@@ -654,12 +660,59 @@ function VRCompanion:findDriveJoystick(vehicle)
     return driveJoystickOf(vehicle)
 end
 
+local function fillDriveEntry(drive)
+    local entry = state.driveJoystick
+    local slot = entry.axes[1]
+    entry.node, entry.pinNode, entry.pinDepth = drive.node, drive.node, 0
+    entry.axisCount = 1
+    entry.grabNode, entry.grabOffset = drive.grabNode, drive.grabOffset
+    entry.why, entry.drive = nil, true
+    slot.output, slot.node, slot.rotAxis, slot.why = DriveJoystick, drive.node, TWIST_AXIS, nil
+    slot.minRot, slot.maxRot, slot.rangeAssumed = -1, 1, false
+    return entry
+end
+
 function DriveJoystick.discover(vehicle)
-    state.drive = driveJoystickOf(vehicle)
+    local drive = driveJoystickOf(vehicle)
+    state.drive = drive
+    if drive ~= nil then state.byNode[drive.node] = fillDriveEntry(drive) end
 end
 
 function DriveJoystick.inputProblem()
     return nil
+end
+
+function DriveJoystick.begin(self, held)
+    held.owner, held.toolIndex, held.axis, held.dashboard = nil, nil, nil, nil
+    held.failures = 0
+    held.atEndStop = false
+end
+
+function DriveJoystick.problem(slot)
+    return slot.why
+end
+
+function DriveJoystick.send(self, held)
+    local value = self:steeringValueForDeflection(held.vehicle, held.move)
+    held.value = value
+    return self:sendSteering(STEERING_OWNER, held.vehicle, value)
+end
+
+function DriveJoystick.neutral(vehicle)
+    VRCompanion:sendSteering(STEERING_OWNER, vehicle, 0)
+    return nil
+end
+
+function DriveJoystick.release(held)
+    VRCompanion:releaseSteering(STEERING_OWNER, held.hand)
+end
+
+function DriveJoystick.isAtEndStop(self, held)
+    return math.abs(held.move) >= 1
+end
+
+function DriveJoystick.name()
+    return "steering"
 end
 
 function DriveJoystick.load() end
@@ -793,10 +846,22 @@ local function isHeldByOtherHand(hand, joystick)
     return false
 end
 
+local function nounOf(joystick)
+    return joystick ~= nil and joystick.drive and DRIVE_JOYSTICK or CAB_JOYSTICK
+end
+
+local function driveEntryFound()
+    local drive = state.drive
+    if drive ~= nil and state.byNode[drive.node] == state.driveJoystick then return state.driveJoystick end
+    return nil
+end
+
 local function nearestJoystick(world, hand, reach)
     local best, bestDistance = nil, nil
-    for index = 1, state.joystickCount do
-        local joystick = state.joysticks[index]
+    local drive = driveEntryFound()
+    local total = drive ~= nil and state.joystickCount + 1 or state.joystickCount
+    for index = 1, total do
+        local joystick = index <= state.joystickCount and state.joysticks[index] or drive
         if hand == nil or (joystick.why == nil and not isHeldByOtherHand(hand, joystick)) then
             local distance = distanceTo(joystick, world)
             if distance ~= nil and (reach == nil or distance <= reach) and (bestDistance == nil or distance < bestDistance) then
@@ -825,6 +890,10 @@ local function pulseOnEndStop(self, hand, entry)
 end
 
 local function clearHold(entry)
+    for index = 1, entry.axisCount do
+        local held = entry.axes[index]
+        held.output.release(held)
+    end
     entry.holding = false
     entry.node = nil
     entry.pin = nil
@@ -844,10 +913,10 @@ local function describeNeutrals(sent, total, firstNotSent)
     return string.format("neutral sent to %d of %d axes, nothing sent to the rest (%s)", sent, total, tostring(firstNotSent))
 end
 
-local function logRelease(hand, reason, outcome)
+local function logRelease(hand, noun, reason, outcome)
     local text = reason .. "; " .. outcome
     state.lastEnd[hand] = text
-    print(string.format("[FS25_VR] Cab Controls: %s hand let go of the Cab Joystick: %s", Grab.HAND_NAMES[hand], text))
+    print(string.format("[FS25_VR] Cab Controls: %s hand let go of the %s: %s", Grab.HAND_NAMES[hand], noun, text))
 end
 
 local function endHold(hand, vehicle, reason)
@@ -858,7 +927,7 @@ local function endHold(hand, vehicle, reason)
         local notSent = sendNeutral(vehicle, entry, entry.axes[index])
         if notSent == nil then sent = sent + 1 elseif firstNotSent == nil then firstNotSent = notSent end
     end
-    logRelease(hand, reason, describeNeutrals(sent, entry.axisCount, firstNotSent))
+    logRelease(hand, entry.noun, reason, describeNeutrals(sent, entry.axisCount, firstNotSent))
     clearHold(entry)
 end
 
@@ -889,6 +958,7 @@ end
 
 local function reportSqueeze(self, squeeze)
     local outcome
+    local noun = nounOf(squeeze.joystick or squeeze.nearest)
     if not squeeze.inUse then
         outcome = "not taken: the hand has not moved in the last few seconds, so it is not in use"
     elseif not squeeze.located then
@@ -897,15 +967,17 @@ local function reportSqueeze(self, squeeze)
         outcome = "not taken: the hand holds the Steering Wheel"
     elseif squeeze.joystick ~= nil and squeeze.taken then
         outcome = string.format("taken (%.2f m from the joystick)", squeeze.distance)
+    elseif squeeze.claimWhy ~= nil then
+        outcome = "not taken: steering cannot be taken over (" .. tostring(squeeze.claimWhy) .. ")"
     elseif squeeze.joystick ~= nil then
         outcome = "not taken: its grip is held for a game binding"
     elseif squeeze.nearest ~= nil then
-        outcome = string.format("not taken: %.2f m from the nearest Cab Joystick, reach is %.2f m", squeeze.nearestDistance,
+        outcome = string.format("not taken: %.2f m from the nearest %s, reach is %.2f m", squeeze.nearestDistance, noun,
             self.CAB_CONTROLS_GRAB_RADIUS)
     else
         outcome = "not taken: there is no Cab Joystick"
     end
-    print(string.format("[FS25_VR] Cab Controls: %s grip squeezed, Cab Joystick %s", Grab.HAND_NAMES[squeeze.hand], outcome))
+    print(string.format("[FS25_VR] Cab Controls: %s grip squeezed, %s %s", Grab.HAND_NAMES[squeeze.hand], noun, outcome))
 end
 
 local function beginHold(self, hand, joystick, vehicle, world)
@@ -913,6 +985,7 @@ local function beginHold(self, hand, joystick, vehicle, world)
     entry.holding = true
     entry.vehicle = vehicle
     entry.node = joystick.node
+    entry.noun = nounOf(joystick)
     entry.pin = Grab.pin(joystick.pinNode, world)
     entry.axisCount = 0
     local dx, dy, dz = handOffset(joystick, world)
@@ -928,6 +1001,7 @@ local function beginHold(self, hand, joystick, vehicle, world)
             entry.axisCount = count
             held.node, held.rotAxis, held.output = slot.node, slot.rotAxis, slot.output
             held.reference, held.tilt, held.move, held.value, held.slot = nil, 0, 0, nil, slot
+            held.vehicle, held.hand = vehicle, hand
             slot.output.begin(self, held, slot)
             if dx ~= nil then
                 local angle, radial = swingAbout(slot.rotAxis, dx, dy, dz)
@@ -945,7 +1019,7 @@ local function tryGrab(self, hand, vehicle)
     local world, why = locateHand(self, hand)
     squeeze.located, squeeze.why = world ~= nil, why
     squeeze.joystick, squeeze.distance, squeeze.nearest, squeeze.nearestDistance = nil, nil, nil, nil
-    squeeze.holdsWheel, squeeze.taken = false, false
+    squeeze.holdsWheel, squeeze.taken, squeeze.claimWhy = false, false, nil
     if world ~= nil then
         squeeze.joystick, squeeze.distance = nearestGrabbable(self, hand, world)
         squeeze.nearest, squeeze.nearestDistance = nearestJoystick(world)
@@ -954,6 +1028,10 @@ local function tryGrab(self, hand, vehicle)
         squeeze.joystick, squeeze.holdsWheel = nil, true
     end
     squeeze.taken = squeeze.inUse and squeeze.joystick ~= nil and Grab.reserveGrip(self, hand)
+    if squeeze.taken and squeeze.joystick.drive then
+        local claimed, why = self:claimSteering(STEERING_OWNER, hand, vehicle)
+        if not claimed then squeeze.taken, squeeze.claimWhy = false, why end
+    end
     reportSqueeze(self, squeeze)
     if squeeze.taken then beginHold(self, hand, squeeze.joystick, vehicle, world) end
 end
@@ -1241,7 +1319,7 @@ local function describeHand(self, hand)
         if nearest == nil then
             where = "no Cab Joystick to measure from"
         else
-            where = string.format("%.2f m from the nearest Cab Joystick (%s)%s", distance, nodeName(nearest.node),
+            where = string.format("%.2f m from the nearest %s (%s)%s", distance, nounOf(nearest), nodeName(nearest.node),
                 distance <= self.CAB_CONTROLS_GRAB_RADIUS and ", in reach" or "")
         end
     end
@@ -1278,7 +1356,7 @@ end
 
 local function describeChoice(self, hand, reason)
     local name = Grab.HAND_LABELS[hand]
-    if state.hands[hand].holding then return name .. " hand would take: nothing (it holds a Cab Joystick)" end
+    if state.hands[hand].holding then return name .. " hand would take: nothing (it holds a " .. state.hands[hand].noun .. ")" end
     if self:isHandHoldingSteeringWheel(hand) == true then return name .. " hand would take: nothing (it holds the Steering Wheel)" end
     local joystick, joystickDistance, joystickWhy = joystickCandidate(self, hand, reason)
     local wheelDistance, wheelWhy = wheelCandidate(self, hand)
@@ -1287,10 +1365,10 @@ local function describeChoice(self, hand, reason)
     local unused = self:isHandInUse(hand) and "" or ", but the hand has not moved in the last few seconds, so it is not in use"
     if choice == "joystick" then
         local over = rim ~= nil and (", nearer than the Steering Wheel at " .. rim) or ""
-        return string.format("%s hand would take: Cab Joystick %s (%.2f m%s)%s", name, nodeName(joystick.node), joystickDistance, over, unused)
+        return string.format("%s hand would take: %s %s (%.2f m%s)%s", name, nounOf(joystick), nodeName(joystick.node), joystickDistance, over, unused)
     end
     if choice == "wheel" then
-        local over = joystick ~= nil and string.format(", nearer than the Cab Joystick %s at %.2f m", nodeName(joystick.node), joystickDistance) or ""
+        local over = joystick ~= nil and string.format(", nearer than the %s %s at %.2f m", nounOf(joystick), nodeName(joystick.node), joystickDistance) or ""
         return string.format("%s hand would take: the Steering Wheel (%s%s)%s", name, rim, over, unused)
     end
     return string.format("%s hand would take: nothing (the Steering Wheel: %s; Cab Joystick: %s)", name, tostring(wheelWhy), tostring(joystickWhy))

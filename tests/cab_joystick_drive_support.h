@@ -23,4 +23,24 @@ inline std::string WheelGrabDiagnostics(lua_State* L) { return EvalLua(L, "runCo
 
 inline bool RimWasMeasured(lua_State* L) { return EvalLua(L, "tostring(next(StubSteer.sphereQueries) ~= nil)") == "true"; }
 
+inline Point DriveHandAt(lua_State* L, double degrees) {
+    const std::string call = "StubDrive.handAt(" + std::to_string(degrees) + ")";
+    return { Number(L, "select(1, " + call + ")"), Number(L, "select(2, " + call + ")"), Number(L, "select(3, " + call + ")") };
+}
+
+inline int SteeringCalls(lua_State* L) { return static_cast<int>(Number(L, "#StubSteer.calls")); }
+
+inline double LastSteering(lua_State* L) {
+    return Number(L, "StubSteer.calls[#StubSteer.calls] and StubSteer.calls[#StubSteer.calls].value or 0/0");
+}
+
+inline void ClearSteeringCalls(lua_State* L) { EXPECT_EQ(RunLuauChunk(L, "StubSteer.calls = {}", "=clearSteeringCalls"), 0); }
+
+inline int SteeringCallsWithValue(lua_State* L, double value) {
+    return static_cast<int>(Number(L, "(function() local n = 0 for _, call in ipairs(StubSteer.calls) do "
+                                      "if math.abs(call.value - (" + std::to_string(value) + ")) < 1e-6 then n = n + 1 end end return n end)()"));
+}
+
+inline double DriveStickAngle(lua_State* L) { return Number(L, "StubSteer.wheelAngle(cab.vehicle)"); }
+
 }

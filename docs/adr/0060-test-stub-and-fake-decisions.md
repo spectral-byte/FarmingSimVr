@@ -48,7 +48,8 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
                            cylindered_skid_steer with the Drivable steering node turned 10 degrees about a horizontal axis,
                            a left-arm hand target 0.43 m from its pivot and a `speedDir` dashboard on its parent, with
                            variants for no `speedDir` dashboard, a vertical axis and another rotation, no hand target, no
-                           loader stick and a normal Steering Wheel (run after steering_vehicle and
+                           loader stick, a turned seat, a hired helper and a normal Steering Wheel, and
+                           StubDrive.handAt(degrees), the grab point swung about the steering axis (run after steering_vehicle and
                            cylindered_skid_steer; ADR-0061)
     hand_tool              a player on foot who holds Hand Tools (StubHandTool): the game's HandTool, Player and
                            PlayerTargeter, the pressure washer lance and another mod's tool (which the Companion Mod

@@ -112,3 +112,23 @@ TEST_F(CompanionModTest, TheUpdatesOfAVehicleWithADriveJoystickAllocateNothingPe
     EXPECT_LE(BytesAllocatedPerUpdates(L, "VRCompanion:updateWheelGrab(16.6)"), kSlackBytes)
         << "Wheel Grab allocated on a vehicle with a Drive Joystick, over " << kUpdates << " updates";
 }
+
+TEST_F(CompanionModTest, TheUpdatesWhileADriveJoystickIsHeldAndSteeringAllocateNothingPerUpdate) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartDriveJoystickMod(L, bridge));
+    SetGameTime(10000);
+
+    CAB_GRAB(kLeft, DriveHandAt(L, 0.0));
+    CAB_MOVE_HAND_TO(kLeft, DriveHandAt(L, 11.0));
+    CAB_FRAMES(3);
+    ASSERT_TRUE(Holds(L, kLeft));
+    ASSERT_EQ(RunLuauChunk(L, "StubCyl.recording = false\nStubSteer.recording = false", "=stopRecording"), 0);
+
+    EXPECT_LE(BytesAllocatedPerUpdates(L, "VRCompanion:updateCabControls(16.6)"), kSlackBytes)
+        << "Cab Controls allocated while a hand steered with the Drive Joystick, over " << kUpdates << " updates";
+    EXPECT_LE(BytesAllocatedPerUpdates(L, "VRCompanion:updateWheelGrab(16.6)"), kSlackBytes)
+        << "Wheel Grab allocated while a hand steered with the Drive Joystick, over " << kUpdates << " updates";
+    EXPECT_LE(BytesAllocatedPerUpdates(L, "VRCompanion:getCabJoystickHandPose(0)"), kSlackBytes);
+    ASSERT_TRUE(Holds(L, kLeft));
+}
