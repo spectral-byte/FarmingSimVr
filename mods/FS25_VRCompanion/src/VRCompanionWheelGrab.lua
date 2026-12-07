@@ -245,6 +245,16 @@ local function steeringValue(vehicle, wheel, direction, angle)
     return math.max(-1, math.min(1, value))
 end
 
+function VRCompanion:steeringValueForDeflection(vehicle, deflection)
+    local wheel, direction = steeringWheelOf(vehicle)
+    if wheel == nil then return nil end
+    local low, high = angleLimits(vehicle, wheel, direction)
+    local angle = deflection >= 0 and deflection * high or -deflection * low
+    local value = steeringValue(vehicle, wheel, direction, angle)
+    if value == 0 then return 0 end
+    return value
+end
+
 local function hasDriveJoystick(self, vehicle)
     return type(self.findDriveJoystick) == "function" and self:findDriveJoystick(vehicle) ~= nil
 end

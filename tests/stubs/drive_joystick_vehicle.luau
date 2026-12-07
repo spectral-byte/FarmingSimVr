@@ -6,7 +6,8 @@
         local vehicle = cab.vehicle
         vehicle.rootNode = cab.parent
         StubSteer.install()
-        StubSteer.equip(vehicle, { parent = cab.parent, noWheel = not options.normalWheel, bounds = options.bounds })
+        StubSteer.equip(vehicle, { parent = cab.parent, noWheel = not options.normalWheel, bounds = options.bounds,
+            turnedSeat = options.turnedSeat, helper = options.helper })
         if options.noLoaderStick then
             local dashboards = vehicle.spec_dashboard
             dashboards.criticalDashboards = {}
@@ -48,4 +49,13 @@
         _G.driveStick = steeringNode
         _G.driveHandTarget = hand
         return cab
+    end
+
+    function StubDrive.handAt(degrees)
+        local parent = getParent(driveStick)
+        local pivotX, pivotY, pivotZ = getTranslation(driveStick)
+        local handX, handY, handZ = getTranslation(driveHandTarget)
+        local radius = math.sqrt(handX * handX + handZ * handZ)
+        local angle = math.atan2(-handZ, handX) + math.rad(degrees)
+        return localToWorld(parent, pivotX + radius * math.cos(angle), pivotY + handY, pivotZ - radius * math.sin(angle))
     end

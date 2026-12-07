@@ -230,7 +230,10 @@ PERFORMANCE & SETTINGS
   * vrWheelGrab <on|off>                 (steer by gripping the Steering Wheel with a Virtual Hand; on by default)
   * vrWheelGrabGain [<gain>|reset]       (how far the Steering Wheel turns for each turn of your hands in Wheel Grab,
                                           0.5 to 3.0; 1.0 turns it exactly as far as your hands, the default)
-  * vrCabControls <on|off>              (move a loader or crane with a joystick in the cab by gripping it with a Virtual Hand; off by default)
+  * vrCabControls <on|off>              (move a loader or crane with a joystick in the cab by gripping it with a Virtual Hand; off by default.
+                                         A vehicle whose left drive stick is its steering, such as a skid steer, has a Drive Joystick
+                                         under the same switch: grip its handle and tilt it to either side to steer; gamepad and
+                                         keyboard steering lose while you hold it, and letting go gives steering back to the game)
   * vrCabControlsDeadzone [degrees]     (how far a hand tilts a Cab Joystick before it moves anything, 0 to 15; 2 by default)
   * vrCabControlsFullDeflection [degrees]
                                          (how far a hand tilts a Cab Joystick for full movement, 5 to 60; 20 by default)
