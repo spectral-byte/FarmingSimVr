@@ -17,7 +17,6 @@ VRCompanion.WHEEL_GRAB_FULL_LOCK_PULSE_STRENGTH = 0.8
 VRCompanion.WHEEL_GRAB_STEERING_FAILURES_BEFORE_GIVING_UP = 3
 
 local HANDS = { 0, 1 }
-local HAND_NAMES = { [0] = "left", [1] = "right" }
 
 local function newState()
     return {
@@ -44,6 +43,7 @@ local state = newState()
 
 local engine = VRCompanion.getEngineGlobal
 local Grab = VRCompanion.Grab
+local askVehicle = Grab.askVehicle
 
 local function isNode(node)
     return node ~= nil and node ~= 0
@@ -149,13 +149,6 @@ local function steeringValue(vehicle, wheel, direction, angle)
     return math.max(-1, math.min(1, value))
 end
 
-local function askVehicle(vehicle, method)
-    if type(vehicle[method]) ~= "function" then return nil end
-    local ok, answer = pcall(vehicle[method], vehicle)
-    if ok then return answer end
-    return nil
-end
-
 local function findSteeringWheel(self)
     if self.wheelGrabEnabled == false then return nil, nil, nil, "Wheel Grab is off" end
     if self.motionControllersEnabled == false then return nil, nil, nil, "Motion Controllers are off" end
@@ -232,27 +225,10 @@ local function nearerJoystickDistance(self, hand, radial, axial)
     return nil
 end
 
-local function wrapAngle(angle)
-    return (angle + math.pi) % (2 * math.pi) - math.pi
-end
-
 local function releaseHand(hand)
     local entry = state.hands[hand]
     entry.holding = false
     entry.pin = nil
-end
-
-local function anyHolding()
-    return state.hands[0].holding or state.hands[1].holding
-end
-
-local function reportAvailability(reason)
-    local text = reason ~= nil and ("unavailable (" .. reason .. ")") or "available"
-    if text ~= state.reported then
-        state.reported = text
-        print("[FS25_VR] Wheel Grab: " .. text)
-    end
-    state.reason = reason
 end
 
 local function reportSqueeze(self, hand, inUse, angle, radial, axial, joystickDistance, holdsJoystick)
@@ -278,7 +254,7 @@ local function reportSqueeze(self, hand, inUse, angle, radial, axial, joystickDi
     if angle ~= nil then
         where = string.format(" (%.2f m from the axis, %.2f m from the plane)", radial, axial)
     end
-    print(string.format("[FS25_VR] Wheel Grab: %s grip squeezed, Steering Wheel %s%s", HAND_NAMES[hand], outcome, where))
+    print(string.format("[FS25_VR] Wheel Grab: %s grip squeezed, Steering Wheel %s%s", Grab.HAND_NAMES[hand], outcome, where))
 end
 
 local function sendSteering(vehicle, value)
@@ -299,11 +275,11 @@ function VRCompanion:updateWheelGrab(dt)
     local grips = state.grips
     Grab.updateGrips(self, grips)
     local vehicle, wheel, direction, reason = findSteeringWheel(self)
-    reportAvailability(reason)
+    Grab.reportAvailability("Wheel Grab", state, reason)
     if wheel == nil or (state.vehicle ~= nil and (state.vehicle ~= vehicle or state.wheelNode ~= wheel.node or state.direction ~= direction)) then
         for _, hand in ipairs(HANDS) do releaseHand(hand) end
     end
-    if not anyHolding() then
+    if not Grab.anyHolding(state.hands) then
         state.vehicle, state.wheelNode, state.direction, state.sent, state.atFullLock, state.sendFailures = nil, nil, nil, nil, false, 0
     end
     if wheel == nil then
@@ -327,7 +303,7 @@ function VRCompanion:updateWheelGrab(dt)
                     if Grab.isPulledAway(entry.pin, state.scratch, self.WHEEL_GRAB_PULL_AWAY_DISTANCE) then
                         releaseHand(hand)
                     else
-                        sum = sum + wrapAngle(angle - entry.angle)
+                        sum = sum + Grab.wrapAngle(angle - entry.angle)
                         count = count + 1
                         entry.angle = angle
                     end
@@ -342,7 +318,7 @@ function VRCompanion:updateWheelGrab(dt)
             local mayGrab = atRim and not holdsJoystick and joystickDistance == nil and Grab.reserveGrip(self, hand)
             reportSqueeze(self, hand, inUse, angle, radial, axial, joystickDistance, holdsJoystick)
             if mayGrab then
-                if not anyHolding() then
+                if not Grab.anyHolding(state.hands) then
                     state.target = actualAngle(vehicle, wheel, direction)
                     state.atFullLock = state.target <= low or state.target >= high
                     state.vehicle, state.wheelNode, state.direction = vehicle, wheel.node, direction
@@ -359,7 +335,7 @@ function VRCompanion:updateWheelGrab(dt)
             end
         end
     end
-    if not anyHolding() then
+    if not Grab.anyHolding(state.hands) then
         state.vehicle, state.wheelNode, state.direction, state.sent, state.atFullLock, state.sendFailures = nil, nil, nil, nil, false, 0
         unwrapInstance()
         return
@@ -409,7 +385,7 @@ function VRCompanion:getSteeringWheelGrabDistance(hand)
 end
 
 function VRCompanion:isSteeringWheelHeld()
-    return anyHolding()
+    return Grab.anyHolding(state.hands)
 end
 
 function VRCompanion:isWheelGrabAvailable()
@@ -426,43 +402,23 @@ function VRCompanion:setWheelGrabEnabled(enabled, save)
 end
 
 function VRCompanion:saveWheelGrabSetting(xmlFile, xml)
-    if type(xml.setBool) == "function" then
-        xml.setBool(xmlFile, SETTING_KEY_ENABLED, self.wheelGrabEnabled ~= false)
-    end
+    Grab.writeOnOffSetting(xmlFile, xml, SETTING_KEY_ENABLED, self.wheelGrabEnabled ~= false)
 end
 
 function VRCompanion:loadWheelGrabSetting(xmlFile, xml)
-    local loaded = nil
-    if type(xml.getBool) == "function" then
-        loaded = xml.getBool(xmlFile, SETTING_KEY_ENABLED)
-    end
-    if loaded == nil and type(xml.getString) == "function" then
-        local str = xml.getString(xmlFile, SETTING_KEY_ENABLED)
-        if str ~= nil then loaded = VRCompanion.parseOnOffArgument(str) end
-    end
+    local loaded = Grab.readOnOffSetting(xmlFile, xml, SETTING_KEY_ENABLED)
     if loaded ~= nil then
         self.wheelGrabEnabled = loaded
     end
 end
 
+local ON_OFF_COMMAND = {
+    name = "Wheel Grab", console = "vrWheelGrab", setter = "setWheelGrabEnabled",
+    textKey = "vrWheelGrab_set", textFallback = "VR Wheel Grab: %s (Saved)",
+}
+
 function VRCompanion:consoleCommandSetWheelGrab(arg)
-    local enabled = VRCompanion.parseOnOffArgument(arg)
-    if arg == nil or arg == "" or string.lower(tostring(arg)) == "status" then
-        return string.format("Wheel Grab is %s. Usage: vrWheelGrab <on|off> (saved)", self.wheelGrabEnabled ~= false and "on" or "off")
-    end
-    if enabled == nil then
-        return "Usage: vrWheelGrab <on|off>"
-    end
-    self:setWheelGrabEnabled(enabled, true)
-    local mission = g_currentMission or _G.g_currentMission
-    if mission ~= nil and type(mission.showBlinkingWarning) == "function" then
-        pcall(function()
-            mission:showBlinkingWarning(VRCompanion.formatLocalisedText("vrWheelGrab_set", "VR Wheel Grab: %s (Saved)",
-                VRCompanion.onOffText(enabled)), 2500)
-        end)
-    end
-    print(string.format("[FS25_VR] Wheel Grab set to: %s", enabled and "on" or "off"))
-    return string.format("Wheel Grab set to: %s (Saved)", enabled and "on" or "off")
+    return Grab.consoleCommandOnOff(self, arg, ON_OFF_COMMAND, self.wheelGrabEnabled ~= false)
 end
 
 local function describeHand(self, hand, wheel)
@@ -482,8 +438,7 @@ local function describeHand(self, hand, wheel)
             end
         end
     end
-    local name = (HAND_NAMES[hand]:gsub("^%l", string.upper))
-    return string.format("%s hand: %s, grip %.2f, %s%s", name, where, pose.grip or 0,
+    return string.format("%s hand: %s, grip %.2f, %s%s", Grab.HAND_LABELS[hand], where, pose.grip or 0,
         state.hands[hand].holding and "holding" or "not holding", detail)
 end
 

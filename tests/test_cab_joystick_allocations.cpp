@@ -1,0 +1,76 @@
+#include "cab_joystick_axes_support.h"
+#include <string>
+
+namespace {
+
+using namespace cab_joystick_test;
+
+constexpr int kUpdates = 300;
+constexpr double kSlackBytes = 512.0;
+
+double HeapBytes(lua_State* L) {
+    return static_cast<double>(lua_gc(L, LUA_GCCOUNT, 0)) * 1024.0 + static_cast<double>(lua_gc(L, LUA_GCCOUNTB, 0));
+}
+
+double BytesAllocatedPerUpdates(lua_State* L, const std::string& step) {
+    EXPECT_EQ(RunLuauChunk(L, "_G.allocationStep = function() " + step + " end", "=allocationStep"), 0);
+    const auto call = [L] {
+        lua_getglobal(L, "allocationStep");
+        EXPECT_EQ(lua_pcall(L, 0, 0, 0), LUA_OK);
+    };
+    for (int i = 0; i < 20; ++i) call();
+    lua_gc(L, LUA_GCCOLLECT, 0);
+    lua_gc(L, LUA_GCSTOP, 0);
+    call();
+    const double before = HeapBytes(L);
+    for (int i = 0; i < kUpdates; ++i) call();
+    const double after = HeapBytes(L);
+    lua_gc(L, LUA_GCRESTART, 0);
+    return after - before;
+}
+
+}
+TEST_F(CompanionModTest, TheUpdateOfAHeldTwoAxisJoystickAllocatesNothingPerUpdate) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartAxesMod(L, bridge, "StubCyl.gimbalCab({})\n"));
+    SetGameTime(10000);
+
+    CAB_GRAB(kRight, SwungAbout(L, "stick", 0.0, 0.0));
+    CAB_MOVE_HAND_TO(kRight, SwungAbout(L, "stick", 10.0, 10.0));
+    CAB_FRAMES(3);
+    ASSERT_TRUE(Holds(L, kRight));
+    ASSERT_EQ(RunLuauChunk(L, "StubCyl.recording = false", "=stopRecording"), 0);
+
+    EXPECT_LE(BytesAllocatedPerUpdates(L, "VRCompanion:updateCabControls(16.6)"), kSlackBytes)
+        << "Cab Controls allocated while a hand held a joystick, over " << kUpdates << " updates";
+    ASSERT_TRUE(Holds(L, kRight));
+}
+
+TEST_F(CompanionModTest, TheHandPoseOfAHeldJoystickAllocatesNothingPerCall) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartAxesMod(L, bridge, "StubCyl.gimbalCab({})\n"));
+    SetGameTime(10000);
+
+    CAB_GRAB(kRight, SwungAbout(L, "stick", 0.0, 0.0));
+    CAB_MOVE_HAND_TO(kRight, SwungAbout(L, "stick", 10.0, 10.0));
+    CAB_FRAMES(3);
+    ASSERT_TRUE(Holds(L, kRight));
+
+    EXPECT_LE(BytesAllocatedPerUpdates(L, "VRCompanion:getCabJoystickHandPose(1)"), kSlackBytes)
+        << "the pinned hand pose allocated over " << kUpdates << " calls";
+}
+
+TEST_F(CompanionModTest, TheUpdateOfAJoystickAHandHoversOverAllocatesNothingPerUpdate) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartAxesMod(L, bridge, "StubCyl.gimbalCab({})\n"));
+    SetGameTime(10000);
+
+    CAB_BRING_HAND(kRight, SwungAbout(L, "stick", 0.0, 0.0));
+    ASSERT_FALSE(Holds(L, kRight));
+
+    EXPECT_LE(BytesAllocatedPerUpdates(L, "VRCompanion:updateCabControls(16.6)"), kSlackBytes)
+        << "Cab Controls allocated while a hand hovered over a joystick, over " << kUpdates << " updates";
+}

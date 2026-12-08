@@ -201,7 +201,7 @@ TEST_F(CompanionModTest, AnAxisThatCannotBeMovedLeavesTheOtherAxisOfTheJoystickG
     EXPECT_EQ(CallsTo(L, "loader", kBucket), 0);
 }
 
-TEST_F(CompanionModTest, AnAxisThatStopsRespondingWhileHeldGetsNeutralOnceAndTheOtherKeepsGoing) {
+TEST_F(CompanionModTest, AnAxisThatStopsRespondingWhileHeldEndsTheWholeHoldWithNeutralOnBothAxes) {
     FakeTrackedHeadset headset;
     fs25vr::VRBridge bridge(headset.manager, nullptr);
     ASSERT_NO_FATAL_FAILURE(StartGimbal(L, bridge));
@@ -210,23 +210,18 @@ TEST_F(CompanionModTest, AnAxisThatStopsRespondingWhileHeldGetsNeutralOnceAndThe
     CAB_GRAB(kRight, SwungAbout(L, "stick", 0.0, 0.0));
     CAB_MOVE_HAND_TO(kRight, SwungAbout(L, "stick", 10.0, 10.0));
     ASSERT_GT(LastValueTo(L, "loader", kBucket), 0.4);
+    ASSERT_GT(LastValueTo(L, "loader", kArm), 0.4);
 
     ASSERT_EQ(RunLuauChunk(L, "loader.spec_cylindered.movingTools[2].controlGroupIndex = 2", "=bucketLeaves"), 0);
     CAB_FRAMES(1);
-    EXPECT_TRUE(Holds(L, kRight));
+    EXPECT_FALSE(Holds(L, kRight)) << "the hand lets go of the whole joystick";
     EXPECT_EQ(LastValueTo(L, "loader", kBucket), 0.0);
-    const int bucket = CallsTo(L, "loader", kBucket);
-    const int arm = CallsTo(L, "loader", kArm);
+    EXPECT_EQ(LastValueTo(L, "loader", kArm), 0.0) << "the arm, which still responded, was sent neutral too";
+    const int calls = CallCount(L);
     CAB_FRAMES(4);
-    EXPECT_EQ(CallsTo(L, "loader", kBucket), bucket);
-    EXPECT_EQ(CallsTo(L, "loader", kArm), arm + 4);
-
-    ASSERT_EQ(RunLuauChunk(L, "loader.spec_cylindered.movingTools[1].controlGroupIndex = 2", "=armLeavesToo"), 0);
-    CAB_FRAMES(1);
-    EXPECT_FALSE(Holds(L, kRight)) << "with no axis left to drive the hold ends";
-    EXPECT_EQ(LastValueTo(L, "loader", kArm), 0.0);
+    EXPECT_EQ(CallCount(L), calls) << "and nothing is sent afterwards";
+    EXPECT_EQ(CountLogLines("let go of the Cab Joystick: the control group was switched or Easy Arm Control was toggled"), 1);
 }
-
 TEST_F(CompanionModTest, AGrabOffCentreInBothPlanesStartsBothAxesAtNeutral) {
     FakeTrackedHeadset headset;
     fs25vr::VRBridge bridge(headset.manager, nullptr);
@@ -266,4 +261,63 @@ TEST_F(CompanionModTest, ATiltOfTheHandAboutTheNestedNodesAxisIsUnaffectedByTheO
     CAB_FRAMES(60);
     EXPECT_NEAR(LastValueTo(L, "loader", kArm), 1.0, 1e-6);
     EXPECT_NEAR(LastValueTo(L, "loader", kBucket), 0.5, 0.02) << "the outer node has tilted 20 degrees and the roll still reads 11";
+}
+
+TEST_F(CompanionModTest, AHandHoldingAGimbalStickIsPinnedToTheInnerNodeSoItFollowsTheRollAsWellAsThePitch) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartGimbal(L, bridge));
+    SetGameTime(10000);
+
+    CAB_GRAB(kRight, SwungAbout(L, "stick", 0.0, 0.0));
+    ASSERT_TRUE(Holds(L, kRight));
+    CAB_MOVE_HAND_TO(kRight, SwungAbout(L, "stick", 0.0, 15.0));
+    CAB_FRAMES(40);
+
+    const double rollDegrees = Number(L, "select(3, StubCyl.tilt(rollStick))") * 180.0 / kPi;
+    ASSERT_GT(std::abs(rollDegrees), 1.0) << "the inner node has tilted";
+    const Point expected = SwungAbout(L, "stick", 0.0, rollDegrees);
+    const Point untilted = SwungAbout(L, "stick", 0.0, 0.0);
+    const Point pinned = { Number(L, "select(1, VRCompanion:getCabJoystickHandPose(1))"),
+                           Number(L, "select(2, VRCompanion:getCabJoystickHandPose(1))"),
+                           Number(L, "select(3, VRCompanion:getCabJoystickHandPose(1))") };
+    EXPECT_NEAR(pinned.x, expected.x, 1e-3) << "the pinned hand rolled with the inner node";
+    EXPECT_NEAR(pinned.y, expected.y, 1e-3);
+    EXPECT_NEAR(pinned.z, expected.z, 1e-3);
+    EXPECT_GT(std::abs(pinned.x - untilted.x), 0.003) << "so it is not where it took hold";
+}
+
+TEST_F(CompanionModTest, OneAxisThatKeepsRaisingGivesUpTheSubsystemEvenWhileTheOtherAxisSucceedsEveryUpdate) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartGimbal(L, bridge));
+    SetGameTime(10000);
+
+    CAB_GRAB(kRight, SwungAbout(L, "stick", 0.0, 0.0));
+    CAB_MOVE_HAND_TO(kRight, SwungAbout(L, "stick", 10.0, 10.0));
+    ASSERT_TRUE(Holds(L, kRight));
+
+    ASSERT_EQ(RunLuauChunk(L, "StubCyl.failTool(loader, 2)", "=bucketRaises"), 0);
+    CAB_FRAMES(2);
+    EXPECT_TRUE(Holds(L, kRight)) << "two raises of one axis are retried";
+    EXPECT_EQ(CountLogLines("Cab Controls disabled"), 0);
+    CAB_FRAMES(2);
+    EXPECT_FALSE(Holds(L, kRight)) << "the third in a row gives up, although the arm succeeded between them";
+    EXPECT_EQ(CountLogLines("[Warning] Cab Controls disabled: Cylindered.actionEventInput raised"), 1);
+}
+
+TEST_F(CompanionModTest, RaisesSpreadOverTwoAxesThatEachRaiseOnlyTwiceInARowAreRetried) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartGimbal(L, bridge));
+    SetGameTime(10000);
+
+    CAB_GRAB(kRight, SwungAbout(L, "stick", 0.0, 0.0));
+    CAB_MOVE_HAND_TO(kRight, SwungAbout(L, "stick", 10.0, 10.0));
+    ASSERT_TRUE(Holds(L, kRight));
+
+    ASSERT_EQ(RunLuauChunk(L, "StubCyl.failNextCalls(4)", "=fourRaises"), 0);
+    CAB_FRAMES(4);
+    EXPECT_TRUE(Holds(L, kRight)) << "each axis raised twice in a row and then recovered";
+    EXPECT_EQ(CountLogLines("Cab Controls disabled"), 0);
 }

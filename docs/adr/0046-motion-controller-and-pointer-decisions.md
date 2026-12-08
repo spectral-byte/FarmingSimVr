@@ -246,8 +246,14 @@ This record holds the non-obvious decisions behind the Motion Controllers as the
       WheelGrab   updateMotionControllers -> updateWheelGrab(dt) after the hands are polled and before the Pointer Hand is chosen
                   (also when input is ignored, or the Injector offers no hand states, so a held Steering Wheel is let go), and it registers its own
                   settings hooks (saveWheelGrabSetting / loadWheelGrabSetting), console commands, map load (the Drivable wrap) and unload (VRCompanionWheelGrab.lua). A hand
-                  holding the Steering Wheel (isHandHoldingSteeringWheel) or a Cab Joystick (isHandHoldingCabJoystick) stays in use but is never a Pointer Hand
+                  holding the Steering Wheel (isHandHoldingSteeringWheel) stays in use but is never a Pointer Hand
                   candidate, so it casts no Pointer Ray; Interactive Control's auto-on keeps its state while it holds.
+      CabControls updateMotionControllers -> updateCabControls(dt) right after updateWheelGrab(dt) at each of its three call sites, with the same
+                  inputs (so the grip is asked of the Virtual Gamepad before updateVirtualGamepadUse builds its mask), and it registers its own
+                  settings hooks (saveCabControlsSetting / loadCabControlsSetting and the tilt pair), console commands, map load (the Cylindered
+                  wrap) and unload (VRCompanionCabControls.lua, ADR-0061). A hand holding a Cab Joystick (isHandHoldingCabJoystick) stays in use but
+                  is never a Pointer Hand candidate, as on the Steering Wheel, and is drawn pinned to the joystick (getCabJoystickHandPose).
+                  Wheel Grab asks it (getCabJoystickGrabDistance) which of rim and joystick is nearer on a squeeze at the rim.
       HandTools   updateMotionControllers -> updateHandTools(dt) on every path, after the hands are polled and before the Pointer Hand
                   is chosen (also when input is ignored, or the Injector offers no hand states, so a Hand Tool goes back to
                   where the game puts it); the settings hooks (saveHandToolsSetting / loadHandToolsSetting), the map-load and

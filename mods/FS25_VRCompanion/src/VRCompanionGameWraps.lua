@@ -121,6 +121,13 @@ function GiveUp:reset()
     self.because = nil
 end
 
+local function sortedNames(functions)
+    local names = {}
+    for name in pairs(functions) do names[#names + 1] = name end
+    table.sort(names)
+    return names
+end
+
 -- wraps[name] = { class, fn, original, wrapper } (or { ..., shared = key } for a held shared wrap); instance = { target, entries }
 function GameWraps.newSet(declaration)
     local givingUp = GameWraps.newGiveUp(declaration.owner, declaration.giveUp)
@@ -139,18 +146,8 @@ function GameWraps.newSet(declaration)
             end
         end
     end
-    return setmetatable({ declaration = declaration, givingUp = givingUp, wraps = {}, instance = nil }, Set)
-end
-
-local function sortedNames(functions)
-    local names = {}
-    for name in pairs(functions) do names[#names + 1] = name end
-    table.sort(names)
-    return names
-end
-
-local function checkOrder(declaration)
-    return declaration.order or sortedNames(declaration.functions)
+    return setmetatable({ declaration = declaration, givingUp = givingUp, wraps = {}, instance = nil,
+        names = order or sortedNames(declaration.functions), whereNames = {} }, Set)
 end
 
 function Set:wrap(name)
@@ -175,7 +172,7 @@ end
 
 function Set:wrapAll()
     if self.givingUp:problem() ~= nil then return end
-    for _, name in ipairs(checkOrder(self.declaration)) do self:wrap(name) end
+    for _, name in ipairs(self.names) do self:wrap(name) end
 end
 
 function Set:liftInstance()
@@ -228,7 +225,7 @@ end
 
 function Set:findProblem()
     local functions = self.declaration.functions
-    for _, name in ipairs(checkOrder(self.declaration)) do
+    for _, name in ipairs(self.names) do
         local spec = functions[name]
         local class = classOf(spec)
         if class == nil then
@@ -236,7 +233,11 @@ function Set:findProblem()
         else
             local fn = spec.fn or name
             local current = self.wraps[name]
-            local where = classNameOf(spec) .. "." .. fn
+            local where = self.whereNames[name]
+            if where == nil then
+                where = classNameOf(spec) .. "." .. fn
+                self.whereNames[name] = where
+            end
             local found = current ~= nil and current.original or class[fn]
             if self.declaration.nameAsSubject then
                 local problem = GameWraps.shapeProblem(found, spec.parameters, spec.describe, where)
