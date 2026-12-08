@@ -49,8 +49,11 @@ TEST_F(CompanionModTest, TiltingTheDriveJoystickToEitherSideSteersNothingInTheDe
 
     CAB_MOVE_HAND_TO(kLeft, DriveHandAt(L, 1.0));
     CAB_FRAMES(3);
-    EXPECT_EQ(LastSteering(L), 0.0) << "inside the deadzone nothing steers";
-    EXPECT_EQ(SteeringCallsWithValue(L, 0.0), SteeringCalls(L)) << "no steering other than zero was sent";
+    EXPECT_EQ(SteeringCalls(L), 0) << "inside the deadzone no steering is sent at all";
+    EXPECT_EQ(DriveStickAngle(L), 0.0) << "and the stick the game draws stays centred";
+    ASSERT_EQ(RunLuauChunk(L, "StubSteer.gamepad(cab.vehicle, 0.66)", "=gamepadInTheDeadzone"), 0);
+    EXPECT_EQ(SteeringCallsWithValue(L, 0.66), 0) << "gamepad steering still loses inside the deadzone";
+    ClearSteeringCalls(L);
 
     CAB_MOVE_HAND_TO(kLeft, DriveHandAt(L, 11.0));
     CAB_FRAMES(40);
