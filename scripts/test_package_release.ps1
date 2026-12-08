@@ -286,7 +286,7 @@ $commandsLeftOutOfReadme = @(
     "vrHudTrace", "vrHudEyeTest", "vrEyeSnapshot", "vrDialogDiagnostics", "vrDualPassPhysicsPause", "vrEyePairTrace",
     "vrHandToolOffset", "vrHandToolsDiagnostics", "vrPointerDiagnostics", "vrMotionControllerStatus",
     "vrObjectGrabDiagnostics", "vrPerfTrace", "vrVirtualHandsDiagnostics", "vrVirtualHandsGeometry",
-    "vrVirtualHandsTrace", "vrWheelGrabDiagnostics", "vr2DView", "vrToggleView",
+    "vrVirtualHandsTrace", "vrWheelGrabDiagnostics", "vrCabControlsDiagnostics", "vr2DView", "vrToggleView",
     "vrDlssMvScale", "vrDlssSharpness", "vrDlssPreset", "vrDlssSdpMvScale", "vrDlssMvFix", "vrDlssDepthModel",
     "vrDlssNearClip", "vrDlssNearClipCab", "vrDlssNearClipOutside", "vrDlssNearClipOnFoot", "vrDlssDiag"
 )

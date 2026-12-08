@@ -107,6 +107,7 @@ TEST_F(SubsystemSettingsTest, ASavedFileHoldsTheSameKeysAndValuesAsBeforeTheRegi
         run("vrMotionControllers", "off")
         run("vrPointerCone", "7")
         run("vrWheelGrab", "off")
+        run("vrCabControls", "on")
         run("vrHandTools", "off")
         run("vrToolHand", "left")
         run("vrChainsawReach", "0.15")
@@ -125,6 +126,7 @@ TEST_F(SubsystemSettingsTest, ASavedFileHoldsTheSameKeysAndValuesAsBeforeTheRegi
         _G.saved = dumpSettings(SETTINGS_PATH)
     )luau", "=saveEverySetting"), 0);
     EXPECT_EQ(EvalLua(L, "saved"),
+        "vrSettings.cabControls=true\n"
         "vrSettings.chainsawReach=0.15\n"
         "vrSettings.desktopMirror=false\n"
         "vrSettings.dlssNearClipCab=0.1\n"

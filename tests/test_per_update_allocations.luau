@@ -152,7 +152,7 @@ local SLACK_BYTES = 512
 
 print("Running Per-Update Allocation Tests...")
 
-local DOWNSTREAM_UPDATES = { "updateVirtualGamepad", "updateWheelGrab", "updateHandTools", "updateObjectGrab",
+local DOWNSTREAM_UPDATES = { "updateVirtualGamepad", "updateWheelGrab", "updateCabControls", "updateHandTools", "updateObjectGrab",
     "updateInteractiveControl", "updateAnimatedObjects", "updateMenuPointer", "updateVirtualHands",
     "updateVirtualGamepadUse" }
 
