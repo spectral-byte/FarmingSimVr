@@ -49,6 +49,10 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
                            and a joystick whose hand target sits 0.43 m from its pivot, for StubCyl (run after
                            cylindered_vehicle; ADR-0061), with `rangeDegrees` for the range the loader stick's dashboards
                            are drawn over (15 by default)
+    cylindered_unmatched_sticks  a feller buncher whose right stick dashboards name axes none of its moving tools has
+                           (StubCyl.fellerBuncherCab, with `loaderStick` for a left stick that matches the main arm) and a
+                           folded harvester crane whose right stick has only inactive tools (StubCyl.foldedHarvesterCab), for
+                           StubCyl (run after cylindered_vehicle; ADR-0061)
     drive_joystick_vehicle a skid steer whose steering node is a Drive Joystick (StubDrive.cab): the skid steer of
                            cylindered_skid_steer with the Drivable steering node turned 10 degrees about a horizontal axis,
                            a left-arm hand target 0.43 m from its pivot and a `speedDir` dashboard on its parent, with

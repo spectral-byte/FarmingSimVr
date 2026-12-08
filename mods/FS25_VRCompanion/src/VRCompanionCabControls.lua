@@ -302,17 +302,19 @@ local function ownerOfDashboard(vehicle, dashboard)
     return found.first
 end
 
+local function isPlayerControllable(spec, tool, easyArm)
+    local selected = tool.controlGroupIndex == 0 or tool.controlGroupIndex == spec.currentControlGroupIndex
+    if not selected then return false end
+    if easyArm then return tool.easyArmControlActive == true end
+    return tool.isEasyControlTarget ~= true
+end
+
 local function toolFor(owner, axis)
     local spec = owner.spec_cylindered
     if type(spec) ~= "table" or type(spec.movingTools) ~= "table" then return nil, nil end
     local easyArm = isEasyArmControlOn(owner)
     for index, tool in ipairs(spec.movingTools) do
-        if tool.axis == axis then
-            local selected = tool.controlGroupIndex == 0 or tool.controlGroupIndex == spec.currentControlGroupIndex
-            local controllable
-            if easyArm then controllable = tool.easyArmControlActive == true else controllable = tool.isEasyControlTarget ~= true end
-            if selected and controllable then return index, tool end
-        end
+        if tool.axis == axis and isPlayerControllable(spec, tool, easyArm) then return index, tool end
     end
     return nil, nil
 end
@@ -342,6 +344,7 @@ local function resolveTool(slot, vehicle)
 end
 local function fillSlot(slot, node, dashboard, vehicle)
     slot.output = MovingTool
+    slot.paired = false
     slot.node = node
     slot.dashboard = dashboard
     slot.axis = dashboard.axis
@@ -421,9 +424,22 @@ local wraps = VRCompanion.GameWraps.newSet({
     },
 })
 
+local function pairedToolOf(vehicle, dashboard)
+    for index = 1, state.slotCount do
+        local slot = state.slots[index]
+        if slot.paired and slot.dashboard == dashboard and slot.owner == vehicle then return slot.tool end
+    end
+    return nil
+end
+
 local function ownToolDashboardState(vehicle, dashboard)
     local axis = dashboard.axis
     if type(vehicle) ~= "table" or axis == nil then return nil end
+    local paired = pairedToolOf(vehicle, dashboard)
+    if paired ~= nil then
+        if type(paired.smoothedMove) ~= "number" then return nil end
+        return (paired.smoothedMove + 1) / 2
+    end
     if dashboard.attacherJointIndices == nil and dashboard.attacherJointNodes == nil then return nil end
     if ownerOfDashboard(vehicle, dashboard) ~= vehicle then return nil end
     local _, tool = toolFor(vehicle, axis)
@@ -581,7 +597,8 @@ function MovingTool.discover(self, vehicle)
 end
 
 function MovingTool.begin(self, held, slot)
-    held.owner, held.toolIndex, held.axis, held.dashboard = slot.owner, slot.toolIndex, slot.axis, slot.dashboard
+    held.owner, held.toolIndex, held.dashboard = slot.owner, slot.toolIndex, slot.dashboard
+    held.axis = slot.tool ~= nil and slot.tool.axis or slot.axis
     held.failures = 0
     held.atEndStop = MovingTool.isAtEndStop(self, held)
 end
@@ -631,6 +648,10 @@ function MovingTool.describe(self, vehicle, slot)
         tostring(slot.axis), AXIS_NAMES[slot.rotAxis] or tostring(slot.rotAxis), slot.minRot, slot.maxRot,
         slot.rangeAssumed and " (assumed)" or "", ownerName(vehicle, slot.owner))
     if slot.toolIndex ~= nil then text = text .. string.format(", tool %d", slot.toolIndex) end
+    if slot.paired then
+        text = text .. string.format(", paired with the vehicle's moving tool %d (%s) because no moving tool has this axis",
+            slot.toolIndex, tostring(slot.tool.axis))
+    end
     text = text .. string.format(", full input at %.1f degrees", fullDeflectionDegrees(self, slot))
     if slot.why ~= nil then text = text .. " (not usable: " .. slot.why .. ")" end
     return text
@@ -1092,6 +1113,52 @@ function DrivePedals.reset()
     pedalWraps:reset()
 end
 
+local function isUnmatched(vehicle, slot)
+    return slot.owner == vehicle and slot.tool == nil and not hasToolFor(vehicle, slot.axis)
+end
+
+local function isStickUnmatched(vehicle, joystick)
+    for index = 1, joystick.axisCount do
+        if not isUnmatched(vehicle, joystick.axes[index]) then return false end
+    end
+    return true
+end
+
+local function isToolTaken(vehicle, toolIndex)
+    for index = 1, state.slotCount do
+        local slot = state.slots[index]
+        if slot.owner == vehicle and slot.toolIndex == toolIndex then return true end
+    end
+    return false
+end
+
+local function firstFreeTool(vehicle)
+    local spec = vehicle.spec_cylindered
+    if type(spec) ~= "table" or type(spec.movingTools) ~= "table" then return nil, nil end
+    local easyArm = isEasyArmControlOn(vehicle)
+    for index, tool in ipairs(spec.movingTools) do
+        if tool.axis ~= nil and isPlayerControllable(spec, tool, easyArm) and not isToolTaken(vehicle, index) then
+            return index, tool
+        end
+    end
+    return nil, nil
+end
+
+local function pairUnmatchedSticks(vehicle)
+    for index = 1, state.joystickCount do
+        local joystick = state.joysticks[index]
+        if isStickUnmatched(vehicle, joystick) then
+            for axisIndex = 1, joystick.axisCount do
+                local toolIndex, tool = firstFreeTool(vehicle)
+                if tool == nil then break end
+                local slot = joystick.axes[axisIndex]
+                slot.toolIndex, slot.tool, slot.paired = toolIndex, tool, true
+                slot.why = toolProblem(vehicle, tool)
+            end
+        end
+    end
+end
+
 local function groupSlots(vehicle)
     for index = 1, state.slotCount do
         local slot = state.slots[index]
@@ -1101,6 +1168,7 @@ local function groupSlots(vehicle)
         joystick.axes[joystick.axisCount] = slot
         if depth > joystick.pinDepth then joystick.pinNode, joystick.pinDepth = slot.node, depth end
     end
+    pairUnmatchedSticks(vehicle)
     for index = 1, state.joystickCount do
         local joystick = state.joysticks[index]
         local grab = grabPointFor(vehicle, joystick)
@@ -1208,6 +1276,12 @@ local function driveEntryFound()
     local drive = state.currentDrive
     if drive ~= nil and state.byNode[drive.node] == state.driveEntry then return state.driveEntry end
     return nil
+end
+
+local function refusalOf(hand, joystick, distance)
+    local why = "is held by the other hand"
+    if joystick.why ~= nil then why = "cannot be moved (" .. joystick.why .. ")" end
+    return string.format("the nearest %s, %.2f m away, %s", nounOf(joystick), distance, why)
 end
 
 local function closerJoystick(joystick, world, hand, reach, best, bestDistance)
@@ -1326,6 +1400,8 @@ local function reportSqueeze(self, squeeze)
         outcome = "not taken: steering cannot be taken over (" .. tostring(squeeze.claimWhy) .. ")"
     elseif squeeze.joystick ~= nil then
         outcome = "not taken: its grip is held for a game binding"
+    elseif squeeze.nearest ~= nil and squeeze.nearestDistance <= self.CAB_CONTROLS_GRAB_RADIUS then
+        outcome = "not taken: " .. refusalOf(squeeze.hand, squeeze.nearest, squeeze.nearestDistance)
     elseif squeeze.nearest ~= nil then
         outcome = string.format("not taken: %.2f m from the nearest %s, reach is %.2f m", squeeze.nearestDistance, noun,
             self.CAB_CONTROLS_GRAB_RADIUS)
@@ -1715,8 +1791,7 @@ local function joystickCandidate(self, hand, reason)
     if nearestDistance > self.CAB_CONTROLS_GRAB_RADIUS then
         return nil, nil, string.format("the nearest is %.2f m away, reach is %.2f m", nearestDistance, self.CAB_CONTROLS_GRAB_RADIUS)
     end
-    if nearest.why ~= nil then return nil, nil, "the nearest cannot be used: " .. nearest.why end
-    return nil, nil, "the nearest is held by the other hand"
+    return nil, nil, refusalOf(hand, nearest, nearestDistance)
 end
 
 local function wheelCandidate(self, hand)
