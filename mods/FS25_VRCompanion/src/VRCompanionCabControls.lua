@@ -8,6 +8,12 @@ VRCompanion.CAB_CONTROLS_MIN_SWING_RADIUS = 0.02
 VRCompanion.CAB_CONTROLS_DEFAULT_FULL_DEFLECTION = math.rad(20)
 VRCompanion.CAB_CONTROLS_INPUT_FAILURES_BEFORE_GIVING_UP = 3
 
+VRCompanion.CAB_CONTROLS_GRAB_PULSE_MS = 30
+VRCompanion.CAB_CONTROLS_GRAB_PULSE_STRENGTH = 0.4
+VRCompanion.CAB_CONTROLS_END_STOP_PULSE_MS = 70
+VRCompanion.CAB_CONTROLS_END_STOP_PULSE_STRENGTH = 0.8
+VRCompanion.CAB_CONTROLS_END_STOP_EPSILON = 0.0005
+
 local HANDS = { 0, 1 }
 local HAND_NAMES = { [0] = "left", [1] = "right" }
 
@@ -394,10 +400,37 @@ local function sendInput(owner, axis, toolIndex, value)
     return ok, failure
 end
 
+local function isAtLimit(value, low, high, epsilon)
+    if type(value) ~= "number" then return false end
+    if type(low) == "number" and type(high) == "number" and low < high then
+        return value <= low + epsilon or value >= high - epsilon
+    end
+    return false
+end
+
+local function isAtEndStop(self, entry)
+    local spec = entry.owner ~= nil and entry.owner.spec_cylindered or nil
+    local tool = type(spec) == "table" and type(spec.movingTools) == "table" and spec.movingTools[entry.toolIndex] or nil
+    if type(tool) ~= "table" then return false end
+    local epsilon = self.CAB_CONTROLS_END_STOP_EPSILON
+    local rotation = type(tool.curRot) == "table" and tool.curRot[tool.rotationAxis or 1] or nil
+    local translation = type(tool.curTrans) == "table" and tool.curTrans[tool.translationAxis or 3] or nil
+    return isAtLimit(rotation, tool.rotMin, tool.rotMax, epsilon) or isAtLimit(translation, tool.transMin, tool.transMax, epsilon)
+end
+
+local function pulseOnEndStop(self, hand, entry)
+    local atStop = isAtEndStop(self, entry)
+    if atStop and not entry.atEndStop then
+        self:pulseHand(hand, self.CAB_CONTROLS_END_STOP_PULSE_MS, self.CAB_CONTROLS_END_STOP_PULSE_STRENGTH)
+    end
+    entry.atEndStop = atStop
+end
+
 local function clearHold(entry)
     entry.holding = false
-    entry.node, entry.owner, entry.toolIndex, entry.axis, entry.reference = nil, nil, nil, nil, nil
+    entry.node, entry.owner, entry.toolIndex, entry.axis, entry.reference, entry.pin = nil, nil, nil, nil, nil, nil
     entry.move, entry.value = 0, nil
+    entry.atEndStop = false
 end
 
 local function endHold(hand)
@@ -446,12 +479,15 @@ local function reportSqueeze(self, hand, inUse, located, why, joystick, taken, d
     print(string.format("[FS25_VR] Cab Controls: %s grip squeezed, Cab Joystick %s", HAND_NAMES[hand], outcome))
 end
 
-local function beginHold(hand, joystick)
+local function beginHold(self, hand, joystick)
     local entry = state.hands[hand]
     entry.holding = true
     entry.node, entry.owner, entry.toolIndex, entry.axis = joystick.node, joystick.owner, joystick.toolIndex, joystick.axis
     entry.move, entry.value = 0, nil
     entry.reference = nil
+    entry.pin = Grab.pin(joystick.node, state.scratch)
+    entry.atEndStop = isAtEndStop(self, entry)
+    self:pulseHand(hand, self.CAB_CONTROLS_GRAB_PULSE_MS, self.CAB_CONTROLS_GRAB_PULSE_STRENGTH)
     local angle, radial = swingOf(joystick)
     if angle ~= nil and radial >= VRCompanion.CAB_CONTROLS_MIN_SWING_RADIUS then entry.reference = angle end
 end
@@ -469,7 +505,7 @@ local function tryGrab(self, hand)
     end
     local mayGrab = inUse and joystick ~= nil and Grab.reserveGrip(self, hand)
     reportSqueeze(self, hand, inUse, located, why, joystick, mayGrab, distance, nearest, nearestDistance)
-    if mayGrab then beginHold(hand, joystick) end
+    if mayGrab then beginHold(self, hand, joystick) end
 end
 
 local function reserveOnHover(self, hand)
@@ -511,7 +547,9 @@ local function updateHold(self, hand)
         if entry.reference == nil then entry.reference = angle end
         entry.move = deflectionFor(joystick, wrapAngle(angle - entry.reference))
     end
-    return sendHold(self, hand, joystick)
+    local gaveUp = sendHold(self, hand, joystick)
+    if not gaveUp then pulseOnEndStop(self, hand, entry) end
+    return gaveUp
 end
 
 function VRCompanion:updateCabControls(dt)
@@ -552,6 +590,12 @@ end
 function VRCompanion:isHandHoldingCabJoystick(hand)
     local entry = state.hands[hand]
     return entry ~= nil and entry.holding
+end
+
+function VRCompanion:getCabJoystickHandPose(hand)
+    local entry = state.hands[hand]
+    if entry == nil or not entry.holding then return nil end
+    return Grab.pinInTheWorld(entry.pin)
 end
 
 function VRCompanion:isCabJoystickHeld()
