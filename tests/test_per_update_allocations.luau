@@ -807,6 +807,108 @@ test("TheHoverLabelAllocatesNothingWhileShowingOnAnAnimatedObject", function()
     end)
 end)
 
+test("TheHoverLabelAllocatesNothingWhileShowingOnACouplingPoint", function()
+    local info = { id = 1, text = "Detach", priority = 1, visibility = true, isExtraInfo = false }
+    local hidden = { id = 2, text = nil, priority = 1, visibility = false, isExtraInfo = false }
+    local plow = { getName = function(self) return "Plow" end }
+    local implements = { { object = plow, jointDescIndex = 1 } }
+    local vehicle = {
+        rootNode = 3,
+        spec_attacherJoints = { attacherJoints = { { jointTransform = 201, jointIndex = 0 } } },
+        getAttachedImplements = function(self) return implements end,
+        getName = function(self) return "Tractor" end,
+    }
+    local function attachment(shown)
+        return {
+            getActionEventInfo = function(self, attacherVehicle, attachable, attachedImplement, jointDescIndex, playerCanPerform) return shown end,
+            performAttachment = function(self, a, b, c, d, e, f, g) end,
+        }
+    end
+    local handler = {
+        detectedVehicles = { vehicle },
+        playerCanPerformManualAttachment = true,
+        executeAttachment = function(self, which) end,
+        vehicleJointAttachment = attachment(info),
+        powerTakeOffAttachment = attachment(hidden),
+        connectionHosesAttachment = attachment(hidden),
+    }
+    local handlerClass = {
+        MAX_ATTACH_DISTANCE_SQ = 0.49, MAX_ATTACH_ANGLE = 0.34, PLAYER_MIN_DISTANCE_SQ = 8,
+        getAttachableInJointRange = function(a, b, c, d, e, f) return nil, nil end,
+        isVehicleValid = function(candidate) return true end,
+        updateCandidates = function(self) end,
+    }
+    local localPlayerObj = {
+        isOwner = true,
+        rootNode = 2,
+        camera = { isFirstPerson = true, getRotation = function() return 0, 0, 0 end },
+        getHeldHandTool = function() return nil end,
+        getLookRay = function(player) return 0, 1.7, 0, 0, 0, -1 end,
+    }
+    local drawn = 0
+    withGlobals({
+        g_time = 10000,
+        g_inputBinding = { getMousePosition = function() return 0.5, 0.5 end },
+        g_localPlayer = localPlayerObj,
+        g_currentMission = { player = localPlayerObj },
+        g_manualAttach = { vehicleAttachmentHandler = handler, canPlayerPerformManualAttachment = true },
+        VehicleAttachmentHandler = handlerClass,
+        Player = { getLookRay = localPlayerObj.getLookRay },
+        RenderText = { ALIGN_LEFT = 0, ALIGN_CENTER = 1, ALIGN_RIGHT = 2, VERTICAL_ALIGN_BASELINE = 0 },
+        renderText3D = function(x, y, z, rx, ry, rz, size, text) drawn = drawn + 1 end,
+        setTextAlignment = function() end,
+        setTextVerticalAlignment = function() end,
+        setTextBold = function() end,
+        setTextColor = function() end,
+        setTextDepthTestEnabled = function() end,
+        drawDebugLine = function() end,
+        drawDebugPoint = function() end,
+        entityExists = function(node) return node ~= nil and node ~= 0 end,
+        getParent = function() return 1 end,
+        getRootNode = function() return 1 end,
+        localToLocal = function() return 0, 0, 0 end,
+        getWorldTranslation = function(node)
+            if node == 201 then
+                local ray = VRCompanion:getPointerRay()
+                if ray ~= nil then return ray.ox + ray.dx, ray.oy + ray.dy, ray.oz + ray.dz end
+            end
+            return 0, 1.7, 0
+        end,
+        getWorldQuaternion = function() return 0, 0, 0, 1 end,
+        worldToLocal = function(_, x, y, z) return x, y - 1.7, z end,
+        localToWorld = function(_, x, y, z) return x, y + 1.7, z end,
+    }, function()
+        VRCompanion.cyclopeanAudioListenerNode = 10
+        VRCompanion.is2DViewActive = false
+        VRCompanion.trackedCameraShown = true
+        VRCompanion:pollGuiVisibility()
+        VRCompanion:runSubsystemMapLoad()
+        VRCompanion:updateMotionControllers(16.6)
+        VRCompanion:notePointerRayMoved()
+        for _ = 1, 3 do
+            g_time = g_time + 16
+            VRCompanion:updateMotionControllers(16.6)
+        end
+        VRCompanion:placePointerRayForRender()
+        assert(drawn > 0, "the label must be showing before the allocations are counted")
+        drawn = 0
+        local bytes = bytesAllocatedOver(UPDATES, function()
+            g_time = g_time + 16
+            VRCompanion:updateMotionControllers(16.6)
+            VRCompanion:placePointerRayForRender()
+            VRCompanion:placePointerRayForRender()
+        end)
+        local ray = VRCompanion:getPointerRay()
+        local labelled, kind = ray.label, ray.targetKind
+        VRCompanion:runSubsystemMapUnload()
+        assert(kind == "couplingPoint", "the ray is on the Coupling Point, not " .. tostring(kind))
+        assert(labelled == "Detach: Plow", "the label is Manual Attach's text and the Implement's name, not " .. tostring(labelled))
+        assert(drawn >= UPDATES * 4, "a label is drawn twice (shadow and text) for each placed frame")
+        assert(bytes <= SLACK_BYTES,
+            string.format("the Hover Label on a Coupling Point allocated %d bytes over %d updates", bytes, UPDATES))
+    end)
+end)
+
 test("TheHoverLabelAllocatesNothingWhileShowingOnAnObjectGrabTarget", function()
     local handToolHandsCls = {
         TARGET_MASK = 1,
