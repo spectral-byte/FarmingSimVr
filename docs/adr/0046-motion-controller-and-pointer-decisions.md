@@ -377,7 +377,7 @@ This record holds the non-obvious decisions behind the Motion Controllers as the
   clears ray.visible (the top of updatePointerRay, clearHands, the missing-bridge exit), so a label never outlives its ray.
   A target supplies its text through ONE registry, filled by the target's own file (all load after VRCompanionMotionControllers.lua):
     VRCompanion.pointerLabelSources[targetKind] = function(self) return string | nil end
-  with targetKind one of "animatedObject" (filled), "couplingPoint", "clickPoint", "objectGrab" (no source yet: the ray is drawn with
+  with targetKind one of "animatedObject" (filled), "couplingPoint", "clickPoint", "objectGrab" (filled below; a source that answers nil leaves the ray drawn with
   no text). The source runs once per update, only for the target that won, and may return nil (no label). A raising source is
   caught and gives no label. updatePointerRay clamps the string (POINTER_LABEL_MAX_LENGTH characters, utf8Substr) and caches the
   clamped result by the source string, so a source that returns the same stored string each update costs nothing; a source that builds
@@ -393,6 +393,14 @@ This record holds the non-obvious decisions behind the Motion Controllers as the
   in *ActionText; the XML attributes are #posText / #negText). Which one is the game's own rule for the prompt
   (AnimatedObjectActivatable:updateActionEventTexts): posActionText when (direction == 0 and time == 0) or direction < 0, else
   negActionText, i.e. what onAnimationInputToggle does with the next pull, also while the object moves.
+  Object Grab (spectral-byte/FarmingSimVr-issues#274): the source answers the name of the object under the ray, else the game's own
+  pick-up prompt (player.hands.spec_hands.pickupText, the action_pickUpObject text the game shows for a target it can pick up). The
+  game gives the targeter's result no name, so the name is looked up from the node with g_currentMission:getNodeObject: the object's
+  getName() (a pallet is a Vehicle), else, for a Bale, the title of its fill type (g_fillTypeManager). Both are looked up under pcall
+  and only when the target node changes (state.labelNode / state.labelText, forgotten when the ray leaves the target and on map
+  unload), so a steady target allocates nothing. The ray exists, and so the label, only while the hands can pick the node up and
+  carry nothing, which is the existing rule of peekObjectGrabRayTarget: no extra check is made for the label. Which name a bale or a
+  log should have is a choice to confirm in the headset: a log's split shape has no object and gets the prompt.
   Coupling Points (spectral-byte/FarmingSimVr-issues#272): the source is filled by VRCompanionManualAttach.lua for "couplingPoint".
   The text is Manual Attach's own getActionEventInfo(...).text for the attachment of the selected kind (joint, PTO or hoses),
   verbatim: it is the string the Pointer Ray's selection already got from isPointable for every hitch in reach each update, kept on

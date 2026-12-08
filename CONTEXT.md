@@ -201,7 +201,7 @@ The ray from the Pointer Hand that selects what the player is aiming at: a Click
 _Avoid_: Laser, beam, raycast, gaze pointer
 
 **Hover Label**:
-The short text drawn in the world just above the end point of the Pointer Ray, facing the head, that names what a pull of the trigger would do to the target the ray is on. An Animated Object's label is its own open or close text, whichever a pull would do now, also while it moves. It exists only while the Pointer Ray is drawn and its end point is in front of the head, and it is drawn at the end point's true depth in both eyes. A Coupling Point's label is Manual Attach's own action text for it, its words verbatim, then the name of the Implement it acts on, so the three close Coupling Points can be told apart. A target with no label yet (a Click Point, an Object Grab target) draws the ray with no text.
+The short text drawn in the world just above the end point of the Pointer Ray, facing the head, that names what a pull of the trigger would do to the target the ray is on. An Animated Object's label is its own open or close text, whichever a pull would do now, also while it moves. It exists only while the Pointer Ray is drawn and its end point is in front of the head, and it is drawn at the end point's true depth in both eyes. A Coupling Point's label is Manual Attach's own action text for it, its words verbatim, then the name of the Implement it acts on, so the three close Coupling Points can be told apart. An Object Grab target's label is the object's name, or the game's own pick-up prompt when the object has none. A target with no label yet (a Click Point) draws the ray with no text.
 _Avoid_: Tooltip, caption, hint, floating text
 
 **Desk Mouse**:

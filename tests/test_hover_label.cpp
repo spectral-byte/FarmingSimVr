@@ -177,8 +177,9 @@ TEST_F(HoverLabelTest, NoLabelIsDrawnWhenTheEndPointIsBehindTheHeadThoughTheRayI
     EXPECT_EQ(Calls(), 0);
 }
 
-TEST_F(HoverLabelTest, TargetsThatHaveNoLabelYetDrawTheRayAsTodayWithNoText) {
+TEST_F(HoverLabelTest, ATargetWhoseSourceGivesNothingDrawsTheRayAsTodayWithNoText) {
     ASSERT_NO_FATAL_FAILURE(StartWithLabelStubs());
+    ASSERT_EQ(RunLuauChunk(L, "VRCompanion.pointerLabelSources.objectGrab = function() return nil end", "=noObjectGrabText"), 0);
     ASSERT_EQ(RunLuauChunk(L, "_G.object = StubHandTool.looseObject(-0.4, -0.2, 1.5, 0.05, { name = 'object' })", "=object"), 0);
     POINT_HAND(kRight, kHandX, kHandY, kHandZ);
     EXPECT_EQ(DrawnEnd(), "-0.40 -0.20 1.35") << "the ray ends on the object Object Grab can pick up";
