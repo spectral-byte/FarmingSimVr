@@ -8,6 +8,7 @@
     function StubCyl.install(variant)
         StubCyl.variant = variant or "ok"
         StubCyl.calls = {}
+        StubCyl.keys = {}
         StubCyl.failures = StubCyl.variant == "raises" and math.huge or 0
         equipped = {}
         _G.GameSettings = { SETTING = { EASY_ARM_CONTROL = "easyArmControl", VEHICLE_ARM_SENSITIVITY = "vehicleArmSensitivity" } }
@@ -44,6 +45,60 @@
 
     function StubCyl.failNextCalls(count) StubCyl.failures = count end
 
+    local DEVICES = {
+        keyboard = { analog = false, mouse = false },
+        gamepad = { analog = true, mouse = false },
+        mouse = { analog = true, mouse = true },
+    }
+
+    function StubCyl.registerEvents(vehicle)
+        vehicle.stubEvents = {}
+        local callback = Cylindered.actionEventInput
+        local spec = vehicle.spec_cylindered
+        if type(callback) == "function" then
+            local easyArm = g_gameSettings:getValue(GameSettings.SETTING.EASY_ARM_CONTROL) == true
+            for index, tool in ipairs(spec.movingTools) do
+                local selected = tool.controlGroupIndex == 0 or tool.controlGroupIndex == spec.currentControlGroupIndex
+                local controllable = (easyArm and tool.easyArmControlActive) or (not easyArm and not tool.isEasyControlTarget)
+                if selected and controllable and vehicle:getIsMovingToolActive(tool) then
+                    vehicle.stubEvents[index] = { callback = callback, action = tool.axis }
+                end
+            end
+        end
+        for _, implement in ipairs(vehicle.spec_attacherJoints.attachedImplements) do
+            StubCyl.registerEvents(implement.object)
+        end
+    end
+
+    function StubCyl.fire(owner, toolIndex, value, device)
+        local event = owner.stubEvents and owner.stubEvents[toolIndex]
+        if event == nil then return false end
+        local kind = DEVICES[device or "keyboard"]
+        event.callback(owner, event.action, value, toolIndex, kind.analog, kind.mouse)
+        return true
+    end
+
+    function StubCyl.holdKey(owner, toolIndex, value, device)
+        table.insert(StubCyl.keys, { owner = owner, tool = toolIndex, value = value, device = device })
+        return StubCyl.fire(owner, toolIndex, value, device)
+    end
+
+    function StubCyl.releaseKey(owner, toolIndex)
+        for index = #StubCyl.keys, 1, -1 do
+            local key = StubCyl.keys[index]
+            if key.owner == owner and key.tool == toolIndex then
+                table.remove(StubCyl.keys, index)
+                StubCyl.fire(owner, toolIndex, 0, key.device)
+            end
+        end
+    end
+
+    function StubCyl.eventsRegistered(owner)
+        local count = 0
+        for _ in pairs(owner.stubEvents or {}) do count = count + 1 end
+        return count
+    end
+
     function StubCyl.callsTo(vehicle, toolIndex)
         local list = {}
         for _, call in ipairs(StubCyl.calls) do
@@ -77,6 +132,11 @@
                 if implement.jointDescIndex == index then return implement end
             end
             return nil
+        end
+        function vehicle:requestActionEventUpdate()
+            self.stubEvents = {}
+            self.stubEventsOutdated = true
+            self.stubEventUpdateRequests = (self.stubEventUpdateRequests or 0) + 1
         end
         table.insert(equipped, vehicle)
         return vehicle
@@ -178,6 +238,13 @@
 
     function StubCyl.tick(dt)
         for _, vehicle in ipairs(equipped) do
+            if vehicle.stubEventsOutdated then
+                vehicle.stubEventsOutdated = false
+                StubCyl.registerEvents(vehicle)
+            end
+        end
+        for _, key in ipairs(StubCyl.keys) do StubCyl.fire(key.owner, key.tool, key.value, key.device) end
+        for _, vehicle in ipairs(equipped) do
             for _, tool in ipairs(vehicle.spec_cylindered.movingTools) do
                 if tool.lastInputTime + 50 < now() then tool.smoothedMove = 0 end
             end
@@ -198,7 +265,7 @@
 
     function StubCyl.loaderCab(options)
         options = options or {}
-        StubCyl.install(options.variant)
+        if not options.keepInstalled then StubCyl.install(options.variant) end
         local cab = StubScene.cab({})
         StubCyl.equip(cab.vehicle, { parent = cab.parent, helper = options.helper, powered = options.powered,
             controlAllowed = options.controlAllowed })
@@ -220,6 +287,7 @@
             toolDashboard = StubCyl.addDashboard(cab.vehicle, { node = toolStick, axis = "AXIS_FRONTLOADER_TOOL", rotAxis = 1,
                 minRot = minRot, maxRot = maxRot, jointIndex = 1, list = options.list })
         end
+        if not options.noEvents then StubCyl.registerEvents(cab.vehicle) end
         _G.cab = cab
         _G.loader = loader
         _G.armStick = armStick
