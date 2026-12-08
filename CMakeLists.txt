@@ -251,6 +251,8 @@ add_executable(fs25_vr_tests
     tests/test_cab_joystick_availability.cpp
     tests/test_cab_joystick_discovery.cpp
     tests/test_cab_joystick_grab.cpp
+    tests/test_cab_joystick_axes.cpp
+    tests/test_cab_joystick_tilt_settings.cpp
     tests/test_cab_joystick_pinned_hand.cpp
     tests/test_cab_joystick_pointer.cpp
     tests/test_cab_joystick_haptics.cpp
