@@ -24,6 +24,18 @@ VRCompanion.POINTER_TRIGGER_PRESS = 0.6
 VRCompanion.POINTER_TRIGGER_RELEASE = 0.4
 VRCompanion.POINTER_RAY_LENGTH = 3
 
+VRCompanion.DEFAULT_POINTER_LABELS_ENABLED = true
+VRCompanion.pointerLabelsEnabled = VRCompanion.DEFAULT_POINTER_LABELS_ENABLED
+VRCompanion.pointerLabelSources = VRCompanion.pointerLabelSources or {}
+VRCompanion.POINTER_LABEL_MAX_LENGTH = 28
+VRCompanion.POINTER_LABEL_SIZE_PER_METRE = 0.03
+VRCompanion.POINTER_LABEL_MIN_SIZE = 0.02
+VRCompanion.POINTER_LABEL_MAX_SIZE = 0.12
+VRCompanion.POINTER_LABEL_LIFT_IN_SIZES = 0.6
+VRCompanion.POINTER_LABEL_SHADOW_IN_SIZES = 0.08
+VRCompanion.POINTER_LABEL_COLOR = { 1.0, 1.0, 1.0, 1.0 }
+VRCompanion.POINTER_LABEL_SHADOW_COLOR = { 0.0, 0.0, 0.0, 0.85 }
+
 local HANDS = { 0, 1 }
 
 local function newState()
@@ -171,6 +183,7 @@ local function clearHands()
     state.pointerHand = nil
     state.ray.valid = false
     state.ray.visible = false
+    state.ray.label = nil
     VRCompanion.pointerHand = nil
 end
 
@@ -267,6 +280,7 @@ function VRCompanion:updateMotionControllers(dt)
     if getHandState == nil then
         state.ray.valid = false
         state.ray.visible = false
+        state.ray.label = nil
         if not bridgeWasMissing then
             clearHands()
         end
@@ -533,10 +547,30 @@ local function noteRayInHead(self, ray)
     inHead.valid = true
 end
 
+local function clampPointerLabel(self, targetKind)
+    local source = self.pointerLabelSources[targetKind]
+    if source == nil then return nil end
+    local ok, text = pcall(source, self)
+    if not ok or type(text) ~= "string" or text == "" then return nil end
+    if text == state.labelSource then return state.labelClamped end
+    local limit = self.POINTER_LABEL_MAX_LENGTH
+    local length = utf8Strlen or (_G and _G.utf8Strlen)
+    local substr = utf8Substr or (_G and _G.utf8Substr)
+    local clamped = text
+    if type(length) == "function" and type(substr) == "function" then
+        if length(text) > limit then clamped = substr(text, 0, limit) end
+    elseif #text > limit then
+        clamped = string.sub(text, 1, limit)
+    end
+    state.labelSource, state.labelClamped = text, clamped
+    return clamped
+end
+
 function VRCompanion:updatePointerRay(dt)
     local ray = state.ray
     ray.valid = false
     ray.visible = false
+    ray.label = nil
     state.rayInHead.valid = false
     local hand = state.pointerHand
     local reason = "there is no Pointer Hand (no hand in use)"
@@ -599,6 +633,9 @@ function VRCompanion:updatePointerRay(dt)
             ray.ex, ray.ey, ray.ez = ray.ox + ray.dx * length, ray.oy + ray.dy * length, ray.oz + ray.dz * length
         end
         noteRayInHead(self, ray)
+        if self.pointerLabelsEnabled ~= false then
+            ray.label = clampPointerLabel(self, targetKind)
+        end
     end
 end
 
@@ -648,6 +685,48 @@ local RAY_COLORS = {
     objectGrab = { 0.95, 0.90, 0.25, 1.00, 1.00, 0.75 },
 }
 
+local function textNative(name)
+    local fn = _G and _G[name]
+    if type(fn) == "function" then return fn end
+    return nil
+end
+
+local function setTextColour(setColor, colour)
+    if setColor ~= nil then setColor(colour[1], colour[2], colour[3], colour[4]) end
+end
+
+local function drawPointerLabel(self, localToWorldFn, listener, ex, ey, ez)
+    local ray, inHead = state.ray, state.rayInHead
+    local label = ray.label
+    if label == nil or inHead.ez > 0 then return end
+    local render = textNative("renderText3D")
+    if render == nil then return end
+    local okH, hx, _, hz = pcall(localToWorldFn, listener, 0, 0, 0)
+    if not okH or type(hx) ~= "number" then return end
+    local distance = math.sqrt(inHead.ex * inHead.ex + inHead.ey * inHead.ey + inHead.ez * inHead.ez)
+    local size = math.max(self.POINTER_LABEL_MIN_SIZE, math.min(self.POINTER_LABEL_MAX_SIZE, distance * self.POINTER_LABEL_SIZE_PER_METRE))
+    local yaw = math.atan2(hx - ex, hz - ez)
+    local y = ey + size * self.POINTER_LABEL_LIFT_IN_SIZES
+    local nudge = size * self.POINTER_LABEL_SHADOW_IN_SIZES
+    local setColor, setAlign = textNative("setTextColor"), textNative("setTextAlignment")
+    local setVertical, setBold = textNative("setTextVerticalAlignment"), textNative("setTextBold")
+    local setDepthTest = textNative("setTextDepthTestEnabled")
+    local renderText = VRCompanion.getEngineGlobal("RenderText")
+    if setAlign ~= nil and type(renderText) == "table" then setAlign(renderText.ALIGN_CENTER) end
+    if setVertical ~= nil and type(renderText) == "table" then setVertical(renderText.VERTICAL_ALIGN_BASELINE) end
+    if setBold ~= nil then setBold(true) end
+    if setDepthTest ~= nil then setDepthTest(false) end
+    setTextColour(setColor, self.POINTER_LABEL_SHADOW_COLOR)
+    render(ex + math.cos(yaw) * nudge, y - nudge, ez - math.sin(yaw) * nudge, 0, yaw, 0, size, label)
+    setTextColour(setColor, self.POINTER_LABEL_COLOR)
+    render(ex, y, ez, 0, yaw, 0, size, label)
+    if setDepthTest ~= nil then setDepthTest(true) end
+    if setBold ~= nil then setBold(false) end
+    if setVertical ~= nil and type(renderText) == "table" then setVertical(renderText.VERTICAL_ALIGN_BASELINE) end
+    if setAlign ~= nil and type(renderText) == "table" then setAlign(renderText.ALIGN_LEFT) end
+    if setColor ~= nil then setColor(1, 1, 1, 1) end
+end
+
 function VRCompanion:placePointerRayForRender()
     local inHead = state.rayInHead
     if not state.ray.visible or not inHead.valid then return end
@@ -669,6 +748,7 @@ function VRCompanion:placePointerRayForRender()
     if type(drawPoint) == "function" then
         drawPoint(ex, ey, ez, colors[4], colors[5], colors[6], 1.0, false)
     end
+    drawPointerLabel(self, localToWorldFn, listener, ex, ey, ez)
 end
 
 function VRCompanion:draw()

@@ -222,7 +222,10 @@ This record holds the non-obvious decisions behind the Motion Controllers as the
       VRCompanion:getPointerTrigger() -> pressed, held   the Pointer Hand's trigger (hysteresis 0.6 / 0.4)
       VRCompanion.pointerConeDegrees               saved by `vrPointerCone <degrees>` (default 5)
       VRCompanion:placePointerRayForRender()      the line and dot, drawn before every rendered frame from the update's
-                                                   end points relative to the head (called by placeAndBindEyes)
+                                                   end points relative to the head (called by placeAndBindEyes), and the
+                                                   Hover Label above its end point when state.ray.label is set
+      VRCompanion.pointerLabelSources[targetKind] = function(self) -> string | nil   a target's label (see Hover Label)
+      VRCompanion.pointerLabelsEnabled             the gate for every label (default true)
 
     Haptics (VRBridge.pulseHaptic(hand, durationMs, strength) -> boolean)
       VRCompanion:pulseHand(hand, durationMs, strength) -> boolean   one hand; false when off or the runtime refuses
@@ -367,6 +370,31 @@ This record holds the non-obvious decisions behind the Motion Controllers as the
 - **`VRCompanion:getPointerTrigger`**: The Pointer Hand's trigger: pressed (it went down this update), held (it is down). A pull that switched the Pointer Hand to this hand is neither, however long it is held on: it is let go first.
 - **`VRCompanion:pulseHand`**: Vibrates one hand (never the other). Nothing happens, and false is returned, while Motion Controllers are off, without a hand, or when the Injector has no haptics call or the runtime refuses it.
 - **`VRCompanion:placePointerRayForRender`**: A line from the hand with a dot where it lands, drawn with the engine's debug drawing (`RAY_COLORS` distinguishes `idle`, `clickPoint`, `couplingPoint`, `animatedObject`, and `objectGrab` while `state.ray.visible` remains gated on `hasTarget`, spectral-byte/FarmingSimVr-issues#247). Called by VRCompanion:placeAndBindEyes once it has placed the head for a frame, which happens before every frame the engine renders, after the Virtual Hands are placed for it. The ends are the update's, relative to the head, carried into the world from where the head is now: the game renders some frames with no update before them, after the cab moved again (Sequential Dual-Pass's second pass), and the update runs before the game moves the cab camera. A line drawn from the update's world ends (in VRCompanion:draw) was a copy lagging behind the cab in one eye, as the Virtual Hands were. The camera path may place the head more than once before a frame; each time draws the same line again.
+- **Hover Label, `state.ray.label`, `VRCompanion.pointerLabelSources`, `drawPointerLabel` (spectral-byte/FarmingSimVr-issues#270, spec #252; PROVISIONAL, final values wait for the headset check, #271)**:
+
+  ```text
+  The label slot is state.ray.label: a string or nil, set by updatePointerRay beside ray.visible and reset on every path that
+  clears ray.visible (the top of updatePointerRay, clearHands, the missing-bridge exit), so a label never outlives its ray.
+  A target supplies its text through ONE registry, filled by the target's own file (all load after VRCompanionMotionControllers.lua):
+    VRCompanion.pointerLabelSources[targetKind] = function(self) return string | nil end
+  with targetKind one of "animatedObject" (filled), "couplingPoint", "clickPoint", "objectGrab" (no source yet: the ray is drawn with
+  no text). The source runs once per update, only for the target that won, and may return nil (no label). A raising source is
+  caught and gives no label. updatePointerRay clamps the string (POINTER_LABEL_MAX_LENGTH characters, utf8Substr) and caches the
+  clamped result by the source string, so a source that returns the same stored string each update costs nothing; a source that builds
+  a new string each update allocates, so it must cache its own string by (target, state).
+  The one gate for the setting is VRCompanion.pointerLabelsEnabled (default DEFAULT_POINTER_LABELS_ENABLED = true, tested as
+  ~= false in updatePointerRay): off leaves ray.label nil and the ray as it was.
+  Animated Objects: the source is the selected object's controls.posActionText or negActionText (the game stores the resolved text
+  in *ActionText; the XML attributes are #posText / #negText). Which one is the game's own rule for the prompt
+  (AnimatedObjectActivatable:updateActionEventTexts): posActionText when (direction == 0 and time == 0) or direction < 0, else
+  negActionText, i.e. what onAnimationInputToggle does with the next pull, also while the object moves.
+  ```
+
+- **`drawPointerLabel`**: Drawn by `placePointerRayForRender`, beside the line and the dot, so it is placed for every rendered frame from the update's head-relative end point (the same carrying as the line: both eyes, both stereo modes, frames with no update); `VRCompanion:draw` is too late and one eye stale (see `placePointerRayForRender`). Skipped when there is no label, when the head-relative end point is behind the head (`inHead.ez > 0`, forward is -Z of the listener), and when `renderText3D` does not exist (the engine has the call and the game's own debug text uses it, but scriptBinding.xml does not list it, so it is looked up per call and nothing breaks without it). Every `setText*` native is looked up and skipped on its own.
+- **`drawPointerLabel`, shadow**: The engine has no shadow or outline for 3D text (the game's own 2D shadow, HUDTextDisplay.lua, is a dark second draw nudged by an offset), so the label is drawn twice per placed frame: first `POINTER_LABEL_SHADOW_COLOR`, nudged by `POINTER_LABEL_SHADOW_IN_SIZES` of the size down and along the text's own right, then `POINTER_LABEL_COLOR` at the anchor. Tests count two calls per placed frame.
+- **`drawPointerLabel`, global text state**: The engine's text state is global. The label sets centred alignment, baseline vertical alignment, bold and the depth test off (so a surface the hit point lies on does not cut the text, as DebugInfoTable does), draws, and puts back left alignment, baseline, not bold, depth test on and white (1, 1, 1, 1), the state the game's own debug text leaves. The bold and white guesses are the game's defaults, unverified in a headset.
+- **`drawPointerLabel`, facing**: PROVISIONAL. The text turns about Y only (rx = rz = 0), `ry = atan2(headX - labelX, headZ - labelZ)` as the game's `DebugUtil.getYRotatationToCamera` faces its debug text to the camera, from the head's current world position (`localToWorld(listener, 0, 0, 0)`), so it needs no `getWorldRotation` (the stub scene has none). Whether the engine's text reads from the +Z side (so it needs `ry + pi`), is single sided, or is mirrored is only known in the headset.
+- **`drawPointerLabel`, size and offset**: PROVISIONAL. The size is the head-to-end distance times `POINTER_LABEL_SIZE_PER_METRE` (0.03, about 1.7 degrees of glyph height) clamped to `POINTER_LABEL_MIN_SIZE` 0.02 and `POINTER_LABEL_MAX_SIZE` 0.12 (metres), so it stays readable along the 3 m ray instead of shrinking with distance. The baseline sits `POINTER_LABEL_LIFT_IN_SIZES` (0.6) sizes above the end point in world Y (not the head's, so a head roll does not tilt it). The text is clamped to `POINTER_LABEL_MAX_LENGTH` 28 characters. Shadow nudge `POINTER_LABEL_SHADOW_IN_SIZES` 0.08 of the size; text colour white, shadow (0, 0, 0, 0.85). Headset questions for #271: does `renderText3D` called from the camera path render in that frame in both eyes and both stereo modes, orientation and mirroring, depth test off against on, constant versus distance-scaled size, the lift, and readability against bright sky and dark cabs.
 - **`VRCompanion:resetMotionControllers`**: Map unload: forget everything seen this session. The saved setting stays as it is. The Menu Pointer, Virtual Hands, Wheel Grab and Virtual Gamepad reset in hooks of their own, and so do Hand Tools, Object Grab, Interactive Control, Animated Objects and Manual Attach (registered unload order is the reverse of modDesc.xml order, so Hand Tools reset before the Virtual Hands go: a tool hangs below a hand); the registry removes the console commands.
 - **`registerSubsystem "motionControllers"`**:
 

@@ -718,5 +718,94 @@ test("VirtualHandsAnimatedObjectsAndChainsawAllocateNothing", function()
     end)
 end)
 
+test("TheHoverLabelAllocatesNothingWhileShowingOnAnAnimatedObject", function()
+    local animatedObjCls = {
+        triggerCallback = function(object, triggerId, otherId, onEnter, onLeave, onStay) end,
+        getCanBeTriggered = function(object) return true end,
+    }
+    local animatedActivatableCls = {
+        onAnimationInputToggle = function(activatable) end,
+    }
+    local doorPartNode = 101
+    local doorObj = {
+        isDeleted = false,
+        controls = { posAction = "ACTIVATE", posActionEventId = "ev1", posActionText = "Open the barn door", negActionText = "Close the barn door" },
+        activatable = { onAnimationInputToggle = animatedActivatableCls.onAnimationInputToggle },
+        animation = { parts = { { node = doorPartNode } }, time = 0, direction = 0 },
+        getCanBeTriggered = animatedObjCls.getCanBeTriggered,
+    }
+    local localPlayerObj = {
+        isOwner = true,
+        rootNode = 2,
+        camera = { isFirstPerson = true, getRotation = function() return 0, 0, 0 end },
+        getHeldHandTool = function() return nil end,
+        getLookRay = function(player) return 0, 1.7, 0, 0, 0, -1 end,
+    }
+    local drawn, shadows = 0, 0
+    withGlobals({
+        g_time = 10000,
+        g_inputBinding = { getMousePosition = function() return 0.5, 0.5 end },
+        g_localPlayer = localPlayerObj,
+        g_currentMission = {
+            player = localPlayerObj,
+            missionInfo = { isa = function() return true end },
+        },
+        FSCareerMissionInfo = {},
+        CollisionMask = { ALL = 0xFFFFFFFF },
+        CollisionFlag = { TRIGGER = 1, PLAYER = 2, TERRAIN = 4, TERRAIN_DELTA = 8, TERRAIN_DISPLACEMENT = 16 },
+        AnimatedObject = animatedObjCls,
+        AnimatedObjectActivatable = animatedActivatableCls,
+        Player = { getLookRay = localPlayerObj.getLookRay },
+        RenderText = { ALIGN_LEFT = 0, ALIGN_CENTER = 1, ALIGN_RIGHT = 2, VERTICAL_ALIGN_BASELINE = 0 },
+        renderText3D = function(x, y, z, rx, ry, rz, size, text) drawn = drawn + 1 end,
+        setTextAlignment = function() end,
+        setTextVerticalAlignment = function() end,
+        setTextBold = function() end,
+        setTextColor = function() end,
+        setTextDepthTestEnabled = function() end,
+        drawDebugLine = function() end,
+        drawDebugPoint = function() end,
+        entityExists = function(node) return node ~= nil and node ~= 0 end,
+        getParent = function() return 1 end,
+        getRootNode = function() return 1 end,
+        getWorldTranslation = function() return 0, 1.7, 0 end,
+        getWorldQuaternion = function() return 0, 0, 0, 1 end,
+        worldToLocal = function(_, x, y, z) return x, y - 1.7, z end,
+        localToWorld = function(_, x, y, z) return x, y + 1.7, z end,
+        raycastClosest = function(ox, oy, oz, dx, dy, dz, dist, cbName, cbTarget)
+            cbTarget[cbName](cbTarget, doorPartNode, 0, 1.7, -1.0, 1.0)
+            return true
+        end,
+    }, function()
+        VRCompanion.cyclopeanAudioListenerNode = 10
+        VRCompanion.is2DViewActive = false
+        VRCompanion.trackedCameraShown = true
+        VRCompanion:pollGuiVisibility()
+        VRCompanion:runSubsystemMapLoad()
+        animatedObjCls.triggerCallback(doorObj, 1, localPlayerObj.rootNode, true, false, false)
+        VRCompanion:updateMotionControllers(16.6)
+        VRCompanion:notePointerRayMoved()
+        for _ = 1, 3 do
+            g_time = g_time + 16
+            VRCompanion:updateMotionControllers(16.6)
+        end
+        VRCompanion:placePointerRayForRender()
+        assert(drawn > 0, "the label must be showing before the allocations are counted")
+        drawn = 0
+        local bytes = bytesAllocatedOver(UPDATES, function()
+            g_time = g_time + 16
+            VRCompanion:updateMotionControllers(16.6)
+            VRCompanion:placePointerRayForRender()
+            VRCompanion:placePointerRayForRender()
+        end)
+        local labelled = VRCompanion:getPointerRay().label
+        VRCompanion:runSubsystemMapUnload()
+        assert(labelled == "Open the barn door", "the label is the door's text, not " .. tostring(labelled))
+        assert(drawn >= UPDATES * 4, "a label is drawn twice (shadow and text) for each placed frame")
+        assert(bytes <= SLACK_BYTES,
+            string.format("the Hover Label allocated %d bytes over %d updates", bytes, UPDATES))
+    end)
+end)
+
 print(string.format("Summary: %d passed, %d failed", passed, failed))
 assert(failed == 0, string.format("%d tests failed in test_per_update_allocations.luau", failed))

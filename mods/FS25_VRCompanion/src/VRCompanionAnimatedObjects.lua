@@ -248,6 +248,19 @@ function VRCompanion:updateAnimatedObjects(dt, suppressed, rivalDistance)
     return true, hx, hy, hz
 end
 
+local function pullText(object)
+    local controls, animation = object.controls, object.animation
+    local direction, time = animation.direction or 0, animation.time or 0
+    if (direction == 0 and time == 0) or direction < 0 then return controls.posActionText end
+    return controls.negActionText
+end
+
+VRCompanion.pointerLabelSources.animatedObject = function()
+    local selected = state.selected
+    if selected == nil then return nil end
+    return pullText(selected)
+end
+
 local function describeObject(object)
     if object.saveId ~= nil then return tostring(object.saveId) end
     local animation = object.animation

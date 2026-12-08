@@ -200,6 +200,10 @@ _Avoid_: Dominant hand, main hand, laser hand
 The ray from the Pointer Hand that selects what the player is aiming at: a Click Point, a Coupling Point, an Animated Object, an object Object Grab can pick up, or the cursor position on a menu or 2D Floating Window Mode quad. A Click Point or Coupling Point it is aimed near comes first, the one nearest its centre when there are several; otherwise it selects the first Animated Object or object Object Grab can pick up that it hits. It starts at the index fingertip of the Pointer Hand's Virtual Hand and runs along the finger, in the world and on a menu or 2D Floating Window Mode quad alike, whether or not the Virtual Hand is drawn; it uses the relaxed finger, so curling the finger on the trigger does not move it. (Only while the Motion Controller's grip pose is not tracked does it start at the aim pose instead.) It is shown only while the Pointer Hand is tracked and in use and there is something it could select.
 _Avoid_: Laser, beam, raycast, gaze pointer
 
+**Hover Label**:
+The short text drawn in the world just above the end point of the Pointer Ray, facing the head, that names what a pull of the trigger would do to the target the ray is on. An Animated Object's label is its own open or close text, whichever a pull would do now, also while it moves. It exists only while the Pointer Ray is drawn and its end point is in front of the head, and it is drawn at the end point's true depth in both eyes. A target with no label yet (a Click Point, a Coupling Point, an Object Grab target) draws the ray with no text.
+_Avoid_: Tooltip, caption, hint, floating text
+
 **Desk Mouse**:
 The physical mouse on the player's desk. It and the Pointer Ray both move the cursor on a menu or 2D Floating Window Mode quad; whichever moved last controls it.
 _Avoid_: Mouse (alone), PC mouse, real mouse

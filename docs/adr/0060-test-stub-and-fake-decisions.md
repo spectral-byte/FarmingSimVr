@@ -868,6 +868,24 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
         options: x, y, z, yaw. StubScene.updateCamera() then runs onPlayerCameraUpdate.
   ```
 
+### `tests/stubs/text_draw.luau`
+
+- **the file**:
+
+  ```text
+  The engine's world-space text (the Hover Label, ADR-0046)
+  StubText.install(options)   defines RenderText (the alignment enums), setTextAlignment, setTextVerticalAlignment, setTextBold,
+    setTextColor, setTextDepthTestEnabled (they set StubText.current, as the engine's global text state), utf8Strlen, utf8Substr,
+    getText3DWidth, and renderText3D, which records every call in StubText.calls as { x, y, z, rx, ry, rz, size, text, alignment,
+    vertical, bold, r, g, b, a, depthTest } with the text state of that moment.
+    options: missing (no renderText3D, as an engine that lacks it), noState (no setText* natives).
+  StubText.drawPass() -> calls   clears the record, runs the camera path (StubScene.updateCamera), answers what it drew
+  StubText.texts()   the texts of the calls, joined by "|"          StubText.last()   the last call
+  StubText.isRestored()   the text state is the default again (left aligned, baseline, not bold, white, depth test on)
+  ```
+
+- **the file, `renderText3D`**: The engine has the call but scriptBinding.xml does not list it (the game's own debug text calls it), so its parameter order (x, y, z, rx, ry, rz, size, text) is that of DebugText3D.lua, not of a documented signature.
+
 ### `tests/stubs/steering_vehicle.luau`
 
 - **the file**:
