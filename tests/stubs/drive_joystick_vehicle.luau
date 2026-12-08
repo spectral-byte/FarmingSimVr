@@ -4,7 +4,7 @@
         options = options or {}
         local cab = StubCyl.skidSteerCab({ hands = options.hands })
         local vehicle = cab.vehicle
-        vehicle.rootNode = cab.parent
+        if not options.noRootNode then vehicle.rootNode = cab.parent end
         StubSteer.install()
         StubSteer.equip(vehicle, { parent = cab.parent, noWheel = not options.normalWheel, bounds = options.bounds,
             turnedSeat = options.turnedSeat, helper = options.helper })
@@ -24,7 +24,7 @@
         if options.verticalAxis then orientation = { 0, 0, 0 } end
         local base = StubScene.newNode("joystickLeftRotRot", cab.parent, -0.30, 0.72, 0.40,
             orientation[1], orientation[2], orientation[3])
-        local speedDirNode = StubScene.newNode("joystickLeftRot", base, 0, 0, 0)
+        local speedDirNode = StubScene.newNode("joystickLeftRot", base, 0, 0, 0, math.rad(options.restTurnDegrees or 0), 0, 0)
         local steeringNode = StubScene.newNode("joystickLeft", speedDirNode, 0, 0, 0)
         StubScene.newNode("handleLeft", steeringNode, 0.43, -0.11, -0.02)
         local hand = nil

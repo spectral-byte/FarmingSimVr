@@ -146,6 +146,21 @@ TEST_F(CompanionModTest, ANormalWheelVehicleWithNoCabJoysticksStillReportsThatIt
     EXPECT_TRUE(Contains(CabControlsDiagnostics(L), "available: no (the vehicle has no Cab Joysticks)"));
 }
 
+TEST_F(CompanionModTest, AVehicleWhoseGeometryCannotBeReadYetIsLookedAtAgainAndBecomesADriveJoystickOnceItCan) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartDriveJoystickMod(L, bridge, "noRootNode = true"));
+    SetGameTime(10000);
+    CAB_FRAMES(5);
+    EXPECT_FALSE(Contains(CabControlsDiagnostics(L), "Drive Joystick:")) << CabControlsDiagnostics(L);
+
+    ASSERT_EQ(RunLuauChunk(L, "cab.vehicle.rootNode = cab.parent", "=rootNodeReady"), 0);
+    CAB_FRAMES(3);
+    const std::string reply = CabControlsDiagnostics(L);
+    EXPECT_TRUE(Contains(reply, "Drive Joystick: joystickLeft (node ")) << reply;
+    EXPECT_TRUE(Contains(WheelGrabDiagnostics(L), std::string("available: no (") + kStepAside + ")"));
+}
+
 TEST_F(CompanionModTest, TheDriveJoysticksNodeGeometryIsReadOnceForAControlledVehicleAndNeverPerUpdate) {
     FakeTrackedHeadset headset;
     fs25vr::VRBridge bridge(headset.manager, nullptr);

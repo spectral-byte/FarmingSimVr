@@ -32,7 +32,6 @@ local MOVING_TOOL_VALUE_TYPE = "cylindered.movingTool"
 local SPEED_DIRECTION_VALUE_TYPE = "motorized.speedDir"
 local PITCH_AXIS = 1
 local TWIST_AXIS = 2
-local DRIVE_TILT_AXIS = 4
 local ACCELERATE_FUNCTION = "setAccelerationPedalInput"
 local BRAKE_FUNCTION = "setBrakePedalInput"
 local PEDAL_PARAMETERS = 2
@@ -44,7 +43,7 @@ local NO_JOYSTICKS = "the vehicle has no Cab Joysticks"
 local INPUT_FUNCTION = "actionEventInput"
 local INPUT_PARAMETERS = 6
 local INPUT_DESCRIBE = "(vehicle, actionName, value, toolIndex, isAnalog, isMouse)"
-local STEERING_OWNER = "cabControls"
+local OWNER = VRCompanion.STEERING_OWNER_CAB_CONTROLS
 local CAB_JOYSTICK = "Cab Joystick"
 local DRIVE_JOYSTICK = "Drive Joystick"
 
@@ -71,9 +70,10 @@ local function newState()
         found = {},
         grabPoints = {},
         grabPointsFor = nil,
-        drives = setmetatable({}, { __mode = "k" }),
-        drive = nil,
-        driveJoystick = { axes = { {}, {} } },
+        driveRecords = setmetatable({}, { __mode = "k" }),
+        currentDrive = nil,
+        driveEntry = { axes = { {}, {} } },
+        pedalCheck = {},
         pedalProblemFor = nil,
         pedalProblemText = nil,
         reason = "not updated yet",
@@ -122,8 +122,49 @@ local function setRange(slot, low, high)
     slot.minRot, slot.maxRot = low, high
 end
 
-local MovingTool = {}
-local DriveJoystick = {}
+local Output = {}
+local function newOutput()
+    return setmetatable({}, { __index = Output })
+end
+
+local MovingTool = newOutput()
+local DriveSteering = newOutput()
+local DrivePedals = newOutput()
+
+function Output.begin(self, held)
+    held.failures = 0
+    held.atEndStop = false
+end
+
+function Output.problem(self, slot)
+    return slot.why
+end
+
+function Output.discover() end
+
+function Output.claim()
+    return true
+end
+
+function Output.release() end
+
+function Output.isAtEndStop()
+    return false
+end
+
+function Output.inputProblem()
+    return nil
+end
+
+function Output.diagnostic()
+    return nil
+end
+
+function Output.load() end
+
+function Output.wrapAtLoad() end
+
+function Output.reset() end
 
 local function gameSetting(name)
     local settings, gameSettings = engine("g_gameSettings"), engine("GameSettings")
@@ -149,9 +190,34 @@ local function armSensitivity()
     return 1
 end
 
-local function isMovingToolDashboard(dashboard)
-    local valueType = dashboard.valueType
-    return type(valueType) == "table" and valueType.fullName == MOVING_TOOL_VALUE_TYPE
+local function scanList(list, depth, fullName, visit, first)
+    if type(list) ~= "table" then return nil end
+    for _, dashboard in pairs(list) do
+        if type(dashboard) == "table" then
+            local valueType = dashboard.valueType
+            if valueType ~= nil then
+                if type(valueType) == "table" and valueType.fullName == fullName then
+                    local found = visit(dashboard, first)
+                    if found ~= nil then return found end
+                end
+            elseif depth > 1 then
+                local found = scanList(dashboard, depth - 1, fullName, visit, first)
+                if found ~= nil then return found end
+            end
+        end
+    end
+    return nil
+end
+
+local function scanDashboards(vehicle, fullName, visit, first)
+    local spec = vehicle.spec_dashboard
+    if type(spec) ~= "table" then return nil end
+    local found = scanList(spec.criticalDashboards, 1, fullName, visit, first)
+    if found == nil then found = scanList(spec.tickDashboards, 1, fullName, visit, first) end
+    if found == nil then found = scanList(spec.groupDashboards, 2, fullName, visit, first) end
+    local byType = spec.dashboardsByValueType
+    if found == nil and type(byType) == "table" then found = scanList(byType[fullName], 1, fullName, visit, first) end
+    return found
 end
 
 local function implementAt(vehicle, index)
@@ -272,21 +338,15 @@ local function considerDashboard(vehicle, dashboard)
     end
 end
 
-local function collectDashboards(vehicle, list, depth)
-    if type(list) ~= "table" then return end
-    for _, dashboard in pairs(list) do
-        if type(dashboard) == "table" and not state.seen[dashboard] then
-            if dashboard.valueType ~= nil then
-                state.seen[dashboard] = true
-                if isMovingToolDashboard(dashboard) then considerDashboard(vehicle, dashboard) end
-            elseif depth > 1 then
-                collectDashboards(vehicle, dashboard, depth - 1)
-            end
-        end
+local function visitMovingToolDashboard(dashboard, vehicle)
+    if not state.seen[dashboard] then
+        state.seen[dashboard] = true
+        considerDashboard(vehicle, dashboard)
     end
+    return nil
 end
 
-local function isHeldFor(owner, toolIndex)
+local function anyHeldAxis(matches, first, second)
     if state.sending or VRCompanion.cabControlsEnabled == false or VRCompanion.motionControllersEnabled == false then
         return false
     end
@@ -294,23 +354,26 @@ local function isHeldFor(owner, toolIndex)
         local entry = state.hands[hand]
         if entry.holding then
             for index = 1, entry.axisCount do
-                local held = entry.axes[index]
-                if held.owner == owner and held.toolIndex == toolIndex then return true end
+                if matches(entry.axes[index], first, second) then return true end
             end
         end
     end
     return false
 end
 
+local function holdsTool(held, owner, toolIndex)
+    return held.output == MovingTool and held.owner == owner and held.toolIndex == toolIndex
+end
+
 local function makeWrapper(original)
     return function(owner, actionName, value, toolIndex, ...)
-        if isHeldFor(owner, toolIndex) then return end
+        if anyHeldAxis(holdsTool, owner, toolIndex) then return end
         return original(owner, actionName, value, toolIndex, ...)
     end
 end
 
 local wraps = VRCompanion.GameWraps.newSet({
-    owner = "cabControls",
+    owner = OWNER,
     giveUp = "Cab Controls disabled: %s. Loader and crane controls from the keyboard, a gamepad or a joystick are unchanged.",
     nameAsSubject = true,
     functions = {
@@ -323,30 +386,19 @@ local wraps = VRCompanion.GameWraps.newSet({
 
 local PEDAL_FUNCTIONS = { ACCELERATE_FUNCTION, BRAKE_FUNCTION }
 
-local function pedalsHeldIn(vehicle)
-    if state.sending or VRCompanion.cabControlsEnabled == false or VRCompanion.motionControllersEnabled == false then
-        return false
-    end
-    for hand = 0, 1 do
-        local entry = state.hands[hand]
-        if entry.holding and entry.vehicle == vehicle then
-            for index = 1, entry.axisCount do
-                if entry.axes[index].rotAxis == DRIVE_TILT_AXIS then return true end
-            end
-        end
-    end
-    return false
+local function holdsPedals(held, vehicle)
+    return held.output == DrivePedals and held.vehicle == vehicle
 end
 
 local function makePedalWrapper(original)
     return function(vehicle, inputValue, ...)
-        if pedalsHeldIn(vehicle) then return end
+        if anyHeldAxis(holdsPedals, vehicle) then return end
         return original(vehicle, inputValue, ...)
     end
 end
 
 local pedalWraps = VRCompanion.GameWraps.newSet({
-    owner = "cabControls",
+    owner = OWNER,
     giveUp = "Driving with the Drive Joystick disabled: %s. Pedals from the keyboard, a gamepad or a joystick are unchanged.",
     nameAsSubject = true,
     functions = {
@@ -431,15 +483,9 @@ end
 
 local AXIS_NAMES = { [1] = "X", [2] = "Y", [3] = "Z" }
 
-function MovingTool.discover(vehicle)
+function MovingTool.discover(self, vehicle)
     clearTable(state.seen)
-    local spec = vehicle.spec_dashboard
-    if type(spec) ~= "table" then return end
-    collectDashboards(vehicle, spec.criticalDashboards, 1)
-    collectDashboards(vehicle, spec.tickDashboards, 1)
-    collectDashboards(vehicle, spec.groupDashboards, 2)
-    local byType = spec.dashboardsByValueType
-    if type(byType) == "table" then collectDashboards(vehicle, byType[MOVING_TOOL_VALUE_TYPE], 1) end
+    scanDashboards(vehicle, MOVING_TOOL_VALUE_TYPE, visitMovingToolDashboard, vehicle)
 end
 
 function MovingTool.begin(self, held, slot)
@@ -448,7 +494,7 @@ function MovingTool.begin(self, held, slot)
     held.atEndStop = MovingTool.isAtEndStop(self, held)
 end
 
-function MovingTool.problem(slot, held)
+function MovingTool.problem(self, slot, held)
     if slot.owner ~= held.owner then
         if slot.owner == nil then return "the implement that owns the moving tool was detached" end
         return "a different implement is attached at its joint"
@@ -474,7 +520,7 @@ function MovingTool.send(self, held)
     return true
 end
 
-function MovingTool.neutral(vehicle, held)
+function MovingTool.neutral(self, vehicle, held)
     if held.owner == nil or held.dashboard == nil then return "the implement is detached" end
     if held.owner ~= vehicle and ownerOfDashboard(vehicle, held.dashboard) ~= held.owner then
         return "the implement is detached"
@@ -484,13 +530,11 @@ function MovingTool.neutral(vehicle, held)
     return nil
 end
 
-function MovingTool.release() end
-
-function MovingTool.name(held)
+function MovingTool.name(self, held)
     return tostring(held.axis)
 end
 
-function MovingTool.describe(vehicle, slot)
+function MovingTool.describe(self, vehicle, slot)
     local text = string.format("axis %s, tilts about %s, range %.2f to %.2f rad%s, owner %s",
         tostring(slot.axis), AXIS_NAMES[slot.rotAxis] or tostring(slot.rotAxis), slot.minRot, slot.maxRot,
         slot.rangeAssumed and " (assumed)" or "", ownerName(vehicle, slot.owner))
@@ -499,30 +543,30 @@ function MovingTool.describe(vehicle, slot)
     return text
 end
 
-function MovingTool.diagnostic()
+function MovingTool.diagnostic(self)
     if wraps:problem() ~= nil then return "moving tool input wrap: gave up (" .. wraps:problem() .. ")" end
     if wraps:isWrapped(INPUT_FUNCTION) then return "moving tool input wrap: installed" end
     return "moving tool input wrap: not installed"
 end
 
-function MovingTool.inputProblem(vehicle)
+function MovingTool.inputProblem(self, vehicle)
     if state.slotCount == 0 then return nil end
     return inputProblemReason(vehicle)
 end
 
-function MovingTool.load()
+function MovingTool.load(self)
     installWrap()
 end
 
-function MovingTool.wrapAtLoad()
+function MovingTool.wrapAtLoad(self)
     wraps:wrapAll()
 end
 
-function MovingTool.reset()
+function MovingTool.reset(self)
     wraps:reset()
 end
 
-local OUTPUTS = { MovingTool, DriveJoystick }
+local OUTPUTS = { MovingTool, DriveSteering, DrivePedals }
 
 local function isSlotNode(node)
     for index = 1, state.slotCount do
@@ -559,6 +603,7 @@ local function joystickFor(handle)
     joystick.pinNode = handle
     joystick.pinDepth = -1
     joystick.axisCount = 0
+    joystick.noun = CAB_JOYSTICK
     state.byNode[handle] = joystick
     return joystick
 end
@@ -612,20 +657,23 @@ local function distanceBetween(first, second)
     return math.sqrt(dx * dx + dy * dy + dz * dz)
 end
 
+local function findGrabPoint(vehicle, joystick)
+    local target = handTargetOf(vehicle, joystick)
+    local offset = target ~= nil and distanceBetween(target, joystick.node) or nil
+    if offset ~= nil and offset <= VRCompanion.CAB_CONTROLS_MAX_HANDLE_DISTANCE then return target, offset end
+    return joystick.node, 0
+end
+
 local function grabPointFor(vehicle, joystick)
     local grab = state.grabPoints[joystick.node]
     if grab ~= nil then return grab end
-    grab = { node = joystick.node, offset = 0 }
-    local target = handTargetOf(vehicle, joystick)
-    local offset = target ~= nil and distanceBetween(target, joystick.node) or nil
-    if offset ~= nil and offset <= VRCompanion.CAB_CONTROLS_MAX_HANDLE_DISTANCE then
-        grab.node, grab.offset = target, offset
-    end
+    grab = {}
+    grab.node, grab.offset = findGrabPoint(vehicle, joystick)
     state.grabPoints[joystick.node] = grab
     return grab
 end
 
-local function axisElevation(vehicle, node)
+local function axisDirection(vehicle, node)
     local localToLocal = engine("localToLocal")
     if type(localToLocal) ~= "function" or not VRCompanion.nodeExists(vehicle.rootNode) then return nil end
     local okBase, bx, by, bz = pcall(localToLocal, node, vehicle.rootNode, 0, 0, 0)
@@ -637,60 +685,70 @@ local function axisElevation(vehicle, node)
     return math.asin(math.min(1, math.abs(dy) / length)), dz / length
 end
 
-local function tiltedNodeOf(dashboard, node)
+local function parentOf(node)
+    local getParent = engine("getParent")
+    if type(getParent) ~= "function" then return nil end
+    local ok, parent = pcall(getParent, node)
+    if not ok or parent == nil or parent == 0 then return nil end
+    return parent
+end
+
+local function offsetFromPivot(node, below, world)
+    local worldToLocal, getWorldTranslation = engine("worldToLocal"), engine("getWorldTranslation")
+    if type(worldToLocal) ~= "function" or type(getWorldTranslation) ~= "function" then return nil end
+    local frame = parentOf(below)
+    if frame == nil then return nil end
+    local okPivot, px, py, pz = pcall(getWorldTranslation, node)
+    if not okPivot or type(px) ~= "number" then return nil end
+    local okHand, x, y, z = pcall(worldToLocal, frame, world.x, world.y, world.z)
+    local okBase, cx, cy, cz = pcall(worldToLocal, frame, px, py, pz)
+    if not okHand or not okBase or type(x) ~= "number" or type(cx) ~= "number" then return nil end
+    return x - cx, y - cy, z - cz
+end
+
+local function swingAbout(rotAxis, dx, dy, dz)
+    if rotAxis == 1 then return math.atan2(dz, dy), math.sqrt(dy * dy + dz * dz) end
+    if rotAxis == 2 then return math.atan2(-dz, dx), math.sqrt(dx * dx + dz * dz) end
+    return math.atan2(dy, dx), math.sqrt(dx * dx + dy * dy)
+end
+
+function Output.swing(self, held, joystick, world)
+    local dx, dy, dz = offsetFromPivot(joystick.node, joystick.node, world)
+    if dx == nil then return nil end
+    return swingAbout(held.rotAxis, dx, dy, dz)
+end
+
+Output.neutralAfterLeaving = false
+
+local function visitSpeedDirection(dashboard, node)
     local tilted = dashboard.node
     if tilted ~= nil and (tilted == node or isBelow(node, tilted)) then return tilted end
     return nil
 end
 
-local function listTiltsByVehicleSpeed(list, node, depth)
-    if type(list) ~= "table" then return nil end
-    for _, dashboard in pairs(list) do
-        if type(dashboard) == "table" then
-            local valueType = dashboard.valueType
-            if valueType ~= nil then
-                if type(valueType) == "table" and valueType.fullName == SPEED_DIRECTION_VALUE_TYPE then
-                    local tilted = tiltedNodeOf(dashboard, node)
-                    if tilted ~= nil then return tilted end
-                end
-            elseif depth > 1 then
-                local tilted = listTiltsByVehicleSpeed(dashboard, node, depth - 1)
-                if tilted ~= nil then return tilted end
-            end
-        end
-    end
-    return nil
-end
-
-local function driveTiltNodeOf(vehicle, node)
-    local spec = vehicle.spec_dashboard
-    if type(spec) ~= "table" then return nil end
-    local byType = spec.dashboardsByValueType
-    return listTiltsByVehicleSpeed(spec.criticalDashboards, node, 1) or listTiltsByVehicleSpeed(spec.tickDashboards, node, 1)
-        or listTiltsByVehicleSpeed(spec.groupDashboards, node, 2)
-        or (type(byType) == "table" and listTiltsByVehicleSpeed(byType[SPEED_DIRECTION_VALUE_TYPE], node, 1)) or nil
-end
-
 local function classifySteeringNode(vehicle, wheel)
     local node = wheel.node
-    local record = { steeringNode = node, isDrive = false }
     local rotation = type(wheel.indoorRotation) == "number" and math.abs(wheel.indoorRotation) or nil
-    if rotation == nil or rotation == 0 or rotation > VRCompanion.CAB_CONTROLS_DRIVE_JOYSTICK_MAX_ROTATION then return record end
-    local elevation, forward = axisElevation(vehicle, node)
-    if elevation == nil or elevation > VRCompanion.CAB_CONTROLS_DRIVE_JOYSTICK_MAX_ELEVATION then return record end
-    record.isDrive = true
-    record.node = node
-    record.axisCount = 1
-    record.axes = { { node = node } }
-    record.tiltNode = driveTiltNodeOf(vehicle, node)
-    record.hasDriveAxis = record.tiltNode ~= nil
-    record.forwardIsNegativeY = forward <= 0
-    local target = handTargetOf(vehicle, record)
-    local offset = target ~= nil and distanceBetween(target, node) or nil
-    record.grabNode, record.grabOffset = node, 0
-    if offset ~= nil and offset <= VRCompanion.CAB_CONTROLS_MAX_HANDLE_DISTANCE then
-        record.grabNode, record.grabOffset = target, offset
+    if rotation == nil or rotation == 0 or rotation > VRCompanion.CAB_CONTROLS_DRIVE_JOYSTICK_MAX_ROTATION then
+        return { steeringNode = node, isDrive = false }
     end
+    local elevation = axisDirection(vehicle, node)
+    if elevation == nil then return nil end
+    if elevation > VRCompanion.CAB_CONTROLS_DRIVE_JOYSTICK_MAX_ELEVATION then return { steeringNode = node, isDrive = false } end
+    local tiltNode = scanDashboards(vehicle, SPEED_DIRECTION_VALUE_TYPE, visitSpeedDirection, node)
+    local forwardSign = 1
+    if tiltNode ~= nil then
+        local frame = parentOf(tiltNode)
+        local frameElevation, forward
+        if frame ~= nil then frameElevation, forward = axisDirection(vehicle, frame) end
+        if frameElevation == nil then return nil end
+        forwardSign = forward <= 0 and -1 or 1
+    end
+    local record = {
+        steeringNode = node, isDrive = true, node = node, axisCount = 1, axes = { { node = node } },
+        tiltNode = tiltNode, hasDriveAxis = tiltNode ~= nil, forwardSign = forwardSign,
+    }
+    record.grabNode, record.grabOffset = findGrabPoint(vehicle, record)
     return record
 end
 
@@ -699,12 +757,12 @@ local function driveJoystickOf(vehicle)
     local drivable = vehicle.spec_drivable
     local wheel = type(drivable) == "table" and drivable.steeringWheel or nil
     if type(wheel) ~= "table" or not VRCompanion.nodeExists(wheel.node) then return nil end
-    local record = state.drives[vehicle]
+    local record = state.driveRecords[vehicle]
     if record == nil or record.steeringNode ~= wheel.node then
         record = classifySteeringNode(vehicle, wheel)
-        state.drives[vehicle] = record
+        state.driveRecords[vehicle] = record
     end
-    if record.isDrive then return record end
+    if record ~= nil and record.isDrive then return record end
     return nil
 end
 
@@ -712,21 +770,26 @@ function VRCompanion:findDriveJoystick(vehicle)
     return driveJoystickOf(vehicle)
 end
 
+local function instancePedalProblem(vehicle)
+    for index = 1, #PEDAL_FUNCTIONS do
+        local name = PEDAL_FUNCTIONS[index]
+        local problem = VRCompanion.GameWraps.shapeProblem(vehicle[name], PEDAL_PARAMETERS, PEDAL_DESCRIBE)
+        if problem ~= nil then return "the vehicle's " .. name .. ": " .. problem end
+    end
+    return nil
+end
+
 local function pedalInputProblem(vehicle)
     local problem = pedalWraps:problem()
-    if problem == nil then
+    local checked = state.pedalCheck
+    local accelerate, brake = vehicle[ACCELERATE_FUNCTION], vehicle[BRAKE_FUNCTION]
+    if problem == nil and (checked.vehicle ~= vehicle or checked.accelerate ~= accelerate or checked.brake ~= brake) then
+        checked.vehicle, checked.accelerate, checked.brake = vehicle, accelerate, brake
         pedalWraps:wrapAll()
         problem = pedalWraps:check()
-    end
-    if problem == nil then
-        for index = 1, #PEDAL_FUNCTIONS do
-            local name = PEDAL_FUNCTIONS[index]
-            local instanceProblem = VRCompanion.GameWraps.shapeProblem(vehicle[name], PEDAL_PARAMETERS, PEDAL_DESCRIBE)
-            if instanceProblem ~= nil then
-                problem = "the vehicle's " .. name .. ": " .. instanceProblem
-                pedalWraps:giveUp(problem)
-                break
-            end
+        if problem == nil then
+            problem = instancePedalProblem(vehicle)
+            if problem ~= nil then pedalWraps:giveUp(problem) end
         end
     end
     if problem == nil then return nil end
@@ -737,54 +800,78 @@ local function pedalInputProblem(vehicle)
     return state.pedalProblemText
 end
 
-local function fillDriveEntry(drive, vehicle)
-    local entry = state.driveJoystick
+local function fillDriveEntry(drive)
+    local entry = state.driveEntry
     local steer = entry.axes[1]
     entry.node, entry.pinNode, entry.pinDepth = drive.node, drive.node, 0
     entry.axisCount = 1
     entry.grabNode, entry.grabOffset = drive.grabNode, drive.grabOffset
-    entry.why, entry.drive = nil, true
+    entry.why, entry.noun = nil, DRIVE_JOYSTICK
     entry.tiltNode = drive.tiltNode
-    steer.output, steer.node, steer.rotAxis, steer.why = DriveJoystick, drive.node, TWIST_AXIS, nil
+    steer.output, steer.node, steer.rotAxis, steer.why = DriveSteering, drive.node, TWIST_AXIS, nil
     steer.minRot, steer.maxRot, steer.rangeAssumed = -1, 1, false
-    if drive.hasDriveAxis then
-        local pedals = entry.axes[2]
-        entry.axisCount = 2
-        pedals.output, pedals.node, pedals.rotAxis = DriveJoystick, drive.node, DRIVE_TILT_AXIS
-        pedals.why = pedalInputProblem(vehicle)
-        pedals.rangeAssumed = false
-        if drive.forwardIsNegativeY then
-            pedals.minRot, pedals.maxRot = 1, -1
-        else
-            pedals.minRot, pedals.maxRot = -1, 1
-        end
-    end
     return entry
 end
 
-function DriveJoystick.discover(vehicle)
+DriveSteering.neutralAfterLeaving = true
+DrivePedals.neutralAfterLeaving = true
+
+function DriveSteering.discover(self, vehicle)
     local drive = driveJoystickOf(vehicle)
-    state.drive = drive
-    if drive ~= nil then state.byNode[drive.node] = fillDriveEntry(drive, vehicle) end
+    state.currentDrive = drive
+    if drive ~= nil then state.byNode[drive.node] = fillDriveEntry(drive) end
 end
 
-function DriveJoystick.inputProblem()
+function DriveSteering.claim(self, hand, vehicle)
+    return self:claimSteering(OWNER, hand, vehicle)
+end
+
+function DriveSteering.send(self, held)
+    local value = nil
+    if held.move ~= 0 then value = self:steeringValueForDeflection(held.vehicle, held.move) end
+    held.value = value
+    return self:sendSteering(OWNER, held.vehicle, value)
+end
+
+function DriveSteering.neutral(self, vehicle)
+    self:sendSteering(OWNER, vehicle, 0)
     return nil
 end
 
-local function isDriveAxis(held)
-    return held.rotAxis == DRIVE_TILT_AXIS
+function DriveSteering.release(self, held)
+    self:releaseSteering(OWNER, held.hand)
 end
 
-function DriveJoystick.begin(self, held)
-    held.owner, held.toolIndex, held.axis, held.dashboard = nil, nil, nil, nil
-    held.failures = 0
-    held.atEndStop = false
-    if isDriveAxis(held) then pedalWraps:wrapInstance(held.vehicle, PEDAL_FUNCTIONS) end
+function DriveSteering.isAtEndStop(self, held)
+    return math.abs(held.move) >= 1
 end
 
-function DriveJoystick.problem(slot)
-    return slot.why
+function DriveSteering.name()
+    return "steering"
+end
+
+function DrivePedals.discover(self, vehicle)
+    local drive = state.currentDrive
+    if drive == nil or not drive.hasDriveAxis then return end
+    local entry = state.driveEntry
+    local pedals = entry.axes[2]
+    entry.axisCount = 2
+    pedals.output, pedals.node, pedals.rotAxis = DrivePedals, drive.node, nil
+    pedals.why = pedalInputProblem(vehicle)
+    pedals.minRot, pedals.maxRot, pedals.rangeAssumed = -1, 1, false
+    pedals.forwardSign = drive.forwardSign
+end
+
+function DrivePedals.begin(self, held)
+    Output.begin(self, held)
+    pedalWraps:wrapInstance(held.vehicle, PEDAL_FUNCTIONS)
+end
+
+function DrivePedals.swing(self, held, joystick, world)
+    local dx, dy, dz = offsetFromPivot(joystick.node, joystick.tiltNode, world)
+    if dx == nil then return nil end
+    local flat = math.sqrt(dx * dx + dz * dz)
+    return held.slot.forwardSign * math.atan2(dy, flat), math.sqrt(flat * flat + dy * dy)
 end
 
 local function sendPedal(vehicle, name, value)
@@ -794,7 +881,7 @@ local function sendPedal(vehicle, name, value)
     return ok, failure
 end
 
-local function sendPedals(self, held)
+function DrivePedals.send(self, held)
     local move = held.move
     held.value = move
     local vehicle = held.vehicle
@@ -816,50 +903,29 @@ local function sendPedals(self, held)
     return true
 end
 
-function DriveJoystick.send(self, held)
-    if isDriveAxis(held) then return sendPedals(self, held) end
-    local value = self:steeringValueForDeflection(held.vehicle, held.move)
-    held.value = value
-    return self:sendSteering(STEERING_OWNER, held.vehicle, value)
-end
-
-function DriveJoystick.neutral(vehicle, held)
-    if isDriveAxis(held) then
-        for index = 1, #PEDAL_FUNCTIONS do
-            local name = PEDAL_FUNCTIONS[index]
-            if type(vehicle[name]) == "function" then sendPedal(vehicle, name, 0) end
-        end
-        return nil
+function DrivePedals.neutral(self, vehicle)
+    for index = 1, #PEDAL_FUNCTIONS do
+        local name = PEDAL_FUNCTIONS[index]
+        if type(vehicle[name]) == "function" then sendPedal(vehicle, name, 0) end
     end
-    VRCompanion:sendSteering(STEERING_OWNER, vehicle, 0)
     return nil
 end
 
-function DriveJoystick.release(held)
-    if isDriveAxis(held) then
-        pedalWraps:liftInstance()
-        return
-    end
-    VRCompanion:releaseSteering(STEERING_OWNER, held.hand)
+function DrivePedals.release()
+    pedalWraps:liftInstance()
 end
 
-function DriveJoystick.isAtEndStop(self, held)
-    return not isDriveAxis(held) and math.abs(held.move) >= 1
+function DrivePedals.name()
+    return "drive"
 end
 
-function DriveJoystick.name(held)
-    return isDriveAxis(held) and "drive" or "steering"
-end
-
-function DriveJoystick.load()
+function DrivePedals.wrapAtLoad()
     pedalWraps:wrapAll()
 end
 
-function DriveJoystick.wrapAtLoad()
-    pedalWraps:wrapAll()
-end
+DrivePedals.load = DrivePedals.wrapAtLoad
 
-function DriveJoystick.reset()
+function DrivePedals.reset()
     pedalWraps:reset()
 end
 
@@ -886,7 +952,7 @@ local function groupSlots(vehicle)
     end
 end
 
-local function discoverJoysticks(vehicle)
+local function discoverJoysticks(self, vehicle)
     state.joystickCount = 0
     state.slotCount = 0
     clearTable(state.byNode)
@@ -894,13 +960,13 @@ local function discoverJoysticks(vehicle)
         clearTable(state.grabPoints)
         state.grabPointsFor = vehicle
     end
-    for _, output in ipairs(OUTPUTS) do output.discover(vehicle) end
+    for _, output in ipairs(OUTPUTS) do output.discover(self, vehicle) end
     groupSlots(vehicle)
 end
 
-local function outputsProblem(vehicle)
+local function outputsProblem(self, vehicle)
     for _, output in ipairs(OUTPUTS) do
-        local problem = output.inputProblem(vehicle)
+        local problem = output.inputProblem(self, vehicle)
         if problem ~= nil then return problem end
     end
     return nil
@@ -929,13 +995,13 @@ local function refreshJoysticks(self)
     local vehicle, reason = availability(self)
     if reason ~= nil then
         state.joystickCount = 0
-        state.drive = nil
+        state.currentDrive = nil
         clearTable(state.byNode)
         return vehicle, reason
     end
-    discoverJoysticks(vehicle)
-    if state.joystickCount == 0 and state.drive == nil then return vehicle, NO_JOYSTICKS end
-    return vehicle, outputsProblem(vehicle)
+    discoverJoysticks(self, vehicle)
+    if state.joystickCount == 0 and state.currentDrive == nil then return vehicle, NO_JOYSTICKS end
+    return vehicle, outputsProblem(self, vehicle)
 end
 
 local function locateHand(self, hand)
@@ -952,40 +1018,6 @@ local function distanceTo(joystick, world)
     if not ok or type(x) ~= "number" then return nil end
     local dx, dy, dz = world.x - x, world.y - y, world.z - z
     return math.sqrt(dx * dx + dy * dy + dz * dz)
-end
-
-local function handOffset(joystick, world)
-    local getParent, worldToLocal, getTranslation = engine("getParent"), engine("worldToLocal"), engine("getTranslation")
-    if type(getParent) ~= "function" or type(worldToLocal) ~= "function" or type(getTranslation) ~= "function" then return nil end
-    local okParent, parent = pcall(getParent, joystick.node)
-    if not okParent or parent == nil or parent == 0 then return nil end
-    local okLocal, x, y, z = pcall(worldToLocal, parent, world.x, world.y, world.z)
-    local okPivot, cx, cy, cz = pcall(getTranslation, joystick.node)
-    if not okLocal or not okPivot or type(x) ~= "number" or type(cx) ~= "number" then return nil end
-    return x - cx, y - cy, z - cz
-end
-
-local function driveOffset(joystick, world)
-    local getParent, worldToLocal, getWorldTranslation = engine("getParent"), engine("worldToLocal"), engine("getWorldTranslation")
-    if type(getParent) ~= "function" or type(worldToLocal) ~= "function" or type(getWorldTranslation) ~= "function" then return nil end
-    local okFrame, frame = pcall(getParent, joystick.tiltNode)
-    if not okFrame or frame == nil or frame == 0 then return nil end
-    local okPivot, px, py, pz = pcall(getWorldTranslation, joystick.node)
-    if not okPivot or type(px) ~= "number" then return nil end
-    local okHand, x, y, z = pcall(worldToLocal, frame, world.x, world.y, world.z)
-    local okBase, cx, cy, cz = pcall(worldToLocal, frame, px, py, pz)
-    if not okHand or not okBase or type(x) ~= "number" or type(cx) ~= "number" then return nil end
-    return x - cx, y - cy, z - cz
-end
-
-local function swingAbout(rotAxis, dx, dy, dz)
-    if rotAxis == DRIVE_TILT_AXIS then
-        local flat = math.sqrt(dx * dx + dz * dz)
-        return math.atan2(dy, flat), math.sqrt(flat * flat + dy * dy)
-    end
-    if rotAxis == 1 then return math.atan2(dz, dy), math.sqrt(dy * dy + dz * dz) end
-    if rotAxis == 2 then return math.atan2(-dz, dx), math.sqrt(dx * dx + dz * dz) end
-    return math.atan2(dy, dx), math.sqrt(dx * dx + dy * dy)
 end
 
 local function deflectionFor(self, axis, delta)
@@ -1006,28 +1038,31 @@ local function isHeldByOtherHand(hand, joystick)
 end
 
 local function nounOf(joystick)
-    return joystick ~= nil and joystick.drive and DRIVE_JOYSTICK or CAB_JOYSTICK
+    return joystick ~= nil and joystick.noun or CAB_JOYSTICK
 end
 
 local function driveEntryFound()
-    local drive = state.drive
-    if drive ~= nil and state.byNode[drive.node] == state.driveJoystick then return state.driveJoystick end
+    local drive = state.currentDrive
+    if drive ~= nil and state.byNode[drive.node] == state.driveEntry then return state.driveEntry end
     return nil
+end
+
+local function closerJoystick(joystick, world, hand, reach, best, bestDistance)
+    if hand ~= nil and (joystick.why ~= nil or isHeldByOtherHand(hand, joystick)) then return best, bestDistance end
+    local distance = distanceTo(joystick, world)
+    if distance ~= nil and (reach == nil or distance <= reach) and (bestDistance == nil or distance < bestDistance) then
+        return joystick, distance
+    end
+    return best, bestDistance
 end
 
 local function nearestJoystick(world, hand, reach)
     local best, bestDistance = nil, nil
-    local drive = driveEntryFound()
-    local total = drive ~= nil and state.joystickCount + 1 or state.joystickCount
-    for index = 1, total do
-        local joystick = index <= state.joystickCount and state.joysticks[index] or drive
-        if hand == nil or (joystick.why == nil and not isHeldByOtherHand(hand, joystick)) then
-            local distance = distanceTo(joystick, world)
-            if distance ~= nil and (reach == nil or distance <= reach) and (bestDistance == nil or distance < bestDistance) then
-                best, bestDistance = joystick, distance
-            end
-        end
+    for index = 1, state.joystickCount do
+        best, bestDistance = closerJoystick(state.joysticks[index], world, hand, reach, best, bestDistance)
     end
+    local drive = driveEntryFound()
+    if drive ~= nil then best, bestDistance = closerJoystick(drive, world, hand, reach, best, bestDistance) end
     return best, bestDistance
 end
 
@@ -1048,10 +1083,10 @@ local function pulseOnEndStop(self, hand, entry)
     end
 end
 
-local function clearHold(entry)
+local function clearHold(self, entry)
     for index = 1, entry.axisCount do
         local held = entry.axes[index]
-        held.output.release(held)
+        held.output.release(self, held)
     end
     entry.holding = false
     entry.node = nil
@@ -1060,10 +1095,12 @@ local function clearHold(entry)
     entry.axisCount = 0
 end
 
-local function sendNeutral(vehicle, entry, held)
+local function sendNeutral(self, vehicle, entry, held)
+    local output = held.output
+    if output.neutralAfterLeaving then return output.neutral(self, entry.vehicle, held) end
     if vehicle == nil or entry.vehicle ~= vehicle then return "the vehicle is no longer controlled" end
     if askVehicle(vehicle, "getIsEntered") == false then return "the vehicle is not entered" end
-    return held.output.neutral(vehicle, held)
+    return output.neutral(self, vehicle, held)
 end
 
 local function describeNeutrals(sent, total, firstNotSent)
@@ -1078,23 +1115,23 @@ local function logRelease(hand, noun, reason, outcome)
     print(string.format("[FS25_VR] Cab Controls: %s hand let go of the %s: %s", Grab.HAND_NAMES[hand], noun, text))
 end
 
-local function endHold(hand, vehicle, reason)
+local function endHold(self, hand, vehicle, reason)
     local entry = state.hands[hand]
     if not entry.holding then return end
     local sent, firstNotSent = 0, nil
     for index = 1, entry.axisCount do
-        local notSent = sendNeutral(vehicle, entry, entry.axes[index])
+        local notSent = sendNeutral(self, vehicle, entry, entry.axes[index])
         if notSent == nil then sent = sent + 1 elseif firstNotSent == nil then firstNotSent = notSent end
     end
     logRelease(hand, entry.noun, reason, describeNeutrals(sent, entry.axisCount, firstNotSent))
-    clearHold(entry)
+    clearHold(self, entry)
 end
 
-local function endAllHolds(vehicle, reason)
-    for _, hand in ipairs(HANDS) do endHold(hand, vehicle, reason) end
+local function endAllHolds(self, vehicle, reason)
+    for _, hand in ipairs(HANDS) do endHold(self, hand, vehicle, reason) end
 end
 
-local function endHoldsUnavailable(vehicle, reason)
+local function endHoldsUnavailable(self, vehicle, reason)
     for _, hand in ipairs(HANDS) do
         local entry = state.hands[hand]
         if entry.holding then
@@ -1106,13 +1143,9 @@ local function endHoldsUnavailable(vehicle, reason)
             else
                 text = "Cab Controls became unavailable (" .. reason .. ")"
             end
-            endHold(hand, vehicle, text)
+            endHold(self, hand, vehicle, text)
         end
     end
-end
-
-local function dropAllHoldsWithoutSending()
-    for _, hand in ipairs(HANDS) do clearHold(state.hands[hand]) end
 end
 
 local function reportSqueeze(self, squeeze)
@@ -1147,7 +1180,6 @@ local function beginHold(self, hand, joystick, vehicle, world)
     entry.noun = nounOf(joystick)
     entry.pin = Grab.pin(joystick.pinNode, world)
     entry.axisCount = 0
-    local dx, dy, dz = handOffset(joystick, world)
     for index = 1, joystick.axisCount do
         local slot = joystick.axes[index]
         if slot.why == nil then
@@ -1162,15 +1194,22 @@ local function beginHold(self, hand, joystick, vehicle, world)
             held.reference, held.tilt, held.move, held.value, held.slot = nil, 0, 0, nil, slot
             held.vehicle, held.hand = vehicle, hand
             slot.output.begin(self, held, slot)
-            local ax, ay, az = dx, dy, dz
-            if slot.rotAxis == DRIVE_TILT_AXIS then ax, ay, az = driveOffset(joystick, world) end
-            if ax ~= nil then
-                local angle, radial = swingAbout(slot.rotAxis, ax, ay, az)
-                if radial >= VRCompanion.CAB_CONTROLS_MIN_SWING_RADIUS then held.reference = angle end
-            end
+            local angle, radial = slot.output.swing(self, held, joystick, world)
+            if angle ~= nil and radial >= VRCompanion.CAB_CONTROLS_MIN_SWING_RADIUS then held.reference = angle end
         end
     end
     self:pulseHand(hand, self.CAB_CONTROLS_GRAB_PULSE_MS, self.CAB_CONTROLS_GRAB_PULSE_STRENGTH)
+end
+
+local function claimControls(self, hand, joystick, vehicle)
+    for index = 1, joystick.axisCount do
+        local slot = joystick.axes[index]
+        if slot.why == nil then
+            local claimed, why = slot.output.claim(self, hand, vehicle)
+            if not claimed then return false, why end
+        end
+    end
+    return true
 end
 
 local function tryGrab(self, hand, vehicle)
@@ -1189,8 +1228,8 @@ local function tryGrab(self, hand, vehicle)
         squeeze.joystick, squeeze.holdsWheel = nil, true
     end
     squeeze.taken = squeeze.inUse and squeeze.joystick ~= nil and Grab.reserveGrip(self, hand)
-    if squeeze.taken and squeeze.joystick.drive then
-        local claimed, why = self:claimSteering(STEERING_OWNER, hand, vehicle)
+    if squeeze.taken then
+        local claimed, why = claimControls(self, hand, squeeze.joystick, vehicle)
         if not claimed then squeeze.taken, squeeze.claimWhy = false, why end
     end
     reportSqueeze(self, squeeze)
@@ -1205,12 +1244,12 @@ local function reserveOnHover(self, hand)
     if joystick ~= nil then Grab.reserveGrip(self, hand) end
 end
 
-local function axisProblem(joystick, held)
+local function axisProblem(self, joystick, held)
     if joystick == nil then return "its dashboard is gone", nil end
     for index = 1, joystick.axisCount do
         local slot = joystick.axes[index]
-        if slot.node == held.node and slot.rotAxis == held.rotAxis then
-            local problem = held.output.problem(slot, held)
+        if slot.node == held.node and slot.rotAxis == held.rotAxis and slot.output == held.output then
+            local problem = held.output.problem(self, slot, held)
             if problem ~= nil then return problem, nil end
             return nil, slot
         end
@@ -1218,10 +1257,10 @@ local function axisProblem(joystick, held)
     return "its dashboard is gone", nil
 end
 
-local function heldAxesProblem(entry, joystick)
+local function heldAxesProblem(self, entry, joystick)
     for index = 1, entry.axisCount do
         local held = entry.axes[index]
-        local problem, slot = axisProblem(joystick, held)
+        local problem, slot = axisProblem(self, joystick, held)
         if problem ~= nil then return problem end
         held.slot = slot
     end
@@ -1232,7 +1271,7 @@ local function holdEndReason(self, hand, entry, vehicle)
     if entry.vehicle ~= vehicle then return "the controlled vehicle changed" end
     if not state.grips[hand].tracked then return "the hand lost tracking" end
     if not state.grips[hand].gripDown then return "the grip was let go" end
-    local problem = heldAxesProblem(entry, state.byNode[entry.node])
+    local problem = heldAxesProblem(self, entry, state.byNode[entry.node])
     if problem ~= nil then return problem end
     if not Grab.reserveGrip(self, hand) then return "the Virtual Gamepad took the grip" end
     local world, why = locateHand(self, hand)
@@ -1247,22 +1286,17 @@ local function updateHold(self, hand, vehicle)
     local entry = state.hands[hand]
     local ending, world = holdEndReason(self, hand, entry, vehicle)
     if ending ~= nil then
-        endHold(hand, vehicle, ending)
+        endHold(self, hand, vehicle, ending)
         return false
     end
     local joystick = state.byNode[entry.node]
-    local dx, dy, dz = handOffset(joystick, world)
     for index = 1, entry.axisCount do
         local held = entry.axes[index]
-        local ax, ay, az = dx, dy, dz
-        if held.rotAxis == DRIVE_TILT_AXIS then ax, ay, az = driveOffset(joystick, world) end
-        if ax ~= nil then
-            local angle, radial = swingAbout(held.rotAxis, ax, ay, az)
-            if radial >= self.CAB_CONTROLS_MIN_SWING_RADIUS then
-                if held.reference == nil then held.reference = angle end
-                held.tilt = Grab.wrapAngle(angle - held.reference)
-                held.move = deflectionFor(self, held.slot, held.tilt)
-            end
+        local angle, radial = held.output.swing(self, held, joystick, world)
+        if angle ~= nil and radial >= self.CAB_CONTROLS_MIN_SWING_RADIUS then
+            if held.reference == nil then held.reference = angle end
+            held.tilt = Grab.wrapAngle(angle - held.reference)
+            held.move = deflectionFor(self, held.slot, held.tilt)
         end
         if held.output.send(self, held) then return true end
     end
@@ -1276,14 +1310,14 @@ function VRCompanion:updateCabControls(dt)
     local vehicle, reason = refreshJoysticks(self)
     Grab.reportAvailability("Cab Controls", state, reason)
     if reason ~= nil then
-        endHoldsUnavailable(self:getControlledVehicle(), reason)
+        endHoldsUnavailable(self, self:getControlledVehicle(), reason)
         return
     end
     for _, hand in ipairs(HANDS) do
         local entry = state.hands[hand]
         if entry.holding then
             if updateHold(self, hand, vehicle) then
-                dropAllHoldsWithoutSending()
+                endHold(self, hand, vehicle, "the game stopped taking its input")
                 return
             end
         elseif grips[hand].pressed then
@@ -1453,23 +1487,21 @@ local function describeJoystick(index, joystick)
     return text
 end
 
-function DriveJoystick.diagnostic()
-    local drive = state.drive
+function DriveSteering.diagnostic()
+    local drive = state.currentDrive
     if drive == nil then return nil end
     local text = string.format("Drive Joystick: %s (node %s), axes: %s, grab point %s, %.2f m from the pivot", nodeName(drive.node),
         tostring(drive.node), drive.hasDriveAxis and "steering, drive" or "steering", nodeName(drive.grabNode), drive.grabOffset)
-    local pedals = state.driveJoystick.axes[2]
+    local pedals = state.driveEntry.axes[2]
     if drive.hasDriveAxis and pedals.why ~= nil then text = text .. " (drive not usable: " .. pedals.why .. ")" end
     return text
 end
 
-local function describeHold(entry)
+local function describeHold(self, entry)
     local parts = {}
     for index = 1, entry.axisCount do
         local held = entry.axes[index]
-        local tilt = held.tilt
-        if held.rotAxis == DRIVE_TILT_AXIS and held.slot ~= nil and held.slot.maxRot < held.slot.minRot then tilt = 0 - tilt end
-        table.insert(parts, string.format("%s tilt %.1f deg, sent %.2f", held.output.name(held), math.deg(tilt),
+        table.insert(parts, string.format("%s tilt %.1f deg, sent %.2f", held.output.name(self, held), math.deg(held.tilt),
             held.value or 0))
     end
     return table.concat(parts, "; ")
@@ -1496,7 +1528,7 @@ local function describeHand(self, hand)
     if entry.holding and entry.axisCount > 0 then
         local joystick = state.byNode[entry.node]
         sentText = string.format(" %s (%s)", joystick ~= nil and nodeName(joystick.node) or tostring(entry.node),
-            describeHold(entry))
+            describeHold(self, entry))
     end
     local ended = state.lastEnd[hand] ~= nil and (", last hold ended: " .. state.lastEnd[hand]) or ""
     return string.format("%s hand: %s, grip %.2f, %s%s%s", Grab.HAND_LABELS[hand], where, pose.grip or 0, holding, sentText, ended)
@@ -1546,15 +1578,15 @@ local function diagnosticFields(self)
     local vehicle = self:getControlledVehicle()
     local count = 0
     if vehicle ~= nil then
-        discoverJoysticks(vehicle)
+        discoverJoysticks(self, vehicle)
         count = state.joystickCount
     else
         state.joystickCount = 0
-        state.drive = nil
+        state.currentDrive = nil
         clearTable(state.byNode)
     end
     local _, reason = availability(self)
-    if reason == nil and count == 0 and state.drive == nil then reason = NO_JOYSTICKS end
+    if reason == nil and count == 0 and state.currentDrive == nil then reason = NO_JOYSTICKS end
     local fields = {
         string.format("Cab Controls: %s", self.cabControlsEnabled == true and "on" or "off"),
         reason == nil and "available: yes" or ("available: no (" .. reason .. ")"),
@@ -1566,7 +1598,7 @@ local function diagnosticFields(self)
         local joystick = state.joysticks[index]
         table.insert(fields, describeJoystick(index, joystick))
         for axisIndex = 1, joystick.axisCount do
-            table.insert(fields, "  " .. joystick.axes[axisIndex].output.describe(vehicle, joystick.axes[axisIndex]))
+            table.insert(fields, "  " .. joystick.axes[axisIndex].output.describe(self, vehicle, joystick.axes[axisIndex]))
         end
     end
     table.insert(fields, describeHand(self, 0))
@@ -1574,7 +1606,7 @@ local function diagnosticFields(self)
     table.insert(fields, describeChoice(self, 0, reason))
     table.insert(fields, describeChoice(self, 1, reason))
     for _, output in ipairs(OUTPUTS) do
-        local field = output.diagnostic()
+        local field = output.diagnostic(self)
         if field ~= nil then table.insert(fields, field) end
     end
     return fields
@@ -1592,16 +1624,16 @@ function VRCompanion:consoleCommandCabControlsDiagnostics()
 end
 
 function VRCompanion:loadCabControls()
-    for _, output in ipairs(OUTPUTS) do output.load() end
+    for _, output in ipairs(OUTPUTS) do output.load(self) end
 end
 
 function VRCompanion:resetCabControls()
-    endAllHolds(self:getControlledVehicle(), "the map was unloaded")
-    for _, output in ipairs(OUTPUTS) do output.reset() end
+    endAllHolds(self, self:getControlledVehicle(), "the map was unloaded")
+    for _, output in ipairs(OUTPUTS) do output.reset(self) end
     state = newState()
 end
 
-for _, output in ipairs(OUTPUTS) do output.wrapAtLoad() end
+for _, output in ipairs(OUTPUTS) do output.wrapAtLoad(VRCompanion) end
 
 VRCompanion:registerSubsystem("cabControls", {
     mapLoad = function(self) self:loadCabControls() end,

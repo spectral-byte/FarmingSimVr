@@ -21,7 +21,7 @@ std::vector<Ending> Endings() {
         { "a menu opens", "g_gui.visible = true", "g_gui.visible = false" },
         { "a hired helper starts driving", "StubSteer.setHelper(cab.vehicle, true)", "StubSteer.setHelper(cab.vehicle, false)" },
         { "Cab Controls are switched off", "runCommand('vrCabControls', 'off')", "runCommand('vrCabControls', 'on')" },
-        { "the player gets out", "g_currentMission.controlledVehicle = nil", "g_currentMission.controlledVehicle = cab.vehicle", false },
+        { "the player gets out", "g_currentMission.controlledVehicle = nil", "g_currentMission.controlledVehicle = cab.vehicle" },
     };
 }
 
@@ -78,6 +78,27 @@ TEST_F(CompanionModTest, TiltingTheDriveJoystickForwardSendsTheAcceleratorAndBac
     ClearPedalCalls(L);
     CAB_FRAMES(3);
     EXPECT_EQ(PedalCalls(L), 0) << "back inside the deadzone nothing is sent";
+}
+
+TEST_F(CompanionModTest, TheHandMovingTowardTheFrontOfTheVehicleAcceleratesWhateverRestRotationLiesBetweenTheSpeedNodeAndTheSteeringNode) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartDriveJoystickMod(L, bridge, "restTurnDegrees = 180"));
+    SetGameTime(10000);
+
+    CAB_GRAB(kLeft, DriveHandAt(L, 0.0));
+    ASSERT_TRUE(Holds(L, kLeft));
+    CAB_MOVE_HAND_TO(kLeft, DriveHandAt(L, 0.0, -11.0));
+    ClearPedalCalls(L);
+    CAB_FRAMES(3);
+    EXPECT_NEAR(LastPedalValue(L, "accelerate"), 0.5, 1e-4) << "the hand moved toward the front";
+    EXPECT_EQ(PedalCallsNamed(L, "brake"), 0);
+
+    CAB_MOVE_HAND_TO(kLeft, DriveHandAt(L, 0.0, 11.0));
+    ClearPedalCalls(L);
+    CAB_FRAMES(3);
+    EXPECT_NEAR(LastPedalValue(L, "brake"), 0.5, 1e-4) << "the hand moved toward the back";
+    EXPECT_EQ(PedalCallsNamed(L, "accelerate"), 0);
 }
 
 TEST_F(CompanionModTest, WhileTheDriveJoystickIsHeldThePedalIsSentEveryUpdateAlongsideSteeringFromSideTilt) {

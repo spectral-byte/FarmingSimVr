@@ -49,8 +49,10 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
                            a left-arm hand target 0.43 m from its pivot and a `speedDir` dashboard on its parent, with
                            variants for no `speedDir` dashboard, a vertical axis and another rotation, no hand target, no
                            loader stick, a turned seat, a hired helper, cruise control on (`cruiseOn`, with a spy on
-                           `setCruiseControlState` in StubDrive.cruiseCalls that tells the game's own call from another)
-                           and a normal Steering Wheel, and
+                           `setCruiseControlState` in StubDrive.cruiseCalls that tells the game's own call from another: the stub's game rule passes `true` as the second argument, which is the game's `noEventSend` parameter used as a marker; the game's `updateVehiclePhysics` passes one argument and the mod never calls the setter),
+                           a rest rotation between the speed node and the steering node (`restTurnDegrees`), a vehicle without a
+                           `rootNode` yet (`noRootNode`), a normal Steering Wheel (`normalWheel`), a rim for Wheel Grab to
+                           measure (`bounds`) and `hands`, passed on to `StubCyl.skidSteerCab`, and
                            StubDrive.handAt(degrees, forwardDegrees), the grab point swung about the steering axis and tilted
                            forward (toward the node's -Y, the vehicle's front) (run after steering_vehicle and
                            cylindered_skid_steer; ADR-0061)
@@ -911,7 +913,7 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
     equip like setSteeringInput), which record { pedal = "accelerate" or "brake", value } in StubSteer.pedalCalls and store the
     clamped value like the game; StubSteer.pedalsRaise = true makes both raise. Each StubSteer.step tick reads axisAccelerate
     minus axisBrake into spec.axisForward, clears both pedals like Drivable:onUpdate, and, for a vehicle with a
-    spec_drivable.cruiseControl that is on and a non-zero axisForward, calls vehicle:setCruiseControlState(0, true) as
+    spec_drivable.cruiseControl that is on and a non-zero axisForward, calls vehicle:setCruiseControlState(0, true), the `true` being a marker for the spy of drive_joystick_vehicle and not an argument the game passes there, as
     the game does in updateVehiclePhysics.
   StubSteer.keyboard / gamepad / wheelPeripheral (vehicle, value)  another device steering: the call it makes (by the
     variant's entry point); StubSteer.send(vehicle, value, isAnalog, category) is the general form.

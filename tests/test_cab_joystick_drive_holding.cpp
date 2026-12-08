@@ -33,7 +33,7 @@ std::vector<Situation> Situations() {
         { "the camera becomes a passenger camera", "StubSteer.changeCamera(cab.vehicle, { isInside = true, isPassengerCamera = true })",
           "StubSteer.changeCamera(cab.vehicle, cab.cam)" },
         { "a hired helper starts driving", "StubSteer.setHelper(cab.vehicle, true)", "StubSteer.setHelper(cab.vehicle, false)" },
-        { "the player gets out", "g_currentMission.controlledVehicle = nil", "g_currentMission.controlledVehicle = cab.vehicle", false },
+        { "the player gets out", "g_currentMission.controlledVehicle = nil", "g_currentMission.controlledVehicle = cab.vehicle" },
         { "Cab Controls are switched off", "runCommand('vrCabControls', 'off')", "runCommand('vrCabControls', 'on')" },
         { "Motion Controllers are switched off", "runCommand('vrMotionControllers', 'off')", "runCommand('vrMotionControllers', 'on')" },
     };
@@ -289,4 +289,49 @@ TEST_F(CompanionModTest, VrCabControlsDiagnosticsNamesTheDriveJoystickAHandCould
     EXPECT_TRUE(Contains(reply, "holding joystickLeft (steering tilt 11.0 deg, sent -0.50; drive tilt ")) << reply;
     EXPECT_TRUE(Contains(reply, " deg, sent 0.00)")) << reply;
     EXPECT_TRUE(Contains(reply, "Left hand would take: nothing (it holds a Drive Joystick)")) << reply;
+}
+
+TEST_F(CompanionModTest, ADriveJoysticksSteeringGivingUpEndsOnlyItsOwnHoldAndTheLoadersCabJoystickStaysHeldAndKeepsMoving) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartDriveJoystickMod(L, bridge));
+    SetGameTime(10000);
+
+    CAB_GRAB(kLeft, DriveHandAt(L, 0.0));
+    CAB_GRAB(kRight, PivotOf(L, "handTarget"));
+    CAB_MOVE_HAND_TO(kLeft, DriveHandAt(L, 11.0));
+    CAB_MOVE_HAND_TO(kRight, HandTargetSwungAboutX(L, 10.0));
+    CAB_FRAMES(3);
+    ASSERT_TRUE(Holds(L, kLeft));
+    ASSERT_TRUE(Holds(L, kRight));
+
+    ASSERT_EQ(RunLuauChunk(L, "StubSteer.failNextWheelCalls(1000)", "=breakSteering"), 0);
+    CAB_FRAMES(5);
+
+    EXPECT_FALSE(Holds(L, kLeft)) << "the Drive Joystick's hold ended";
+    EXPECT_TRUE(Holds(L, kRight)) << "the loader's Cab Joystick was not dropped with it";
+    EXPECT_NEAR(LastValueTo(L, "cab.vehicle", kArm), 0.4444, 0.02) << "and its arm went on moving";
+}
+
+TEST_F(CompanionModTest, TheMovingToolInputGivingUpSendsASteeringZeroForTheDriveJoystickAHandStillHolds) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartDriveJoystickMod(L, bridge));
+    SetGameTime(10000);
+
+    CAB_GRAB(kLeft, DriveHandAt(L, 0.0));
+    CAB_GRAB(kRight, PivotOf(L, "handTarget"));
+    CAB_MOVE_HAND_TO(kLeft, DriveHandAt(L, 11.0));
+    CAB_MOVE_HAND_TO(kRight, HandTargetSwungAboutX(L, 10.0));
+    CAB_FRAMES(3);
+    ASSERT_TRUE(Holds(L, kLeft));
+    ASSERT_TRUE(Holds(L, kRight));
+    ASSERT_NEAR(LastSteering(L), -0.5, 1e-4);
+
+    ASSERT_EQ(RunLuauChunk(L, "StubCyl.failNextCalls(1000)", "=breakTheArm"), 0);
+    CAB_FRAMES(8);
+
+    EXPECT_FALSE(Holds(L, kRight));
+    EXPECT_FALSE(Holds(L, kLeft));
+    EXPECT_EQ(LastSteering(L), 0.0) << "the left hand's steering was not left at its last value";
 }
