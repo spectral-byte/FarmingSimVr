@@ -225,7 +225,7 @@ This record holds the non-obvious decisions behind the Motion Controllers as the
                                                    end points relative to the head (called by placeAndBindEyes), and the
                                                    Hover Label above its end point when state.ray.label is set
       VRCompanion.pointerLabelSources[targetKind] = function(self) -> string | nil   a target's label (see Hover Label)
-      VRCompanion.pointerLabelsEnabled             the gate for every label (default true)
+      VRCompanion.pointerLabelsEnabled             the gate for every label, saved by `vrPointerLabels <on|off>` (default true)
 
     Haptics (VRBridge.pulseHaptic(hand, durationMs, strength) -> boolean)
       VRCompanion:pulseHand(hand, durationMs, strength) -> boolean   one hand; false when off or the runtime refuses
@@ -377,17 +377,31 @@ This record holds the non-obvious decisions behind the Motion Controllers as the
   clears ray.visible (the top of updatePointerRay, clearHands, the missing-bridge exit), so a label never outlives its ray.
   A target supplies its text through ONE registry, filled by the target's own file (all load after VRCompanionMotionControllers.lua):
     VRCompanion.pointerLabelSources[targetKind] = function(self) return string | nil end
-  with targetKind one of "animatedObject" and "clickPoint" (filled), "couplingPoint", "objectGrab" (no source yet: the ray is drawn with
+  with targetKind one of "animatedObject", "couplingPoint" and "clickPoint" (filled), "objectGrab" (no source yet: the ray is drawn with
   no text). The source runs once per update, only for the target that won, and may return nil (no label). A raising source is
   caught and gives no label. updatePointerRay clamps the string (POINTER_LABEL_MAX_LENGTH characters, utf8Substr) and caches the
   clamped result by the source string, so a source that returns the same stored string each update costs nothing; a source that builds
   a new string each update allocates, so it must cache its own string by (target, state).
   The one gate for the setting is VRCompanion.pointerLabelsEnabled (default DEFAULT_POINTER_LABELS_ENABLED = true, tested as
   ~= false in updatePointerRay): off leaves ray.label nil and the ray as it was.
+  The setting is `vrSettings.pointerLabels` in settings.xml, set by the console command `vrPointerLabels [on|off]` (no argument or
+  status reports it; anything else prints the usage and changes nothing) with the confirmation text `vrPointerLabels_set`. A key
+  absent or unreadable keeps the default, on. drawPointerLabel checks the gate as well, so off draws no text from the very next
+  rendered frame, while on brings the label back with the next update (updatePointerRay only fills ray.label while the gate is on, so
+  an off setting costs no source calls). vrPointerDiagnostics shows it as "Pointer Labels: on|off" after "pointer controlled by".
   Animated Objects: the source is the selected object's controls.posActionText or negActionText (the game stores the resolved text
   in *ActionText; the XML attributes are #posText / #negText). Which one is the game's own rule for the prompt
   (AnimatedObjectActivatable:updateActionEventTexts): posActionText when (direction == 0 and time == 0) or direction < 0, else
   negActionText, i.e. what onAnimationInputToggle does with the next pull, also while the object moves.
+  Coupling Points (spectral-byte/FarmingSimVr-issues#272): the source is filled by VRCompanionManualAttach.lua for "couplingPoint".
+  The text is Manual Attach's own getActionEventInfo(...).text for the attachment of the selected kind (joint, PTO or hoses),
+  verbatim: it is the string the Pointer Ray's selection already got from isPointable for every hitch in reach each update, kept on
+  the hitch (hitchText, ptoText, hosesText), so the label adds no call to Manual Attach and never asks for a fresh info table.
+  Manual Attach's hose text is "Hold to attach hoses" / "Hold to detach hoses", and the label says exactly that though a pull is
+  one trigger pull: the player reads the same words as on Manual Attach's own prompt. The label is "<text>: <Implement name>"
+  (hitch.implement or hitch.attachable, getName under pcall). The composed string is cached by (text, Implement), so it is rebuilt
+  only when the selected Coupling Point's Implement changes or Manual Attach's text for it changes (after an attach, connect or
+  disconnect); the 28 character clamp then cuts the end of a long name (the hoses text alone takes 22).
   Click Points (spectral-byte/FarmingSimVr-issues#273): the source is state.selected.interactiveController:getActionText(), the text
   Interactive Control itself puts in the input help for that Click Point (InteractiveControl.lua calls it with no argument, so an
   actor's forced action text comes first, then posText / negText by the controller's state). Interactive Control returns stored

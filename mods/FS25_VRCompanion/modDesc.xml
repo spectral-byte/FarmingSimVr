@@ -132,6 +132,10 @@ CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), modified: scaled, rigg
             <en>VR Object Grab: %s (Saved)</en>
             <de>VR-Objektgreifen: %s (Gespeichert)</de>
         </text>
+        <text name="vrPointerLabels_set">
+            <en>VR Pointer Labels: %s (Saved)</en>
+            <de>VR-Zeigerbeschriftung: %s (Gespeichert)</de>
+        </text>
         <text name="vrWheelGrab_set">
             <en>VR Wheel Grab: %s (Saved)</en>
             <de>VR-Lenkradgreifen: %s (Gespeichert)</de>

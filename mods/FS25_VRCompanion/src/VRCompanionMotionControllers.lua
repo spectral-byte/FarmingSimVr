@@ -698,7 +698,7 @@ end
 local function drawPointerLabel(self, localToWorldFn, listener, ex, ey, ez)
     local ray, inHead = state.ray, state.rayInHead
     local label = ray.label
-    if label == nil or inHead.ez > 0 then return end
+    if label == nil or inHead.ez > 0 or self.pointerLabelsEnabled == false then return end
     local render = textNative("renderText3D")
     if render == nil then return end
     local okH, hx, _, hz = pcall(localToWorldFn, listener, 0, 0, 0)
@@ -789,6 +789,7 @@ function VRCompanion:saveMotionControllerSettings(xmlFile, xml)
         xml.setBool(xmlFile, SETTING_KEY_ENABLED, self.motionControllersEnabled ~= false)
     end
     self:savePointerConeSetting(xmlFile, xml)
+    self:savePointerLabelsSetting(xmlFile, xml)
 end
 
 function VRCompanion:loadMotionControllerSettings(xmlFile, xml)
@@ -804,6 +805,7 @@ function VRCompanion:loadMotionControllerSettings(xmlFile, xml)
         self.motionControllersEnabled = loaded
     end
     self:loadPointerConeSetting(xmlFile, xml)
+    self:loadPointerLabelsSetting(xmlFile, xml)
 end
 
 local SETTING_KEY_CONE = "vrSettings.pointerConeDegrees"
@@ -841,6 +843,50 @@ function VRCompanion:consoleCommandSetPointerCone(arg)
     self:saveConfiguration()
     print(string.format("[FS25_VR] Pointer Ray cone set to: %s degrees", tostring(degrees)))
     return string.format("Pointer Ray cone set to: %s degrees (Saved)", tostring(degrees))
+end
+
+local SETTING_KEY_POINTER_LABELS = "vrSettings.pointerLabels"
+
+function VRCompanion:savePointerLabelsSetting(xmlFile, xml)
+    if type(xml.setBool) == "function" then
+        xml.setBool(xmlFile, SETTING_KEY_POINTER_LABELS, self.pointerLabelsEnabled ~= false)
+    end
+end
+
+function VRCompanion:loadPointerLabelsSetting(xmlFile, xml)
+    local loaded = nil
+    if type(xml.getBool) == "function" then
+        loaded = xml.getBool(xmlFile, SETTING_KEY_POINTER_LABELS)
+    end
+    if loaded == nil and type(xml.getString) == "function" then
+        local str = xml.getString(xmlFile, SETTING_KEY_POINTER_LABELS)
+        if str ~= nil then loaded = VRCompanion.parseOnOffArgument(str) end
+    end
+    if loaded ~= nil then
+        self.pointerLabelsEnabled = loaded
+    end
+end
+
+function VRCompanion:consoleCommandSetPointerLabels(arg)
+    local enabled = VRCompanion.parseOnOffArgument(arg)
+    if arg == nil or arg == "" or string.lower(tostring(arg)) == "status" then
+        return string.format("Pointer Labels are %s. Usage: vrPointerLabels <on|off> (saved)",
+            self.pointerLabelsEnabled ~= false and "on" or "off")
+    end
+    if enabled == nil then
+        return "Usage: vrPointerLabels <on|off>"
+    end
+    self.pointerLabelsEnabled = enabled
+    self:saveConfiguration()
+    local mission = g_currentMission or _G.g_currentMission
+    if mission ~= nil and type(mission.showBlinkingWarning) == "function" then
+        pcall(function()
+            mission:showBlinkingWarning(VRCompanion.formatLocalisedText("vrPointerLabels_set", "VR Pointer Labels: %s (Saved)",
+                VRCompanion.onOffText(enabled)), 2500)
+        end)
+    end
+    print(string.format("[FS25_VR] Pointer Labels set to: %s", enabled and "on" or "off"))
+    return string.format("Pointer Labels set to: %s (Saved)", enabled and "on" or "off")
 end
 
 function VRCompanion:consoleCommandSetMotionControllers(arg)
@@ -911,10 +957,11 @@ function VRCompanion:getPointerDiagnostics()
     virtualHandsText = virtualHandsText .. " | " .. self:getManualAttachDiagnostics()
     local pointer = state.pointerHand
     local trigger = pointer ~= nil and state.hands[pointer].trigger or 0
-    return string.format("Pointer Ray: %s | Pointer Hand: %s | trigger: %.2f | pointer controlled by: %s | %s | Left hand: %s | Right hand: %s%s",
+    return string.format("Pointer Ray: %s | Pointer Hand: %s | trigger: %.2f | pointer controlled by: %s | Pointer Labels: %s | %s | Left hand: %s | Right hand: %s%s",
         tostring(state.rayReason or "not updated yet"),
         pointer == 0 and "left" or pointer == 1 and "right" or "none", trigger,
-        self:getPointerOwner(), icText, describeHandPoses(self, 0), describeHandPoses(self, 1), virtualHandsText)
+        self:getPointerOwner(), self.pointerLabelsEnabled ~= false and "on" or "off", icText,
+        describeHandPoses(self, 0), describeHandPoses(self, 1), virtualHandsText)
 end
 
 function VRCompanion:consoleCommandPointerDiagnostics()
@@ -934,6 +981,7 @@ VRCompanion:registerSubsystem("motionControllers", {
     resetSettings = function(self)
         self.motionControllersEnabled = self.DEFAULT_MOTION_CONTROLLERS_ENABLED
         self.pointerConeDegrees = self.DEFAULT_POINTER_CONE_DEGREES
+        self.pointerLabelsEnabled = self.DEFAULT_POINTER_LABELS_ENABLED
     end,
     mapUnload = function(self) self:resetMotionControllers() end,
     consoleCommands = {
@@ -941,5 +989,6 @@ VRCompanion:registerSubsystem("motionControllers", {
         { name = "vrMotionControllers", description = "Turn Motion Controller input on or off (saved; the Injector's session is untouched): vrMotionControllers [on|off]", method = "consoleCommandSetMotionControllers" },
         { name = "vrMotionControllerStatus", description = "Report each Motion Controller's tracked and in-use state and the Pointer Hand: vrMotionControllerStatus", method = "consoleCommandMotionControllerStatus" },
         { name = "vrPointerCone", description = "How wide (degrees) the cone around the Pointer Ray is inside which the nearest Click Point or Manual Attach Coupling Point is selected (saved): vrPointerCone [degrees]", method = "consoleCommandSetPointerCone" },
+        { name = "vrPointerLabels", description = "Turn the Hover Label drawn above the Pointer Ray's end on or off (saved): vrPointerLabels [on|off]", method = "consoleCommandSetPointerLabels" },
     },
 })

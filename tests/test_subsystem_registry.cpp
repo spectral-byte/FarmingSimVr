@@ -370,7 +370,7 @@ TEST_F(SubsystemRegistryTest, EveryConsoleCommandTheModAddsExistsAfterMapLoadAnd
             -- the subsystems
             "vrDesktopMirror", "vrFovOverscan", "vrMenuDistance", "vrMouseConfinement", "vrPerfTrace", "vrSeatOffset",
             "vrFishCatch", "vrDialogDiagnostics", "vrDialogDepth", "vrDualPassPhysicsPause", "vrEyePairTrace",
-            "vrMotionControllers", "vrMotionControllerStatus", "vrPointerCone", "vrPointerDiagnostics",
+            "vrMotionControllers", "vrMotionControllerStatus", "vrPointerCone", "vrPointerLabels", "vrPointerDiagnostics",
             "vrVirtualHandsGeometry", "vrVirtualHandsDiagnostics", "vrVirtualHandsTrace", "vrVirtualGamepad",
             "vrHandTools", "vrHandToolsDiagnostics", "vrHandToolOffset", "vrToolHand", "vrChainsawReach",
             "vrObjectGrab", "vrObjectGrabDiagnostics", "vrWheelGrab", "vrWheelGrabDiagnostics",
