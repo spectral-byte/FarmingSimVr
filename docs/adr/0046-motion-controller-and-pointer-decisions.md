@@ -388,6 +388,15 @@ This record holds the non-obvious decisions behind the Motion Controllers as the
   in *ActionText; the XML attributes are #posText / #negText). Which one is the game's own rule for the prompt
   (AnimatedObjectActivatable:updateActionEventTexts): posActionText when (direction == 0 and time == 0) or direction < 0, else
   negActionText, i.e. what onAnimationInputToggle does with the next pull, also while the object moves.
+  Coupling Points (spectral-byte/FarmingSimVr-issues#272): the source is filled by VRCompanionManualAttach.lua for "couplingPoint".
+  The text is Manual Attach's own getActionEventInfo(...).text for the attachment of the selected kind (joint, PTO or hoses),
+  verbatim: it is the string the Pointer Ray's selection already got from isPointable for every hitch in reach each update, kept on
+  the hitch (hitchText, ptoText, hosesText), so the label adds no call to Manual Attach and never asks for a fresh info table.
+  Manual Attach's hose text is "Hold to attach hoses" / "Hold to detach hoses", and the label says exactly that though a pull is
+  one trigger pull: the player reads the same words as on Manual Attach's own prompt. The label is "<text>: <Implement name>"
+  (hitch.implement or hitch.attachable, getName under pcall). The composed string is cached by (text, Implement), so it is rebuilt
+  only when the selected Coupling Point's Implement changes or Manual Attach's text for it changes (after an attach, connect or
+  disconnect); the 28 character clamp then cuts the end of a long name (the hoses text alone takes 22).
   ```
 
 - **`drawPointerLabel`**: Drawn by `placePointerRayForRender`, beside the line and the dot, so it is placed for every rendered frame from the update's head-relative end point (the same carrying as the line: both eyes, both stereo modes, frames with no update); `VRCompanion:draw` is too late and one eye stale (see `placePointerRayForRender`). Skipped when there is no label, when the head-relative end point is behind the head (`inHead.ez > 0`, forward is -Z of the listener), and when `renderText3D` does not exist (the engine has the call and the game's own debug text uses it, but scriptBinding.xml does not list it, so it is looked up per call and nothing breaks without it). Every `setText*` native is looked up and skipped on its own.
