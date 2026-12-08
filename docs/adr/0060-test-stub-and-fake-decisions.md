@@ -40,10 +40,15 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
                            for `bounds`, the engine's bounding-sphere, shape-class and child functions that Wheel Grab's rim
                            measurement reads (ADR-0049)
     cylindered_vehicle     a vehicle with moving tools and joystick dashboards (StubCyl): the game's Cylindered.actionEventInput that
-                           records every call, the dashboards that tilt the joystick nodes and a tractor with a front loader (ADR-0061)
+                           records every call, the dashboards that tilt the joystick nodes and a tractor with a front loader
+                           (ADR-0061); a DashboardValueType class, made once, whose instance each equipped vehicle owns for
+                           `cylindered.movingTool` (setValue stores a closure in getSourceValue, as the game's does) and that
+                           the movingTool dashboards read their value through, so that a wrap of the class or of the instance
+                           is seen
     cylindered_skid_steer  a skid steer with moving tools of its own, an empty attacher joint named by its joystick dashboards
                            and a joystick whose hand target sits 0.43 m from its pivot, for StubCyl (run after
-                           cylindered_vehicle; ADR-0061)
+                           cylindered_vehicle; ADR-0061), with `rangeDegrees` for the range the loader stick's dashboards
+                           are drawn over (15 by default)
     drive_joystick_vehicle a skid steer whose steering node is a Drive Joystick (StubDrive.cab): the skid steer of
                            cylindered_skid_steer with the Drivable steering node turned 10 degrees about a horizontal axis,
                            a left-arm hand target 0.43 m from its pivot and a `speedDir` dashboard on its parent, with
@@ -52,7 +57,14 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
                            `setCruiseControlState` in StubDrive.cruiseCalls that tells the game's own call from another: the stub's game rule passes `true` as the second argument, which is the game's `noEventSend` parameter used as a marker; the game's `updateVehiclePhysics` passes one argument and the mod never calls the setter),
                            a rest rotation between the speed node and the steering node (`restTurnDegrees`), a vehicle without a
                            `rootNode` yet (`noRootNode`), a normal Steering Wheel (`normalWheel`), a rim for Wheel Grab to
-                           measure (`bounds`) and `hands`, passed on to `StubCyl.skidSteerCab`, and
+                           measure (`bounds`), the range the `speedDir` dashboard is drawn over (`driveRangeDegrees`, as a
+                           vector `0 0 r` to `0 0 -r` in radians; none by default, so the shared full deflection applies), a
+                           motor (`directionMode` 1 automatic or 2 manual, with `direction`, `speed`, `getDirectionChangeMode`,
+                           `getIsManualDirectionChangeActive` and `getLastSpeed`, and a `MotorGearShiftEvent` that records
+                           every direction change event in StubDrive.directionEvents and applies it to
+                           `spec_motorized.motor.currentDirection` on the next StubDrive.tick; `directionEventsLost` never
+                           applies them, `noEventClass` leaves the class out, StubDrive.eventsRaise makes it raise) and
+                           `hands`, passed on to `StubCyl.skidSteerCab`, and
                            StubDrive.handAt(degrees, forwardDegrees), the grab point swung about the steering axis and tilted
                            forward (toward the node's -Y, the vehicle's front) (run after steering_vehicle and
                            cylindered_skid_steer; ADR-0061)

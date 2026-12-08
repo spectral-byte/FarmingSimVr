@@ -151,3 +151,20 @@ TEST_F(CompanionModTest, TheUpdatesWhileADriveJoystickIsHeldAndDrivingAllocateNo
         << "the pedal wrap allocated while the Drive Joystick was held";
     ASSERT_TRUE(Holds(L, kLeft));
 }
+
+TEST_F(CompanionModTest, TheUpdatesWhileADriveJoystickBrakesToAStopBeforeSelectingAnotherDirectionAllocateNothingPerUpdate) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartDriveJoystickMod(L, bridge, "directionMode = 2, speed = 5"));
+    SetGameTime(10000);
+
+    CAB_GRAB(kLeft, DriveHandAt(L, 0.0));
+    CAB_MOVE_HAND_TO(kLeft, DriveHandAt(L, 0.0, -11.0));
+    CAB_FRAMES(3);
+    ASSERT_TRUE(Holds(L, kLeft));
+    ASSERT_EQ(RunLuauChunk(L, "StubCyl.recording = false\nStubSteer.recording = false", "=stopRecording"), 0);
+
+    EXPECT_LE(BytesAllocatedPerUpdates(L, "VRCompanion:updateCabControls(16.6)"), kSlackBytes)
+        << "Cab Controls allocated while braking before reverse, over " << kUpdates << " updates";
+    ASSERT_TRUE(Holds(L, kLeft));
+}

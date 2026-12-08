@@ -1,7 +1,7 @@
 #pragma once
 
 #ifndef CAB_JOYSTICK_PRE_FRAME_EXTRA_LUA
-#define CAB_JOYSTICK_PRE_FRAME_EXTRA_LUA "if StubSteer then StubSteer.tick(16.667) end"
+#define CAB_JOYSTICK_PRE_FRAME_EXTRA_LUA "if StubSteer then StubSteer.tick(16.667) end if StubDrive and StubDrive.tick then StubDrive.tick() end"
 #endif
 
 #include "cab_joystick_test_support.h"
@@ -63,6 +63,18 @@ inline void ClearPedalCalls(lua_State* L) { EXPECT_EQ(RunLuauChunk(L, "StubSteer
 inline double CruiseState(lua_State* L) { return Number(L, "cab.vehicle.spec_drivable.cruiseControl.state"); }
 
 inline int CruiseCallsByAnyoneButTheGame(lua_State* L) { return static_cast<int>(Number(L, "StubDrive.cruiseCallsByAnyoneButTheGame()")); }
+
+inline int DirectionEvents(lua_State* L, const std::string& shiftType) {
+    return static_cast<int>(Number(L, "StubDrive.eventsOfType('" + shiftType + "')"));
+}
+
+inline int AllDirectionEvents(lua_State* L) { return static_cast<int>(Number(L, "#StubDrive.directionEvents")); }
+
+inline double SelectedDirection(lua_State* L) { return Number(L, "StubDrive.direction()"); }
+
+inline void SetVehicleSpeed(lua_State* L, double kmh) {
+    EXPECT_EQ(RunLuauChunk(L, "StubDrive.setSpeed(" + std::to_string(kmh) + ")", "=setSpeed"), 0);
+}
 
 inline double DriveStickAngle(lua_State* L) { return Number(L, "StubSteer.wheelAngle(cab.vehicle)"); }
 

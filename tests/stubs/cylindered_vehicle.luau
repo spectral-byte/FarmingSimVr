@@ -20,6 +20,25 @@
         }
         _G.getName = _G.getName or function(node) local n = StubScene.nodes[node]; return n and n.name or nil end
         _G.Cylindered = {}
+        if _G.DashboardValueType == nil then
+            local ValueType = {}
+            ValueType.__index = ValueType
+            _G.DashboardValueType = ValueType
+            function DashboardValueType.new(specName, name)
+                local self = setmetatable({}, ValueType)
+                self.specName, self.name, self.fullName = specName, name, specName .. "." .. name
+                self.getSourceValue = self.getDefaultValue
+                return self
+            end
+            function DashboardValueType:setValue(object, func)
+                self.valueObject = object
+                self.getSourceValue = function(_self, dashboard) return func(object, dashboard) end
+            end
+            function DashboardValueType:getValue(dashboard)
+                return self:getSourceValue(dashboard), 0, 1, nil, true
+            end
+            function DashboardValueType:getDefaultValue() return nil end
+        end
         local function input(self, actionName, inputValue, callbackState, isAnalog, isMouse)
             if StubCyl.failures > 0 then
                 StubCyl.failures = StubCyl.failures - 1
@@ -126,7 +145,12 @@
         vehicle.stubParent = options.parent or 0
         vehicle.spec_cylindered = { movingTools = {}, currentControlGroupIndex = options.controlGroup or 1 }
         vehicle.spec_attacherJoints = { attacherJoints = {}, attachedImplements = {} }
-        vehicle.spec_dashboard = { criticalDashboards = {}, tickDashboards = {}, dashboardsByValueType = {}, groupDashboards = {} }
+        vehicle.spec_dashboard = { criticalDashboards = {}, tickDashboards = {}, dashboardsByValueType = {}, groupDashboards = {},
+            dashboardValueTypes = {} }
+        local movingTool = DashboardValueType.new("cylindered", "movingTool")
+        movingTool:setValue(vehicle, function(self, dashboard) return StubCyl.dashboardState(self, dashboard) end)
+        table.insert(vehicle.spec_dashboard.dashboardValueTypes, movingTool)
+        vehicle.stubMovingToolValueType = movingTool
         function vehicle:getIsEntered() return true end
         function vehicle:getIsAIActive() return self.stubHelper end
         function vehicle:getIsPowered() return self.stubPowered end
@@ -218,8 +242,12 @@
     end
 
     function StubCyl.addDashboard(vehicle, options)
+        local valueType = { fullName = options.valueType or MOVING_TOOL }
+        if valueType.fullName == MOVING_TOOL then
+            valueType.getValue = function(_, dashboard) return vehicle.stubMovingToolValueType:getValue(dashboard) end
+        end
         local dashboard = {
-            valueType = { fullName = options.valueType or MOVING_TOOL },
+            valueType = valueType,
             axis = options.axis, node = options.node, rotAxis = options.rotAxis or 1,
             minRot = options.minRot, maxRot = options.maxRot,
             attacherJointIndices = options.jointIndex and { options.jointIndex } or nil,
@@ -298,8 +326,9 @@
         for _, vehicle in ipairs(equipped) do
             local spec = vehicle.spec_dashboard or { criticalDashboards = {} }
             for _, dashboard in ipairs(spec.criticalDashboards) do
-                if dashboard.minRot ~= nil and dashboard.maxRot ~= nil then
-                    local state = StubCyl.dashboardState(vehicle, dashboard)
+                if type(dashboard.minRot) == "number" and type(dashboard.maxRot) == "number" then
+                    local state = dashboard.valueType.getValue ~= nil and dashboard.valueType:getValue(dashboard)
+                        or StubCyl.dashboardState(vehicle, dashboard)
                     local angle = dashboard.minRot + (dashboard.maxRot - dashboard.minRot) * state
                     local rotation = { 0, 0, 0 }
                     rotation[dashboard.rotAxis] = angle
