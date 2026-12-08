@@ -78,9 +78,20 @@
 
     function StubIC.addPoint(name, x, y, z, options)
         options = options or {}
-        local controller = { analog = options.analog == true, point = nil }
+        local controller = {
+            analog = options.analog == true, point = nil, stateOn = options.stateOn == true,
+            posText = options.posText, negText = options.negText, forcedText = options.forcedText,
+        }
         function controller:isAnalog() return self.analog end
-        function controller:execute() table.insert(StubIC.executed, self.point.name) end
+        function controller:getActionText(getForced)
+            if (getForced == nil or getForced) and self.forcedText ~= nil and self.forcedText ~= "" then return self.forcedText end
+            if self.analog then return self.posText end
+            return self.stateOn and self.posText or self.negText
+        end
+        function controller:execute()
+            table.insert(StubIC.executed, self.point.name)
+            if not self.analog then self.stateOn = not self.stateOn end
+        end
         local node = StubScene.newNode(name, 0, x, y, z)
         local point = setmetatable({
             name = name, node = node, activated = false, clickable = false, size = 0.04,

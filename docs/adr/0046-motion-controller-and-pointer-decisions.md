@@ -377,7 +377,7 @@ This record holds the non-obvious decisions behind the Motion Controllers as the
   clears ray.visible (the top of updatePointerRay, clearHands, the missing-bridge exit), so a label never outlives its ray.
   A target supplies its text through ONE registry, filled by the target's own file (all load after VRCompanionMotionControllers.lua):
     VRCompanion.pointerLabelSources[targetKind] = function(self) return string | nil end
-  with targetKind one of "animatedObject" (filled), "couplingPoint", "clickPoint", "objectGrab" (no source yet: the ray is drawn with
+  with targetKind one of "animatedObject" and "clickPoint" (filled), "couplingPoint", "objectGrab" (no source yet: the ray is drawn with
   no text). The source runs once per update, only for the target that won, and may return nil (no label). A raising source is
   caught and gives no label. updatePointerRay clamps the string (POINTER_LABEL_MAX_LENGTH characters, utf8Substr) and caches the
   clamped result by the source string, so a source that returns the same stored string each update costs nothing; a source that builds
@@ -388,6 +388,12 @@ This record holds the non-obvious decisions behind the Motion Controllers as the
   in *ActionText; the XML attributes are #posText / #negText). Which one is the game's own rule for the prompt
   (AnimatedObjectActivatable:updateActionEventTexts): posActionText when (direction == 0 and time == 0) or direction < 0, else
   negActionText, i.e. what onAnimationInputToggle does with the next pull, also while the object moves.
+  Click Points (spectral-byte/FarmingSimVr-issues#273): the source is state.selected.interactiveController:getActionText(), the text
+  Interactive Control itself puts in the input help for that Click Point (InteractiveControl.lua calls it with no argument, so an
+  actor's forced action text comes first, then posText / negText by the controller's state). Interactive Control returns stored
+  strings in the usual case, so the source allocates nothing; a controller without getActionText, with no text or with an empty one
+  gives no label. state.selected is nil while a Coupling Point wins the cone (updateInteractiveControl is told selectNone), so the
+  label clears with it. A cab's Click Points are updated by updateCabClickPointsWithoutDraw while the HUD is hidden, so they label too.
   ```
 
 - **`drawPointerLabel`**: Drawn by `placePointerRayForRender`, beside the line and the dot, so it is placed for every rendered frame from the update's head-relative end point (the same carrying as the line: both eyes, both stereo modes, frames with no update); `VRCompanion:draw` is too late and one eye stale (see `placePointerRayForRender`). Skipped when there is no label, when the head-relative end point is behind the head (`inHead.ez > 0`, forward is -Z of the listener), and when `renderText3D` does not exist (the engine has the call and the game's own debug text uses it, but scriptBinding.xml does not list it, so it is looked up per call and nothing breaks without it). Every `setText*` native is looked up and skipped on its own.

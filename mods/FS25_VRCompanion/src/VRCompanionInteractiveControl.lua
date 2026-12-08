@@ -416,6 +416,14 @@ function VRCompanion:updateInteractiveControl(dt, selectNone)
     return ray ~= nil and live > 0, hx, hy, hz
 end
 
+VRCompanion.pointerLabelSources.clickPoint = function()
+    local selected = state.selected
+    if selected == nil then return nil end
+    local controller = selected.interactiveController
+    if type(controller) ~= "table" or type(controller.getActionText) ~= "function" then return nil end
+    return controller:getActionText()
+end
+
 function VRCompanion:resetInteractiveControlSupport()
     if state.installed and state.class ~= nil then
         for name, wrapper in pairs(state.wrappers) do

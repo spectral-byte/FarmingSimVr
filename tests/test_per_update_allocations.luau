@@ -807,5 +807,104 @@ test("TheHoverLabelAllocatesNothingWhileShowingOnAnAnimatedObject", function()
     end)
 end)
 
+test("TheHoverLabelAllocatesNothingWhileShowingOnAClickPoint", function()
+    local pointNode = 301
+    local clickPointCls = {}
+    function clickPointCls.setActivated(point, activated) point.activated = activated end
+    function clickPointCls.isExecutable(point) return point.activated end
+    function clickPointCls.setClickable(point, clickable) point.clickable = clickable end
+    function clickPointCls.isClickable(point) return point.clickable end
+    function clickPointCls.updateClickable(point, mx, my) end
+    function clickPointCls.updateScreenPosition(point, mx, my) end
+    function clickPointCls.update(point) point:setActivated(true) end
+    local managerCls = {
+        getActiveInteractiveController = function() return nil end,
+        onActionEventExecute = function() end,
+    }
+    local controller = {
+        stateOn = false,
+        getActionText = function(self) return self.stateOn and "Stop the engine" or "Start the engine" end,
+    }
+    local point = setmetatable({ node = pointNode, interactiveController = controller }, { __index = clickPointCls })
+    local localPlayerObj = {
+        isOwner = true,
+        rootNode = 2,
+        camera = { isFirstPerson = true, getRotation = function() return 0, 0, 0 end },
+        getHeldHandTool = function() return nil end,
+        getLookRay = function(player) return 0, 1.7, 0, 0, 0, -1 end,
+    }
+    local drawn = 0
+    withGlobals({
+        g_time = 10000,
+        g_inputBinding = { getMousePosition = function() return 0.5, 0.5 end },
+        g_localPlayer = localPlayerObj,
+        g_currentMission = {
+            player = localPlayerObj,
+            interactiveControl = managerCls,
+            missionInfo = { isa = function() return true end },
+        },
+        g_modIsLoaded = { FS25_interactiveControl = true },
+        FS25_interactiveControl = { InteractiveClickPoint = clickPointCls, InteractiveControlManager = managerCls },
+        FSCareerMissionInfo = {},
+        CollisionMask = { ALL = 0xFFFFFFFF },
+        CollisionFlag = { TRIGGER = 1, PLAYER = 2, TERRAIN = 4, TERRAIN_DELTA = 8, TERRAIN_DISPLACEMENT = 16 },
+        Player = { getLookRay = localPlayerObj.getLookRay },
+        RenderText = { ALIGN_LEFT = 0, ALIGN_CENTER = 1, ALIGN_RIGHT = 2, VERTICAL_ALIGN_BASELINE = 0 },
+        renderText3D = function(x, y, z, rx, ry, rz, size, text) drawn = drawn + 1 end,
+        setTextAlignment = function() end,
+        setTextVerticalAlignment = function() end,
+        setTextBold = function() end,
+        setTextColor = function() end,
+        setTextDepthTestEnabled = function() end,
+        drawDebugLine = function() end,
+        drawDebugPoint = function() end,
+        entityExists = function(node) return node ~= nil and node ~= 0 end,
+        getParent = function() return 1 end,
+        getRootNode = function() return 1 end,
+        getWorldTranslation = function(node)
+            if node == pointNode then
+                local ray = VRCompanion:getPointerRay()
+                if ray ~= nil then return ray.ox + ray.dx * 1.5, ray.oy + ray.dy * 1.5, ray.oz + ray.dz * 1.5 end
+            end
+            return 0, 1.7, 0
+        end,
+        getWorldQuaternion = function() return 0, 0, 0, 1 end,
+        worldToLocal = function(_, x, y, z) return x, y - 1.7, z end,
+        localToWorld = function(_, x, y, z) return x, y + 1.7, z end,
+        raycastClosest = function() return false end,
+    }, function()
+        VRCompanion.cyclopeanAudioListenerNode = 10
+        VRCompanion.is2DViewActive = false
+        VRCompanion.trackedCameraShown = true
+        VRCompanion:pollGuiVisibility()
+        VRCompanion:runSubsystemMapLoad()
+        VRCompanion:notePointerRayMoved()
+        local function frame()
+            g_time = g_time + 16
+            point:update()
+            VRCompanion:updateMotionControllers(16.6)
+        end
+        for _ = 1, 5 do frame() end
+        VRCompanion:placePointerRayForRender()
+        assert(drawn > 0, "the label must be showing before the allocations are counted")
+        drawn = 0
+        local bytes = bytesAllocatedOver(UPDATES, function()
+            frame()
+            VRCompanion:placePointerRayForRender()
+            VRCompanion:placePointerRayForRender()
+        end)
+        local labelled = VRCompanion:getPointerRay().label
+        controller.stateOn = true
+        frame()
+        local changed = VRCompanion:getPointerRay().label
+        VRCompanion:runSubsystemMapUnload()
+        assert(labelled == "Start the engine", "the label is the Click Point's text, not " .. tostring(labelled))
+        assert(changed == "Stop the engine", "and follows its state, not " .. tostring(changed))
+        assert(drawn >= UPDATES * 4, "a label is drawn twice (shadow and text) for each placed frame")
+        assert(bytes <= SLACK_BYTES,
+            string.format("the Hover Label on a Click Point allocated %d bytes over %d updates", bytes, UPDATES))
+    end)
+end)
+
 print(string.format("Summary: %d passed, %d failed", passed, failed))
 assert(failed == 0, string.format("%d tests failed in test_per_update_allocations.luau", failed))

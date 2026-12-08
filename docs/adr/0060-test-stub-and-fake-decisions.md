@@ -682,7 +682,10 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
     mouse test finds it; default 0.5, 0.5), facesAway (bool: like a static outdoor Click Point facing away
     from the camera, IC tests it with no mouse position, so it is never clickable), outdoor (bool: on a
     vehicle's exterior, for a player on foot; see StubIC.tick), offScreen (bool: it projects off the screen, so
-    IC runs no mouse test on it at all and its clickable state stays as it was)
+    IC runs no mouse test on it at all and its clickable state stays as it was), posText, negText (the controller's
+    getActionText returns negText while its stateOn is false and posText once true, as IC does for a non-analog
+    controller; an analog one returns posText), stateOn (initial state; a non-analog execute flips it), forcedText (an
+    actor's forced action text, which getActionText(nil or true) returns first); none of them: no text
   StubIC.equip(vehicle, state) / StubIC.stateSetting (1 toggle, 2 always on, 3 always off) /
     StubIC.stateWrites / StubIC.changeCamera(vehicle, cam)  the vehicle side, see below
   StubIC.tick()  one frame of IC's own update of its Click Points (activation, the mouse hit test through
