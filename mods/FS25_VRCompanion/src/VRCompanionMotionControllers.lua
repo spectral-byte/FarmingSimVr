@@ -253,6 +253,7 @@ function VRCompanion:updateMotionControllers(dt)
             state.ignoredCleared = true
         end
         self:updateWheelGrab(dt)
+        self:updateCabControls(dt)
         self:updateHandTools(dt)
         self:updateObjectGrab(dt)
         settleInteractiveControl(self, dt)
@@ -271,6 +272,7 @@ function VRCompanion:updateMotionControllers(dt)
             clearHands()
         end
         self:updateWheelGrab(dt)
+        self:updateCabControls(dt)
         self:updateHandTools(dt)
         self:updateObjectGrab(dt)
         settleInteractiveControl(self, dt)
@@ -319,6 +321,7 @@ function VRCompanion:updateMotionControllers(dt)
         state.triggerPressed[hand] = isDown and not wasDown
     end
     self:updateWheelGrab(dt)
+    self:updateCabControls(dt)
     self:updateObjectGrab(dt)
     for _, hand in ipairs(HANDS) do
         if isHoldingSteeringWheel(self, hand) or isCarryingHeldObject(self, hand)
