@@ -44,8 +44,8 @@ This record holds the non-obvious decisions behind the Virtual Hands: where they
   update serves both eyes, a headset trace showed), so a hand placed in the update alone was a sharp copy lagging
   behind in the second eye. Placing it in the draw was too late: the hand was right at draw time and still lagged.
   Under Sequential Dual-Pass both eye passes see the same placement.
-  A hand that holds the Steering Wheel (Wheel Grab, VRCompanion:getWheelGrabHandPose) is not placed at its grip pose but
-  pinned to the rim point where it grabbed, turning with the wheel node's actual rotation (taken into the anchor's
+  A hand that holds the Steering Wheel (Wheel Grab, VRCompanion:getWheelGrabHandPose) or a Cab Joystick (Cab Controls, VRCompanion:getCabJoystickHandPose) is not placed at its grip pose but
+  pinned to the rim point or handle point where it grabbed, turning with the wheel or joystick node's actual rotation (taken into the anchor's
   space like the grip pose, so it rides with the cab too); it stays shown however long it
   is held still (the Motion Controller module keeps a holding hand in use), and its fingers still curl with the real grip.
   A hand that holds a Hand Tool (Hand Tools, VRCompanion:isHandHoldingHandTool) has the tool's root linked below its holder
@@ -183,9 +183,9 @@ This record holds the non-obvious decisions behind the Virtual Hands: where they
 - **`applyModelToGrip`**: Sets a node to carry a hand's model onto the grip pose frame (VRCompanion.VIRTUAL_HAND_MODEL_TO_GRIP): the model point gripOrigin ends at the node's origin and the model's axes are turned onto the grip axes. The node carries only a rotation and a translation, never a scale: the models are in metres.
 - **`applyModelToGrip`, `local tx, ty, tz = VRCompanion.rotateVectorByQuaternion(...)`**: a point of the model is carried to rotation \* (point - gripOrigin) in the grip frame, so the node's own translation is -rotation \* gripOrigin
 - **`buildHands`, `offset`**: holder (the grip pose) -> offset node -> model clone. No node carries a scale (see THE MODELS): the offset node only turns and moves the model onto the grip frame, with the offset of this hand.
-- **`curlFingers`, `if holdsTool and joint.input == "grip" then value = VRCompanion.HELD_TOOL_GRI...`**: Closed around a Hand Tool's handle whatever the real grip is; the index finger still follows the trigger.
+- **`curlFingers`, `if holdsTool and joint.input == "grip" then value = VRCompanion.HELD_TOOL_GRI...`**: Closed around a Hand Tool's handle, or a held Cab Joystick's (`updateHand` passes `holdsTool` for both), whatever the real grip is; the index finger still follows the trigger.
 - **`bodyAnchor`**: The node the hands ride on (see WHERE): the topmost node above `head` (the listener) below the scene root, a vehicle's component in a cab and the player's root on foot; the scene root when that node is hidden or there is none. Also why it is the scene root, or nil.
-- **`pinToWheel`**: A hand holding the Steering Wheel is drawn pinned to the rim where it grabbed (Wheel Grab): its world pose replaces the grip pose's in `world`.
+- **`pinToHeldControl`**: A hand holding the Steering Wheel (Wheel Grab) or a Cab Joystick (Cab Controls) is drawn pinned to the rim or handle where it grabbed: its world pose replaces the grip pose's in `world`. The Steering Wheel is asked first (which hand takes which is the arbitration of Wheel Grab and Cab Controls, ADR-0061).
 - **`updateHand`, `relative`**: The grip pose relative to the head, for the draws until the next update (VRCompanion:drawVirtualHands).
 - **`VRCompanion:getVirtualHandHolder`**: The node of a hand's Virtual Hand that carries its placement (the grip pose frame): what a Hand Tool is linked below (VRCompanionHandTools.lua). nil without the hand (the model is not loaded, or the node is gone). The node is there whether or not the hand is shown.
 - **`describeEngineGeometry`**: What the engine itself reports about one hand's nodes (world positions and scale), for a headset check that finds the hand the wrong size or in the wrong place. Needs the engine's node query functions; says so when it has none.
