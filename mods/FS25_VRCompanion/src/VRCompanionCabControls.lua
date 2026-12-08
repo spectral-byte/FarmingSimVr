@@ -19,14 +19,44 @@ local HAND_NAMES = { [0] = "left", [1] = "right" }
 
 local MOVING_TOOL_VALUE_TYPE = "cylindered.movingTool"
 local PITCH_AXIS = 1
+local INPUT_FUNCTION = "actionEventInput"
 local INPUT_PARAMETERS = 6
 local INPUT_DESCRIBE = "(vehicle, actionName, value, toolIndex, isAnalog, isMouse)"
 
 local engine = VRCompanion.getEngineGlobal
 local Grab = VRCompanion.Grab
 
-local giveUp = VRCompanion.GameWraps.newGiveUp("cabControls",
-    "Cab Controls disabled: %s. Loader and crane controls from the keyboard, a gamepad or a joystick are unchanged.")
+local state
+
+local function isHeldFor(owner, toolIndex)
+    if state.sending or VRCompanion.cabControlsEnabled == false or VRCompanion.motionControllersEnabled == false then
+        return false
+    end
+    for hand = 0, 1 do
+        local entry = state.hands[hand]
+        if entry.holding and entry.owner == owner and entry.toolIndex == toolIndex then return true end
+    end
+    return false
+end
+
+local function makeWrapper(original)
+    return function(owner, actionName, value, toolIndex, ...)
+        if isHeldFor(owner, toolIndex) then return end
+        return original(owner, actionName, value, toolIndex, ...)
+    end
+end
+
+local wraps = VRCompanion.GameWraps.newSet({
+    owner = "cabControls",
+    giveUp = "Cab Controls disabled: %s. Loader and crane controls from the keyboard, a gamepad or a joystick are unchanged.",
+    nameAsSubject = true,
+    functions = {
+        [INPUT_FUNCTION] = {
+            class = "Cylindered", parameters = INPUT_PARAMETERS, describe = INPUT_DESCRIBE, make = makeWrapper,
+            missingClass = "Cylindered is missing",
+        },
+    },
+})
 
 local function newHold()
     return { holding = false, node = nil, owner = nil, toolIndex = nil, axis = nil, reference = nil, move = 0, value = nil }
@@ -43,13 +73,15 @@ local function newState()
         reason = "not updated yet",
         reported = nil,
         scratch = nil,
+        sending = false,
+        eventsPredateWrap = false,
         inputFailures = 0,
         problemText = nil,
         problemFor = nil,
     }
 end
 
-local state = newState()
+state = newState()
 
 local function askVehicle(vehicle, method, ...)
     if type(vehicle[method]) ~= "function" then return nil end
@@ -229,16 +261,23 @@ local function discoverJoysticks(vehicle)
     if type(byType) == "table" then collectDashboards(vehicle, byType[MOVING_TOOL_VALUE_TYPE], 1) end
 end
 
-local function movingToolInputProblem()
-    if giveUp:problem() ~= nil then return giveUp:problem() end
-    local class = engine("Cylindered")
-    if type(class) ~= "table" then
-        giveUp:giveUp("Cylindered is missing")
-        return giveUp:problem()
+local function installWrap()
+    local wasWrapped = wraps:isWrapped(INPUT_FUNCTION)
+    wraps:wrapAll()
+    if not wasWrapped and wraps:isWrapped(INPUT_FUNCTION) and type(VRCompanion.getControlledVehicle) == "function"
+        and VRCompanion:getControlledVehicle() ~= nil then
+        state.eventsPredateWrap = true
     end
-    local problem = VRCompanion.GameWraps.shapeProblem(class.actionEventInput, INPUT_PARAMETERS, INPUT_DESCRIBE,
-        "Cylindered.actionEventInput")
-    if problem ~= nil then giveUp:giveUp(problem) end
+end
+
+local function movingToolInputProblem(vehicle)
+    if wraps:problem() ~= nil then return wraps:problem() end
+    installWrap()
+    local problem = wraps:check()
+    if problem == nil and state.eventsPredateWrap then
+        state.eventsPredateWrap = false
+        askVehicle(vehicle, "requestActionEventUpdate")
+    end
     return problem
 end
 
@@ -261,8 +300,8 @@ local function availability(self)
     return vehicle, nil
 end
 
-local function inputProblemReason()
-    local problem = movingToolInputProblem()
+local function inputProblemReason(vehicle)
+    local problem = movingToolInputProblem(vehicle)
     if problem == nil then return nil end
     if state.problemFor ~= problem then
         state.problemFor = problem
@@ -355,7 +394,10 @@ end
 
 local function sendInput(owner, axis, toolIndex, value)
     local class = engine("Cylindered")
-    return pcall(class.actionEventInput, owner, axis, value, toolIndex, true, false)
+    state.sending = true
+    local ok, failure = pcall(class[INPUT_FUNCTION], owner, axis, value, toolIndex, true, false)
+    state.sending = false
+    return ok, failure
 end
 
 local function isAtLimit(value, low, high, epsilon)
@@ -488,7 +530,7 @@ local function sendHold(self, hand, joystick)
     end
     state.inputFailures = state.inputFailures + 1
     if state.inputFailures < self.CAB_CONTROLS_INPUT_FAILURES_BEFORE_GIVING_UP then return false end
-    giveUp:giveUp("Cylindered.actionEventInput raised: " .. tostring(failure))
+    wraps:giveUp("Cylindered.actionEventInput raised: " .. tostring(failure))
     return true
 end
 
@@ -519,7 +561,7 @@ function VRCompanion:updateCabControls(dt)
         if state.joystickCount == 0 then
             reason = "the vehicle has no Cab Joysticks"
         else
-            reason = inputProblemReason()
+            reason = inputProblemReason(vehicle)
         end
     else
         state.joystickCount = 0
@@ -687,9 +729,13 @@ local function diagnosticFields(self)
     end
     table.insert(fields, describeHand(self, 0))
     table.insert(fields, describeHand(self, 1))
-    if giveUp:problem() ~= nil then
-        table.insert(fields, "moving tool input: gave up (" .. giveUp:problem() .. ")")
+    local wrapText = "moving tool input wrap: not installed"
+    if wraps:problem() ~= nil then
+        wrapText = "moving tool input wrap: gave up (" .. wraps:problem() .. ")"
+    elseif wraps:isWrapped(INPUT_FUNCTION) then
+        wrapText = "moving tool input wrap: installed"
     end
+    table.insert(fields, wrapText)
     return fields
 end
 
@@ -705,13 +751,16 @@ function VRCompanion:consoleCommandCabControlsDiagnostics()
 end
 
 function VRCompanion:loadCabControls()
+    installWrap()
 end
 
 function VRCompanion:resetCabControls()
     endAllHolds()
-    giveUp:reset()
+    wraps:reset()
     state = newState()
 end
+
+wraps:wrapAll()
 
 VRCompanion:registerSubsystem("cabControls", {
     mapLoad = function(self) self:loadCabControls() end,
