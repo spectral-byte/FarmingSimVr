@@ -245,6 +245,7 @@ add_executable(fs25_vr_tests
     tests/test_grab_module.cpp
     tests/test_cab_joystick_input.cpp
     tests/test_cab_joystick_game_changes.cpp
+    tests/test_cab_joystick_hands_win.cpp
     tests/test_cab_joystick_diagnostics.cpp
     tests/test_cab_joystick_settings.cpp
     tests/test_cab_joystick_availability.cpp
@@ -252,6 +253,9 @@ add_executable(fs25_vr_tests
     tests/test_cab_joystick_grab.cpp
     tests/test_cab_joystick_axes.cpp
     tests/test_cab_joystick_tilt_settings.cpp
+    tests/test_cab_joystick_pinned_hand.cpp
+    tests/test_cab_joystick_pointer.cpp
+    tests/test_cab_joystick_haptics.cpp
     tests/test_virtual_gamepad_menu_use.cpp
     tests/test_virtual_gamepad_cab_use.cpp
     tests/test_virtual_gamepad_default_bindings.cpp
