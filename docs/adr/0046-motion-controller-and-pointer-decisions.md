@@ -225,7 +225,7 @@ This record holds the non-obvious decisions behind the Motion Controllers as the
                                                    end points relative to the head (called by placeAndBindEyes), and the
                                                    Hover Label above its end point when state.ray.label is set
       VRCompanion.pointerLabelSources[targetKind] = function(self) -> text | nil [, name]   a target's label (see Hover Label)
-      VRCompanion.pointerLabelsEnabled             the gate for every label, saved by `vrPointerLabels <on|off>` (default true)
+      VRCompanion.pointerLabelsEnabled             the gate for every label, saved by `vrPointerLabels <on|off>` (default false)
 
     Haptics (VRBridge.pulseHaptic(hand, durationMs, strength) -> boolean)
       VRCompanion:pulseHand(hand, durationMs, strength) -> boolean   one hand; false when off or the runtime refuses
@@ -386,11 +386,11 @@ This record holds the non-obvious decisions behind the Motion Controllers as the
   long action text cannot push the name out and a long name cannot cut the action text. It caches the resolved string by (text,
   name), so a source that returns the same stored strings each update costs nothing; a source that builds a new string each update
   allocates, so it must cache its own strings by (target, state).
-  The one gate for the setting is VRCompanion.pointerLabelsEnabled (default DEFAULT_POINTER_LABELS_ENABLED = true, tested as
+  The one gate for the setting is VRCompanion.pointerLabelsEnabled (default DEFAULT_POINTER_LABELS_ENABLED = false, tested as
   ~= false in updatePointerRay): off leaves ray.label nil and the ray as it was.
   The setting is `vrSettings.pointerLabels` in settings.xml, set by the console command `vrPointerLabels [on|off]` (no argument or
   status reports it; anything else prints the usage and changes nothing) with the confirmation text `vrPointerLabels_set`. A key
-  absent or unreadable keeps the default, on. drawPointerLabel checks the gate as well, so off draws no text from the very next
+  absent or unreadable keeps the default, off: the user chose, after the first headset test, that a new install starts with the bare beam and a player turns the labels on (the spec had them on by default). drawPointerLabel checks the gate as well, so off draws no text from the very next
   rendered frame, while on brings the label back with the next update (updatePointerRay only fills ray.label while the gate is on, so
   an off setting costs no source calls). vrPointerDiagnostics shows it as "Hover Labels: on|off" after "pointer controlled by"; the player-facing texts (the confirmation
   `vrPointerLabels_set` in English and German, the console command's replies) call the feature Hover Labels, the term of CONTEXT.md, while

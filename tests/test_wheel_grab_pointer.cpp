@@ -241,6 +241,7 @@ TEST_F(CompanionModTest, NoHoverLabelIsDrawnForAHandHoldingTheSteeringWheel) {
     fs25vr::VRBridge bridge(headset.manager, nullptr);
     ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge, true));
     ASSERT_EQ(RunLuauChunk(L, StubInstalled("text_draw", "StubText.install()").c_str(), "=textDraw"), 0);
+    ASSERT_EQ(RunLuauChunk(L, "VRCompanion.pointerLabelsEnabled = true", "=labelsOn"), 0);
     ASSERT_EQ(RunLuauChunk(L, "for _, point in ipairs(StubIC.points) do point.interactiveController.negText = 'Start ' .. point.name end", "=texts"), 0);
     SetGameTime(10000);
 

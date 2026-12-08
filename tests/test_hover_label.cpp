@@ -15,6 +15,7 @@ protected:
     void StartWithLabelStubs(bool withDoor = true) {
         ASSERT_NO_FATAL_FAILURE(StartWithDoor("ok", withDoor));
         ASSERT_EQ(RunLuauChunk(L, StubInstalled("text_draw", "StubText.install()").c_str(), "=textDraw"), 0);
+        ASSERT_EQ(RunLuauChunk(L, "VRCompanion.pointerLabelsEnabled = true", "=labelsOn"), 0);
     }
 
     int Calls() { return static_cast<int>(Number(L, "#StubText.drawPass()")); }

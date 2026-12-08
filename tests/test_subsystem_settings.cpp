@@ -341,7 +341,7 @@ TEST_F(SubsystemSettingsTest, ASaveOrLoadHookThatIsNotAFunctionRaisesWhenTheSubs
     )luau", "=settingsHookValidation"), 0);
 }
 
-TEST_F(SubsystemSettingsTest, PointerLabelsAreOnWhenTheKeyIsAbsentOrUnreadableAndTheSavedValueComesBackOnTheNextMap) {
+TEST_F(SubsystemSettingsTest, PointerLabelsAreOffWhenTheKeyIsAbsentOrUnreadableAndTheSavedValueComesBackOnTheNextMap) {
     ASSERT_EQ(RunLuauChunk(L, R"luau(
         local commands = {}
         _G.addConsoleCommand = function(name, _, method, target) commands[name] = { method = method, target = target } end
@@ -361,16 +361,16 @@ TEST_F(SubsystemSettingsTest, PointerLabelsAreOnWhenTheKeyIsAbsentOrUnreadableAn
         xmlFiles[SETTINGS_PATH] = {}
         VRCompanion:loadMap("testMap")
         local command = commands["vrPointerLabels"]
-        command.target[command.method](command.target, "off")
+        command.target[command.method](command.target, "on")
         VRCompanion:deleteMap()
-        VRCompanion.pointerLabelsEnabled = true
+        VRCompanion.pointerLabelsEnabled = false
         VRCompanion:loadMap("testMap")
         _G.afterSaveAndReload = VRCompanion.pointerLabelsEnabled
     )luau", "=pointerLabelsPersistence"), 0);
-    EXPECT_EQ(EvalLua(L, "tostring(absent)"), "true");
-    EXPECT_EQ(EvalLua(L, "tostring(unreadable)"), "true");
+    EXPECT_EQ(EvalLua(L, "tostring(absent)"), "false");
+    EXPECT_EQ(EvalLua(L, "tostring(unreadable)"), "false");
     EXPECT_EQ(EvalLua(L, "tostring(savedOff)"), "false");
     EXPECT_EQ(EvalLua(L, "tostring(savedOffAsText)"), "false");
     EXPECT_EQ(EvalLua(L, "tostring(savedOn)"), "true");
-    EXPECT_EQ(EvalLua(L, "tostring(afterSaveAndReload)"), "false");
+    EXPECT_EQ(EvalLua(L, "tostring(afterSaveAndReload)"), "true");
 }

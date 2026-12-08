@@ -200,10 +200,11 @@ local TEXT_STUB_GLOBALS = { "RenderText", "renderText3D", "setTextAlignment", "s
     "setTextColor", "setTextDepthTestEnabled", "utf8Strlen", "utf8Substr", "getText3DWidth" }
 
 local function withGlobals(overrides, fn, withTextStubs)
-    local saved, savedText = {}, {}
+    local saved, savedText, savedLabels = {}, {}, VRCompanion.pointerLabelsEnabled
     if withTextStubs then
         for _, name in ipairs(TEXT_STUB_GLOBALS) do savedText[name] = _G[name] end
         StubText.install({ countOnly = true })
+        VRCompanion.pointerLabelsEnabled = true
     end
     for k, v in pairs(overrides) do
         saved[k] = _G[k]
@@ -218,6 +219,7 @@ local function withGlobals(overrides, fn, withTextStubs)
     end
     if withTextStubs then
         for _, name in ipairs(TEXT_STUB_GLOBALS) do _G[name] = savedText[name] end
+        VRCompanion.pointerLabelsEnabled = savedLabels
     end
     assert(ok, tostring(err))
 end

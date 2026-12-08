@@ -23,6 +23,7 @@ protected:
     void StartWithLabelStubs(bool withDoor = false) {
         ASSERT_NO_FATAL_FAILURE(StartWithDoor("ok", withDoor));
         ASSERT_EQ(RunLuauChunk(L, StubInstalled("text_draw", "StubText.install()").c_str(), "=textDraw"), 0);
+        ASSERT_EQ(RunLuauChunk(L, "VRCompanion.pointerLabelsEnabled = true", "=labelsOn"), 0);
     }
 
     void PutObjectAhead(const char* gameObject = "nil") { ASSERT_EQ(RunLuauChunk(L, ObjectAhead(gameObject).c_str(), "=object"), 0); }

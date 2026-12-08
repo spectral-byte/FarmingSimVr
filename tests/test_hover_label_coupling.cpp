@@ -11,6 +11,7 @@ protected:
     void StartWithLabelStubs(const char* scenario) {
         ASSERT_NO_FATAL_FAILURE(StartWithManualAttach());
         ASSERT_EQ(RunLuauChunk(L, StubInstalled("text_draw", "StubText.install()").c_str(), "=textDraw"), 0);
+        ASSERT_EQ(RunLuauChunk(L, "VRCompanion.pointerLabelsEnabled = true", "=labelsOn"), 0);
         Lua(StubChunk(scenario));
     }
 

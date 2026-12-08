@@ -15,6 +15,7 @@ protected:
         Lua(StubChunk("interactive_control"));
         Lua("StubIC.install('ok')");
         Lua(StubInstalled("text_draw", "StubText.install()"));
+        Lua("VRCompanion.pointerLabelsEnabled = true");
     }
 
     int Calls() { return static_cast<int>(Number(L, "#StubText.drawPass()")); }

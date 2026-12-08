@@ -26,7 +26,7 @@ VRCompanion.POINTER_TRIGGER_PRESS = 0.6
 VRCompanion.POINTER_TRIGGER_RELEASE = 0.4
 VRCompanion.POINTER_RAY_LENGTH = 3
 
-VRCompanion.DEFAULT_POINTER_LABELS_ENABLED = true
+VRCompanion.DEFAULT_POINTER_LABELS_ENABLED = false
 VRCompanion.pointerLabelsEnabled = VRCompanion.DEFAULT_POINTER_LABELS_ENABLED
 VRCompanion.pointerLabelSources = VRCompanion.pointerLabelSources or {}
 VRCompanion.POINTER_LABEL_MAX_LENGTH = 32
