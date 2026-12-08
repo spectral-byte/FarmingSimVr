@@ -402,3 +402,24 @@ TEST_F(CabJoystickPadTest, TheGripsOfAHandOnTheWheelAndAHandOnAJoystickAreBothRe
     EXPECT_FALSE(LeftGripOnPad());
     EXPECT_FALSE(RightGripOnPad());
 }
+
+TEST_F(CompanionModTest, AJoystickNearerThanTheRimIsTakenOnTheVeryUpdateCabControlsBecomesAvailable) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge));
+    SetGameTime(10000);
+
+    const Point stick = OnTheRim(L, 0.0, kRimLift);
+    PutStickAt(L, "armStick", stick);
+    ASSERT_EQ(RunLuauChunk(L, "_G.entered = false; cab.vehicle.getIsEntered = function() return _G.entered end", "=notEntered"), 0);
+    CAB_BRING_HAND(kRight, stick);
+    CAB_FRAMES(2);
+    ASSERT_FALSE(Holds(L, kRight));
+
+    ASSERT_EQ(RunLuauChunk(L, "_G.entered = true", "=entered"), 0);
+    headset.SetHandInputs(kRight, Grip(1.0f));
+    CAB_FRAMES(1);
+
+    EXPECT_TRUE(Holds(L, kRight)) << "the joystick was nearer than the rim";
+    EXPECT_FALSE(WheelHeldBy(L, kRight));
+}

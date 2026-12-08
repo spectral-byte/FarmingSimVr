@@ -23,18 +23,21 @@ VRCompanion.CAB_CONTROLS_END_STOP_PULSE_STRENGTH = 0.8
 VRCompanion.CAB_CONTROLS_END_STOP_EPSILON = 0.0005
 
 local HANDS = { 0, 1 }
-local HAND_NAMES = { [0] = "left", [1] = "right" }
 
 local MOVING_TOOL_VALUE_TYPE = "cylindered.movingTool"
 local PITCH_AXIS = 1
 local TWIST_AXIS = 2
 local MAX_NESTING = 16
+local TOOL_RESPONDS = 2
+local TOOL_SILENT = 0
+local NO_JOYSTICKS = "the vehicle has no Cab Joysticks"
 local INPUT_FUNCTION = "actionEventInput"
 local INPUT_PARAMETERS = 6
 local INPUT_DESCRIBE = "(vehicle, actionName, value, toolIndex, isAnalog, isMouse)"
 
 local engine = VRCompanion.getEngineGlobal
 local Grab = VRCompanion.Grab
+local askVehicle = Grab.askVehicle
 
 local state
 
@@ -91,9 +94,9 @@ local function newState()
         reported = nil,
         lastEnd = {},
         scratch = nil,
+        squeeze = {},
         sending = false,
         eventsPredateWrap = false,
-        inputFailures = 0,
         problemText = nil,
         problemFor = nil,
     }
@@ -101,32 +104,27 @@ end
 
 state = newState()
 
-local function askVehicle(vehicle, method, ...)
-    if type(vehicle[method]) ~= "function" then return nil end
-    local ok, answer = pcall(vehicle[method], vehicle, ...)
-    if ok then return answer end
+local function gameSetting(name)
+    local settings, gameSettings = engine("g_gameSettings"), engine("GameSettings")
+    if type(settings) ~= "table" or type(settings.getValue) ~= "function" or type(gameSettings) ~= "table"
+        or type(gameSettings.SETTING) ~= "table" or gameSettings.SETTING[name] == nil then
+        return nil
+    end
+    local ok, value = pcall(settings.getValue, settings, gameSettings.SETTING[name])
+    if ok then return value end
     return nil
 end
 
 local function isEasyArmControlOn(owner)
-    local settings, gameSettings = engine("g_gameSettings"), engine("GameSettings")
-    if type(settings) == "table" and type(settings.getValue) == "function" and type(gameSettings) == "table"
-        and type(gameSettings.SETTING) == "table" and gameSettings.SETTING.EASY_ARM_CONTROL ~= nil then
-        local ok, value = pcall(settings.getValue, settings, gameSettings.SETTING.EASY_ARM_CONTROL)
-        if ok and value ~= nil then return value == true end
-    end
+    local value = gameSetting("EASY_ARM_CONTROL")
+    if value ~= nil then return value == true end
     local easyArm = owner.spec_cylindered.easyArmControl
     return easyArm ~= nil and easyArm.state == true
 end
 
 local function armSensitivity()
-    local settings, gameSettings = engine("g_gameSettings"), engine("GameSettings")
-    if type(settings) ~= "table" or type(settings.getValue) ~= "function" or type(gameSettings) ~= "table"
-        or type(gameSettings.SETTING) ~= "table" or gameSettings.SETTING.VEHICLE_ARM_SENSITIVITY == nil then
-        return 1
-    end
-    local ok, value = pcall(settings.getValue, settings, gameSettings.SETTING.VEHICLE_ARM_SENSITIVITY)
-    if ok and type(value) == "number" and value > 0 then return value end
+    local value = gameSetting("VEHICLE_ARM_SENSITIVITY")
+    if type(value) == "number" and value > 0 then return value end
     return 1
 end
 
@@ -219,10 +217,10 @@ end
 
 local function dashboardScore(vehicle, dashboard)
     local owner = ownerOfDashboard(vehicle, dashboard)
-    if owner == nil then return 0 end
+    if owner == nil then return TOOL_SILENT end
     local _, tool = toolFor(owner, dashboard.axis)
-    if tool ~= nil and toolProblem(owner, tool) == nil then return 2 end
-    return 0
+    if tool ~= nil and toolProblem(owner, tool) == nil then return TOOL_RESPONDS end
+    return TOOL_SILENT
 end
 
 local function findSlot(node, rotAxis)
@@ -250,7 +248,8 @@ local function considerDashboard(vehicle, dashboard)
         fillSlot(slot, node, dashboard, vehicle)
         return
     end
-    if dashboardScore(vehicle, dashboard) > (existing.why == nil and 2 or 0) then
+    local existingScore = existing.why == nil and TOOL_RESPONDS or TOOL_SILENT
+    if dashboardScore(vehicle, dashboard) > existingScore then
         fillSlot(existing, node, dashboard, vehicle)
     end
 end
@@ -282,15 +281,16 @@ end
 
 local function handleOf(node)
     local getParent = engine("getParent")
-    if type(getParent) ~= "function" then return node end
-    local handle, current = node, node
+    if type(getParent) ~= "function" then return node, 0 end
+    local handle, current, depth = node, node, 0
     for _ = 1, MAX_NESTING do
         local ok, parent = pcall(getParent, current)
         if not ok or parent == nil or parent == 0 then break end
+        depth = depth + 1
         if isSlotNode(parent) then handle = parent end
         current = parent
     end
-    return handle
+    return handle, depth
 end
 
 local function joystickFor(handle)
@@ -304,6 +304,8 @@ local function joystickFor(handle)
     end
     state.joystickCount = count
     joystick.node = handle
+    joystick.pinNode = handle
+    joystick.pinDepth = -1
     joystick.axisCount = 0
     state.byNode[handle] = joystick
     return joystick
@@ -312,9 +314,11 @@ end
 local function groupSlots()
     for index = 1, state.slotCount do
         local slot = state.slots[index]
-        local joystick = joystickFor(handleOf(slot.node))
+        local handle, depth = handleOf(slot.node)
+        local joystick = joystickFor(handle)
         joystick.axisCount = joystick.axisCount + 1
         joystick.axes[joystick.axisCount] = slot
+        if depth > joystick.pinDepth then joystick.pinNode, joystick.pinDepth = slot.node, depth end
     end
     for index = 1, state.joystickCount do
         local joystick = state.joysticks[index]
@@ -392,27 +396,39 @@ local function inputProblemReason(vehicle)
     return state.problemText
 end
 
-local function locateHand(self, hand)
-    state.scratch = state.scratch or {}
-    return Grab.locateHand(self, hand, state.scratch)
+local function refreshJoysticks(self)
+    local vehicle, reason = availability(self)
+    if reason ~= nil then
+        state.joystickCount = 0
+        clearTable(state.byNode)
+        return vehicle, reason
+    end
+    discoverJoysticks(vehicle)
+    if state.joystickCount == 0 then return vehicle, NO_JOYSTICKS end
+    return vehicle, inputProblemReason(vehicle)
 end
 
-local function distanceTo(joystick)
+local function locateHand(self, hand)
+    state.scratch = state.scratch or {}
+    local located, why = Grab.locateHand(self, hand, state.scratch)
+    if located then return state.scratch end
+    return nil, why
+end
+
+local function distanceTo(joystick, world)
     local getWorldTranslation = engine("getWorldTranslation")
     if type(getWorldTranslation) ~= "function" then return nil end
     local ok, x, y, z = pcall(getWorldTranslation, joystick.node)
     if not ok or type(x) ~= "number" then return nil end
-    local world = state.scratch
     local dx, dy, dz = world.x - x, world.y - y, world.z - z
     return math.sqrt(dx * dx + dy * dy + dz * dz)
 end
 
-local function handOffset(joystick)
+local function handOffset(joystick, world)
     local getParent, worldToLocal, getTranslation = engine("getParent"), engine("worldToLocal"), engine("getTranslation")
     if type(getParent) ~= "function" or type(worldToLocal) ~= "function" or type(getTranslation) ~= "function" then return nil end
     local okParent, parent = pcall(getParent, joystick.node)
     if not okParent or parent == nil or parent == 0 then return nil end
-    local world = state.scratch
     local okLocal, x, y, z = pcall(worldToLocal, parent, world.x, world.y, world.z)
     local okPivot, cx, cy, cz = pcall(getTranslation, joystick.node)
     if not okLocal or not okPivot or type(x) ~= "number" or type(cx) ~= "number" then return nil end
@@ -423,10 +439,6 @@ local function swingAbout(rotAxis, dx, dy, dz)
     if rotAxis == 1 then return math.atan2(dz, dy), math.sqrt(dy * dy + dz * dz) end
     if rotAxis == 2 then return math.atan2(-dz, dx), math.sqrt(dx * dx + dz * dz) end
     return math.atan2(dy, dx), math.sqrt(dx * dx + dy * dy)
-end
-
-local function wrapAngle(angle)
-    return (angle + math.pi) % (2 * math.pi) - math.pi
 end
 
 local function deflectionFor(self, axis, delta)
@@ -451,25 +463,13 @@ local function isHeldByOtherHand(hand, joystick)
     return false
 end
 
-local function nearestJoystick()
+local function nearestJoystick(world, hand, reach)
     local best, bestDistance = nil, nil
     for index = 1, state.joystickCount do
         local joystick = state.joysticks[index]
-        local distance = distanceTo(joystick)
-        if distance ~= nil and (bestDistance == nil or distance < bestDistance) then
-            best, bestDistance = joystick, distance
-        end
-    end
-    return best, bestDistance
-end
-
-local function nearestGrabbable(self, hand)
-    local best, bestDistance = nil, nil
-    for index = 1, state.joystickCount do
-        local joystick = state.joysticks[index]
-        if joystick.why == nil and not isHeldByOtherHand(hand, joystick) then
-            local distance = distanceTo(joystick)
-            if distance ~= nil and distance <= self.CAB_CONTROLS_GRAB_RADIUS and (bestDistance == nil or distance < bestDistance) then
+        if hand == nil or (joystick.why == nil and not isHeldByOtherHand(hand, joystick)) then
+            local distance = distanceTo(joystick, world)
+            if distance ~= nil and (reach == nil or distance <= reach) and (bestDistance == nil or distance < bestDistance) then
                 best, bestDistance = joystick, distance
             end
         end
@@ -477,8 +477,8 @@ local function nearestGrabbable(self, hand)
     return best, bestDistance
 end
 
-local function anyHolding()
-    return state.hands[0].holding or state.hands[1].holding
+local function nearestGrabbable(self, hand, world)
+    return nearestJoystick(world, hand, self.CAB_CONTROLS_GRAB_RADIUS)
 end
 
 local function sendInput(owner, axis, toolIndex, value)
@@ -497,9 +497,9 @@ local function isAtLimit(value, low, high, epsilon)
     return false
 end
 
-local function isAtEndStop(self, entry)
-    local spec = entry.owner ~= nil and entry.owner.spec_cylindered or nil
-    local tool = type(spec) == "table" and type(spec.movingTools) == "table" and spec.movingTools[entry.toolIndex] or nil
+local function isAtEndStop(self, held)
+    local spec = held.owner ~= nil and held.owner.spec_cylindered or nil
+    local tool = type(spec) == "table" and type(spec.movingTools) == "table" and spec.movingTools[held.toolIndex] or nil
     if type(tool) ~= "table" then return false end
     local epsilon = self.CAB_CONTROLS_END_STOP_EPSILON
     local rotation = type(tool.curRot) == "table" and tool.curRot[tool.rotationAxis or 1] or nil
@@ -550,15 +550,10 @@ local function describeNeutrals(sent, total, firstNotSent)
     return string.format("neutral sent to %d of %d axes, nothing sent to the rest (%s)", sent, total, tostring(firstNotSent))
 end
 
-local function logRelease(hand, what, reason, outcome)
+local function logRelease(hand, reason, outcome)
     local text = reason .. "; " .. outcome
     state.lastEnd[hand] = text
-    print(string.format("[FS25_VR] Cab Controls: %s hand let go of %s: %s", HAND_NAMES[hand], what, text))
-end
-
-local function releaseAxis(hand, entry, held, vehicle, reason)
-    local notSent = sendNeutral(vehicle, entry, held)
-    logRelease(hand, "the " .. tostring(held.axis) .. " axis of the Cab Joystick", reason, describeNeutrals(notSent == nil and 1 or 0, 1, notSent))
+    print(string.format("[FS25_VR] Cab Controls: %s hand let go of the Cab Joystick: %s", Grab.HAND_NAMES[hand], text))
 end
 
 local function endHold(hand, vehicle, reason)
@@ -569,7 +564,7 @@ local function endHold(hand, vehicle, reason)
         local notSent = sendNeutral(vehicle, entry, entry.axes[index])
         if notSent == nil then sent = sent + 1 elseif firstNotSent == nil then firstNotSent = notSent end
     end
-    logRelease(hand, "the Cab Joystick", reason, describeNeutrals(sent, entry.axisCount, firstNotSent))
+    logRelease(hand, reason, describeNeutrals(sent, entry.axisCount, firstNotSent))
     clearHold(entry)
 end
 
@@ -598,43 +593,35 @@ local function dropAllHoldsWithoutSending()
     for _, hand in ipairs(HANDS) do clearHold(state.hands[hand]) end
 end
 
-local function reportAvailability(reason)
-    local text = reason ~= nil and ("unavailable (" .. reason .. ")") or "available"
-    if text ~= state.reported then
-        state.reported = text
-        print("[FS25_VR] Cab Controls: " .. text)
-    end
-    state.reason = reason
-end
-
-local function reportSqueeze(self, hand, inUse, located, why, joystick, taken, distance, nearest, nearestDistance)
+local function reportSqueeze(self, squeeze)
     local outcome
-    if not inUse then
+    if not squeeze.inUse then
         outcome = "not taken: the hand has not moved in the last few seconds, so it is not in use"
-    elseif not located then
-        outcome = "not taken: the hand is not located (" .. tostring(why) .. ")"
-    elseif why == "wheel" then
+    elseif not squeeze.located then
+        outcome = "not taken: the hand is not located (" .. tostring(squeeze.why) .. ")"
+    elseif squeeze.holdsWheel then
         outcome = "not taken: the hand holds the Steering Wheel"
-    elseif joystick ~= nil and taken then
-        outcome = string.format("taken (%.2f m from the joystick)", distance)
-    elseif joystick ~= nil then
+    elseif squeeze.joystick ~= nil and squeeze.taken then
+        outcome = string.format("taken (%.2f m from the joystick)", squeeze.distance)
+    elseif squeeze.joystick ~= nil then
         outcome = "not taken: its grip is held for a game binding"
-    elseif nearest ~= nil then
-        outcome = string.format("not taken: %.2f m from the nearest Cab Joystick, reach is %.2f m", nearestDistance, self.CAB_CONTROLS_GRAB_RADIUS)
+    elseif squeeze.nearest ~= nil then
+        outcome = string.format("not taken: %.2f m from the nearest Cab Joystick, reach is %.2f m", squeeze.nearestDistance,
+            self.CAB_CONTROLS_GRAB_RADIUS)
     else
         outcome = "not taken: there is no Cab Joystick"
     end
-    print(string.format("[FS25_VR] Cab Controls: %s grip squeezed, Cab Joystick %s", HAND_NAMES[hand], outcome))
+    print(string.format("[FS25_VR] Cab Controls: %s grip squeezed, Cab Joystick %s", Grab.HAND_NAMES[squeeze.hand], outcome))
 end
 
-local function beginHold(self, hand, joystick, vehicle)
+local function beginHold(self, hand, joystick, vehicle, world)
     local entry = state.hands[hand]
     entry.holding = true
     entry.vehicle = vehicle
     entry.node = joystick.node
-    entry.pin = Grab.pin(joystick.node, state.scratch)
+    entry.pin = Grab.pin(joystick.pinNode, world)
     entry.axisCount = 0
-    local dx, dy, dz = handOffset(joystick)
+    local dx, dy, dz = handOffset(joystick, world)
     for index = 1, joystick.axisCount do
         local slot = joystick.axes[index]
         if slot.why == nil then
@@ -648,6 +635,7 @@ local function beginHold(self, hand, joystick, vehicle)
             held.node, held.rotAxis = slot.node, slot.rotAxis
             held.owner, held.toolIndex, held.axis, held.dashboard = slot.owner, slot.toolIndex, slot.axis, slot.dashboard
             held.reference, held.tilt, held.move, held.value, held.slot = nil, 0, 0, nil, slot
+            held.failures = 0
             held.atEndStop = isAtEndStop(self, held)
             if dx ~= nil then
                 local angle, radial = swingAbout(slot.rotAxis, dx, dy, dz)
@@ -659,25 +647,30 @@ local function beginHold(self, hand, joystick, vehicle)
 end
 
 local function tryGrab(self, hand, vehicle)
-    local inUse = self:isHandInUse(hand)
-    local located, why = locateHand(self, hand)
-    local joystick, distance, nearest, nearestDistance
-    if located then
-        joystick, distance = nearestGrabbable(self, hand)
-        nearest, nearestDistance = nearestJoystick(hand)
+    local squeeze = state.squeeze
+    squeeze.hand = hand
+    squeeze.inUse = self:isHandInUse(hand)
+    local world, why = locateHand(self, hand)
+    squeeze.located, squeeze.why = world ~= nil, why
+    squeeze.joystick, squeeze.distance, squeeze.nearest, squeeze.nearestDistance = nil, nil, nil, nil
+    squeeze.holdsWheel, squeeze.taken = false, false
+    if world ~= nil then
+        squeeze.joystick, squeeze.distance = nearestGrabbable(self, hand, world)
+        squeeze.nearest, squeeze.nearestDistance = nearestJoystick(world)
     end
-    if joystick ~= nil and self:isHandHoldingSteeringWheel(hand) == true then
-        joystick, why = nil, "wheel"
+    if squeeze.joystick ~= nil and self:isHandHoldingSteeringWheel(hand) == true then
+        squeeze.joystick, squeeze.holdsWheel = nil, true
     end
-    local mayGrab = inUse and joystick ~= nil and Grab.reserveGrip(self, hand)
-    reportSqueeze(self, hand, inUse, located, why, joystick, mayGrab, distance, nearest, nearestDistance)
-    if mayGrab then beginHold(self, hand, joystick, vehicle) end
+    squeeze.taken = squeeze.inUse and squeeze.joystick ~= nil and Grab.reserveGrip(self, hand)
+    reportSqueeze(self, squeeze)
+    if squeeze.taken then beginHold(self, hand, squeeze.joystick, vehicle, world) end
 end
 
 local function reserveOnHover(self, hand)
     if not Grab.isHoverCandidate(self, hand, state.grips) then return end
-    if not locateHand(self, hand) then return end
-    local joystick = nearestGrabbable(self, hand)
+    local world = locateHand(self, hand)
+    if world == nil then return end
+    local joystick = nearestGrabbable(self, hand, world)
     if joystick ~= nil then Grab.reserveGrip(self, hand) end
 end
 
@@ -700,30 +693,14 @@ local function axisProblem(joystick, held)
     return "its dashboard is gone", nil
 end
 
-local function dropLostAxes(hand, entry, joystick, vehicle)
-    local firstProblem, lost = nil, 0
+local function heldAxesProblem(entry, joystick)
     for index = 1, entry.axisCount do
         local held = entry.axes[index]
         local problem, slot = axisProblem(joystick, held)
-        held.problem, held.slot = problem, slot
-        if problem ~= nil then
-            lost = lost + 1
-            firstProblem = firstProblem or problem
-        end
+        if problem ~= nil then return problem end
+        held.slot = slot
     end
-    if lost == entry.axisCount then return false, firstProblem end
-    local kept = 0
-    for index = 1, entry.axisCount do
-        local held = entry.axes[index]
-        if held.problem ~= nil then
-            releaseAxis(hand, entry, held, vehicle, held.problem)
-        else
-            kept = kept + 1
-            entry.axes[kept], entry.axes[index] = held, entry.axes[kept]
-        end
-    end
-    entry.axisCount = kept
-    return true, nil
+    return nil
 end
 
 local function sendAxis(self, held)
@@ -731,11 +708,11 @@ local function sendAxis(self, held)
     held.value = value
     local ok, failure = sendInput(held.owner, held.axis, held.toolIndex, value)
     if ok then
-        state.inputFailures = 0
+        held.failures = 0
         return false
     end
-    state.inputFailures = state.inputFailures + 1
-    if state.inputFailures < self.CAB_CONTROLS_INPUT_FAILURES_BEFORE_GIVING_UP then return false end
+    held.failures = held.failures + 1
+    if held.failures < self.CAB_CONTROLS_INPUT_FAILURES_BEFORE_GIVING_UP then return false end
     wraps:giveUp("Cylindered.actionEventInput raised: " .. tostring(failure))
     return true
 end
@@ -744,33 +721,33 @@ local function holdEndReason(self, hand, entry, vehicle)
     if entry.vehicle ~= vehicle then return "the controlled vehicle changed" end
     if not state.grips[hand].tracked then return "the hand lost tracking" end
     if not state.grips[hand].gripDown then return "the grip was let go" end
-    local operable, problem = dropLostAxes(hand, entry, state.byNode[entry.node], vehicle)
-    if not operable then return problem end
+    local problem = heldAxesProblem(entry, state.byNode[entry.node])
+    if problem ~= nil then return problem end
     if not Grab.reserveGrip(self, hand) then return "the Virtual Gamepad took the grip" end
-    local located, why = locateHand(self, hand)
-    if not located then return "the hand is not located (" .. tostring(why) .. ")" end
-    if Grab.isPulledAway(entry.pin, state.scratch, self.CAB_CONTROLS_PULL_AWAY_DISTANCE) then
+    local world, why = locateHand(self, hand)
+    if world == nil then return "the hand is not located (" .. tostring(why) .. ")" end
+    if Grab.isPulledAway(entry.pin, world, self.CAB_CONTROLS_PULL_AWAY_DISTANCE) then
         return string.format("the hand was pulled more than %.2f m away from where it took hold", self.CAB_CONTROLS_PULL_AWAY_DISTANCE)
     end
-    return nil
+    return nil, world
 end
 
 local function updateHold(self, hand, vehicle)
     local entry = state.hands[hand]
-    local ending = holdEndReason(self, hand, entry, vehicle)
+    local ending, world = holdEndReason(self, hand, entry, vehicle)
     if ending ~= nil then
         endHold(hand, vehicle, ending)
         return false
     end
     local joystick = state.byNode[entry.node]
-    local dx, dy, dz = handOffset(joystick)
+    local dx, dy, dz = handOffset(joystick, world)
     for index = 1, entry.axisCount do
         local held = entry.axes[index]
         if dx ~= nil then
             local angle, radial = swingAbout(held.rotAxis, dx, dy, dz)
             if radial >= self.CAB_CONTROLS_MIN_SWING_RADIUS then
                 if held.reference == nil then held.reference = angle end
-                held.tilt = wrapAngle(angle - held.reference)
+                held.tilt = Grab.wrapAngle(angle - held.reference)
                 held.move = deflectionFor(self, held.slot, held.tilt)
             end
         end
@@ -783,19 +760,8 @@ end
 function VRCompanion:updateCabControls(dt)
     local grips = state.grips
     Grab.updateGrips(self, grips)
-    local vehicle, reason = availability(self)
-    if reason == nil then
-        discoverJoysticks(vehicle)
-        if state.joystickCount == 0 then
-            reason = "the vehicle has no Cab Joysticks"
-        else
-            reason = inputProblemReason(vehicle)
-        end
-    else
-        state.joystickCount = 0
-        clearTable(state.byNode)
-    end
-    reportAvailability(reason)
+    local vehicle, reason = refreshJoysticks(self)
+    Grab.reportAvailability("Cab Controls", state, reason)
     if reason ~= nil then
         endHoldsUnavailable(self:getControlledVehicle(), reason)
         return
@@ -821,8 +787,12 @@ function VRCompanion:isHandHoldingCabJoystick(hand)
 end
 
 function VRCompanion:getCabJoystickGrabDistance(hand)
-    if state.reason ~= nil or state.hands[hand] == nil or not locateHand(self, hand) then return nil end
-    local _, distance = nearestGrabbable(self, hand)
+    if state.hands[hand] == nil then return nil end
+    local _, reason = refreshJoysticks(self)
+    if reason ~= nil then return nil end
+    local world = locateHand(self, hand)
+    if world == nil then return nil end
+    local _, distance = nearestGrabbable(self, hand, world)
     return distance
 end
 
@@ -833,7 +803,7 @@ function VRCompanion:getCabJoystickHandPose(hand)
 end
 
 function VRCompanion:isCabJoystickHeld()
-    return anyHolding()
+    return Grab.anyHolding(state.hands)
 end
 
 function VRCompanion:isCabControlsAvailable()
@@ -850,43 +820,23 @@ function VRCompanion:setCabControlsEnabled(enabled, save)
 end
 
 function VRCompanion:saveCabControlsSetting(xmlFile, xml)
-    if type(xml.setBool) == "function" then
-        xml.setBool(xmlFile, SETTING_KEY_ENABLED, self.cabControlsEnabled == true)
-    end
+    Grab.writeOnOffSetting(xmlFile, xml, SETTING_KEY_ENABLED, self.cabControlsEnabled == true)
 end
 
 function VRCompanion:loadCabControlsSetting(xmlFile, xml)
-    local loaded = nil
-    if type(xml.getBool) == "function" then
-        loaded = xml.getBool(xmlFile, SETTING_KEY_ENABLED)
-    end
-    if loaded == nil and type(xml.getString) == "function" then
-        local str = xml.getString(xmlFile, SETTING_KEY_ENABLED)
-        if str ~= nil then loaded = VRCompanion.parseOnOffArgument(str) end
-    end
+    local loaded = Grab.readOnOffSetting(xmlFile, xml, SETTING_KEY_ENABLED)
     if loaded ~= nil then
         self.cabControlsEnabled = loaded
     end
 end
 
+local ON_OFF_COMMAND = {
+    name = "Cab Controls", verb = "are", console = "vrCabControls", setter = "setCabControlsEnabled",
+    textKey = "vrCabControls_set", textFallback = "VR Cab Controls: %s (Saved)",
+}
+
 function VRCompanion:consoleCommandSetCabControls(arg)
-    local enabled = VRCompanion.parseOnOffArgument(arg)
-    if arg == nil or arg == "" or string.lower(tostring(arg)) == "status" then
-        return string.format("Cab Controls are %s. Usage: vrCabControls <on|off> (saved)", self.cabControlsEnabled == true and "on" or "off")
-    end
-    if enabled == nil then
-        return "Usage: vrCabControls <on|off>"
-    end
-    self:setCabControlsEnabled(enabled, true)
-    local mission = g_currentMission or _G.g_currentMission
-    if mission ~= nil and type(mission.showBlinkingWarning) == "function" then
-        pcall(function()
-            mission:showBlinkingWarning(VRCompanion.formatLocalisedText("vrCabControls_set", "VR Cab Controls: %s (Saved)",
-                VRCompanion.onOffText(enabled)), 2500)
-        end)
-    end
-    print(string.format("[FS25_VR] Cab Controls set to: %s", enabled and "on" or "off"))
-    return string.format("Cab Controls set to: %s (Saved)", enabled and "on" or "off")
+    return Grab.consoleCommandOnOff(self, arg, ON_OFF_COMMAND, self.cabControlsEnabled == true)
 end
 
 local SETTING_KEY_DEADZONE = "vrSettings.cabControlsDeadzone"
@@ -931,38 +881,45 @@ function VRCompanion:loadCabControlsTiltSetting(xmlFile, xml)
     self:setCabControlsTilt(deadzone, full, false)
 end
 
-local function tiltCommand(self, arg, which)
-    local isDeadzone = which == "deadzone"
-    local label = isDeadzone and "Cab Controls deadzone" or "Cab Controls full deflection angle"
-    local usage = isDeadzone and DEADZONE_USAGE or FULL_DEFLECTION_USAGE
-    local current = isDeadzone and self.cabControlsDeadzoneDegrees or self.cabControlsFullDeflectionDegrees
+local DEADZONE_SETTING = {
+    label = "Cab Controls deadzone",
+    usage = DEADZONE_USAGE,
+    current = "cabControlsDeadzoneDegrees",
+    default = "DEFAULT_CAB_CONTROLS_DEADZONE_DEGREES",
+    change = function(self, degrees) return self:setCabControlsTilt(degrees, self.cabControlsFullDeflectionDegrees, true) end,
+}
+
+local FULL_DEFLECTION_SETTING = {
+    label = "Cab Controls full deflection angle",
+    usage = FULL_DEFLECTION_USAGE,
+    current = "cabControlsFullDeflectionDegrees",
+    default = "DEFAULT_CAB_CONTROLS_FULL_DEFLECTION_DEGREES",
+    change = function(self, degrees) return self:setCabControlsTilt(self.cabControlsDeadzoneDegrees, degrees, true) end,
+}
+
+local function tiltCommand(self, arg, setting)
     if arg == nil or arg == "" then
-        return string.format("%s is %.1f degrees. %s", label, current, usage)
+        return string.format("%s is %.1f degrees. %s", setting.label, self[setting.current], setting.usage)
     end
     local requested
     if string.lower(tostring(arg)) == "default" then
-        requested = isDeadzone and self.DEFAULT_CAB_CONTROLS_DEADZONE_DEGREES or self.DEFAULT_CAB_CONTROLS_FULL_DEFLECTION_DEGREES
+        requested = self[setting.default]
     else
         requested = tonumber(arg)
-        if requested == nil then return usage end
+        if requested == nil then return setting.usage end
     end
-    local ok, problem
-    if isDeadzone then
-        ok, problem = self:setCabControlsTilt(requested, self.cabControlsFullDeflectionDegrees, true)
-    else
-        ok, problem = self:setCabControlsTilt(self.cabControlsDeadzoneDegrees, requested, true)
-    end
-    if not ok then return string.format("%s not changed: %s. %s", label, problem, usage) end
-    print(string.format("[FS25_VR] %s set to: %.1f degrees", label, requested))
-    return string.format("%s set to: %.1f degrees (Saved)", label, requested)
+    local ok, problem = setting.change(self, requested)
+    if not ok then return string.format("%s not changed: %s. %s", setting.label, problem, setting.usage) end
+    print(string.format("[FS25_VR] %s set to: %.1f degrees", setting.label, requested))
+    return string.format("%s set to: %.1f degrees (Saved)", setting.label, requested)
 end
 
 function VRCompanion:consoleCommandCabControlsDeadzone(arg)
-    return tiltCommand(self, arg, "deadzone")
+    return tiltCommand(self, arg, DEADZONE_SETTING)
 end
 
 function VRCompanion:consoleCommandCabControlsFullDeflection(arg)
-    return tiltCommand(self, arg, "full")
+    return tiltCommand(self, arg, FULL_DEFLECTION_SETTING)
 end
 
 local function nodeName(node)
@@ -1009,16 +966,13 @@ end
 
 local function describeHand(self, hand)
     local pose = self:getHandState(hand)
-    local name = (HAND_NAMES[hand]:gsub("^%l", string.upper))
     local holding = state.hands[hand].holding and "holding" or "not holding"
-    local located, why = locateHand(self, hand)
+    local world, why = locateHand(self, hand)
     local where
-    if not located then
+    if world == nil then
         where = "not located (" .. tostring(why) .. ")"
-    elseif state.joystickCount == 0 then
-        where = "no Cab Joystick to measure from"
     else
-        local nearest, distance = nearestJoystick(hand)
+        local nearest, distance = nearestJoystick(world)
         if nearest == nil then
             where = "no Cab Joystick to measure from"
         else
@@ -1034,16 +988,16 @@ local function describeHand(self, hand)
             describeHold(entry))
     end
     local ended = state.lastEnd[hand] ~= nil and (", last hold ended: " .. state.lastEnd[hand]) or ""
-    return string.format("%s hand: %s, grip %.2f, %s%s%s", name, where, pose.grip or 0, holding, sentText, ended)
+    return string.format("%s hand: %s, grip %.2f, %s%s%s", Grab.HAND_LABELS[hand], where, pose.grip or 0, holding, sentText, ended)
 end
 
 local function joystickCandidate(self, hand, reason)
     if reason ~= nil then return nil, nil, reason end
-    local located, why = locateHand(self, hand)
-    if not located then return nil, nil, "the hand is not located (" .. tostring(why) .. ")" end
-    local joystick, distance = nearestGrabbable(self, hand)
+    local world, why = locateHand(self, hand)
+    if world == nil then return nil, nil, "the hand is not located (" .. tostring(why) .. ")" end
+    local joystick, distance = nearestGrabbable(self, hand, world)
     if joystick ~= nil then return joystick, distance, nil end
-    local nearest, nearestDistance = nearestJoystick()
+    local nearest, nearestDistance = nearestJoystick(world)
     if nearest == nil then return nil, nil, "there is none" end
     if nearestDistance > self.CAB_CONTROLS_GRAB_RADIUS then
         return nil, nil, string.format("the nearest is %.2f m away, reach is %.2f m", nearestDistance, self.CAB_CONTROLS_GRAB_RADIUS)
@@ -1058,7 +1012,7 @@ local function wheelCandidate(self, hand)
 end
 
 local function describeChoice(self, hand, reason)
-    local name = (HAND_NAMES[hand]:gsub("^%l", string.upper))
+    local name = Grab.HAND_LABELS[hand]
     if state.hands[hand].holding then return name .. " hand would take: nothing (it holds a Cab Joystick)" end
     if self:isHandHoldingSteeringWheel(hand) == true then return name .. " hand would take: nothing (it holds the Steering Wheel)" end
     local joystick, joystickDistance, joystickWhy = joystickCandidate(self, hand, reason)
@@ -1088,7 +1042,7 @@ local function diagnosticFields(self)
         clearTable(state.byNode)
     end
     local _, reason = availability(self)
-    if reason == nil and count == 0 then reason = "the vehicle has no Cab Joysticks" end
+    if reason == nil and count == 0 then reason = NO_JOYSTICKS end
     local fields = {
         string.format("Cab Controls: %s", self.cabControlsEnabled == true and "on" or "off"),
         reason == nil and "available: yes" or ("available: no (" .. reason .. ")"),

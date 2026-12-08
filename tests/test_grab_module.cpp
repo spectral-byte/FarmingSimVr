@@ -168,3 +168,58 @@ TEST_F(GrabModuleTest, ThereIsNoPullAwayWithoutAPinTheEngineCanCarry) {
     )luau", "=noEngineNodes"), 0);
     EXPECT_EQ(EvalLua(L, "VRCompanion.Grab.isPulledAway(_G.pin, { x = 9, y = 9, z = 9 }, 0.3)"), "false");
 }
+
+TEST_F(GrabModuleTest, AnAngleIsWrappedToMinusPiToPiAndAnyHoldingSaysWhetherEitherHandHolds) {
+    EXPECT_NEAR(std::stod(EvalLua(L, "VRCompanion.Grab.wrapAngle(3 * math.pi / 2)")), -3.14159265358979 / 2, 1e-9);
+    EXPECT_NEAR(std::stod(EvalLua(L, "VRCompanion.Grab.wrapAngle(-3 * math.pi / 2)")), 3.14159265358979 / 2, 1e-9);
+    EXPECT_NEAR(std::stod(EvalLua(L, "VRCompanion.Grab.wrapAngle(0.25)")), 0.25, 1e-9);
+
+    EXPECT_EQ(EvalLua(L, "VRCompanion.Grab.anyHolding({ [0] = { holding = false }, [1] = { holding = false } })"), "false");
+    EXPECT_EQ(EvalLua(L, "VRCompanion.Grab.anyHolding({ [0] = { holding = false }, [1] = { holding = true } })"), "true");
+}
+
+TEST_F(GrabModuleTest, AskingAVehicleGivesTheAnswerAndNilWhenTheMethodIsMissingOrRaises) {
+    ASSERT_EQ(RunLuauChunk(L, R"luau(
+        _G.vehicle = {
+            answers = function(self, a, b) return self.base + a + b end,
+            raises = function() error("broken") end,
+            base = 10,
+        }
+    )luau", "=vehicle"), 0);
+    EXPECT_EQ(EvalLua(L, "VRCompanion.Grab.askVehicle(_G.vehicle, 'answers', 1, 2)"), "13");
+    EXPECT_EQ(EvalLua(L, "VRCompanion.Grab.askVehicle(_G.vehicle, 'raises')"), "nil");
+    EXPECT_EQ(EvalLua(L, "VRCompanion.Grab.askVehicle(_G.vehicle, 'missing')"), "nil");
+}
+
+TEST_F(GrabModuleTest, AvailabilityIsReportedOnlyWhenItChangesAndKeptInTheState) {
+    ASSERT_EQ(RunLuauChunk(L, R"luau(
+        _G.report = {}
+        _G.printed = {}
+        local realPrint = print
+        print = function(text) table.insert(_G.printed, text) end
+        VRCompanion.Grab.reportAvailability("Thing", _G.report, "a menu is open")
+        VRCompanion.Grab.reportAvailability("Thing", _G.report, "a menu is open")
+        VRCompanion.Grab.reportAvailability("Thing", _G.report, nil)
+        print = realPrint
+    )luau", "=reports"), 0);
+    EXPECT_EQ(EvalLua(L, "#_G.printed"), "2");
+    EXPECT_EQ(EvalLua(L, "_G.printed[1]"), "[FS25_VR] Thing: unavailable (a menu is open)");
+    EXPECT_EQ(EvalLua(L, "_G.printed[2]"), "[FS25_VR] Thing: available");
+    EXPECT_EQ(EvalLua(L, "_G.report.reason"), "nil");
+}
+
+TEST_F(GrabModuleTest, AnOnOffSettingIsReadFromABooleanOrAStringAndNilWhenAbsent) {
+    ASSERT_EQ(RunLuauChunk(L, R"luau(
+        _G.stored = {}
+        _G.xml = {
+            getBool = function(_, key) local v = _G.stored[key]; if type(v) == "boolean" then return v end return nil end,
+            getString = function(_, key) local v = _G.stored[key]; if type(v) == "string" then return v end return nil end,
+            setBool = function(_, key, value) _G.stored[key] = value end,
+        }
+    )luau", "=xml"), 0);
+    EXPECT_EQ(EvalLua(L, "VRCompanion.Grab.readOnOffSetting(0, _G.xml, 'k')"), "nil");
+    ASSERT_EQ(RunLuauChunk(L, "VRCompanion.Grab.writeOnOffSetting(0, _G.xml, 'k', false)", "=write"), 0);
+    EXPECT_EQ(EvalLua(L, "VRCompanion.Grab.readOnOffSetting(0, _G.xml, 'k')"), "false");
+    ASSERT_EQ(RunLuauChunk(L, "_G.stored.k = 'on'", "=asString"), 0);
+    EXPECT_EQ(EvalLua(L, "VRCompanion.Grab.readOnOffSetting(0, _G.xml, 'k')"), "true");
+}
