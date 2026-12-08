@@ -195,8 +195,16 @@ test("TheGuiVisibilityPollAllocatesNothingWhileAStereoDialogShows", function()
         string.format("the GUI visibility poll allocated %d bytes over %d polls with a Stereo Dialog showing", bytes, UPDATES))
 end)
 
-local function withGlobals(overrides, fn)
-    local saved = {}
+loadstring(require("@lune/fs").readFile("tests/stubs/text_draw.luau"), "=textDraw")()
+local TEXT_STUB_GLOBALS = { "RenderText", "renderText3D", "setTextAlignment", "setTextVerticalAlignment", "setTextBold",
+    "setTextColor", "setTextDepthTestEnabled", "utf8Strlen", "utf8Substr", "getText3DWidth" }
+
+local function withGlobals(overrides, fn, withTextStubs)
+    local saved, savedText = {}, {}
+    if withTextStubs then
+        for _, name in ipairs(TEXT_STUB_GLOBALS) do savedText[name] = _G[name] end
+        StubText.install({ countOnly = true })
+    end
     for k, v in pairs(overrides) do
         saved[k] = _G[k]
         _G[k] = v
@@ -207,6 +215,9 @@ local function withGlobals(overrides, fn)
     end
     for k in pairs(overrides) do
         if saved[k] == nil then _G[k] = nil end
+    end
+    if withTextStubs then
+        for _, name in ipairs(TEXT_STUB_GLOBALS) do _G[name] = savedText[name] end
     end
     assert(ok, tostring(err))
 end
@@ -741,7 +752,6 @@ test("TheHoverLabelAllocatesNothingWhileShowingOnAnAnimatedObject", function()
         getHeldHandTool = function() return nil end,
         getLookRay = function(player) return 0, 1.7, 0, 0, 0, -1 end,
     }
-    local drawn, shadows = 0, 0
     withGlobals({
         g_time = 10000,
         g_inputBinding = { getMousePosition = function() return 0.5, 0.5 end },
@@ -756,13 +766,6 @@ test("TheHoverLabelAllocatesNothingWhileShowingOnAnAnimatedObject", function()
         AnimatedObject = animatedObjCls,
         AnimatedObjectActivatable = animatedActivatableCls,
         Player = { getLookRay = localPlayerObj.getLookRay },
-        RenderText = { ALIGN_LEFT = 0, ALIGN_CENTER = 1, ALIGN_RIGHT = 2, VERTICAL_ALIGN_BASELINE = 0 },
-        renderText3D = function(x, y, z, rx, ry, rz, size, text) drawn = drawn + 1 end,
-        setTextAlignment = function() end,
-        setTextVerticalAlignment = function() end,
-        setTextBold = function() end,
-        setTextColor = function() end,
-        setTextDepthTestEnabled = function() end,
         drawDebugLine = function() end,
         drawDebugPoint = function() end,
         entityExists = function(node) return node ~= nil and node ~= 0 end,
@@ -790,8 +793,8 @@ test("TheHoverLabelAllocatesNothingWhileShowingOnAnAnimatedObject", function()
             VRCompanion:updateMotionControllers(16.6)
         end
         VRCompanion:placePointerRayForRender()
-        assert(drawn > 0, "the label must be showing before the allocations are counted")
-        drawn = 0
+        assert(StubText.rendered > 0, "the label must be showing before the allocations are counted")
+        StubText.rendered = 0
         local bytes = bytesAllocatedOver(UPDATES, function()
             g_time = g_time + 16
             VRCompanion:updateMotionControllers(16.6)
@@ -801,10 +804,10 @@ test("TheHoverLabelAllocatesNothingWhileShowingOnAnAnimatedObject", function()
         local labelled = VRCompanion:getPointerRay().label
         VRCompanion:runSubsystemMapUnload()
         assert(labelled == "Open the barn door", "the label is the door's text, not " .. tostring(labelled))
-        assert(drawn >= UPDATES * 4, "a label is drawn twice (shadow and text) for each placed frame")
+        assert(StubText.rendered >= UPDATES * 4, "a label is drawn twice (shadow and text) for each placed frame")
         assert(bytes <= SLACK_BYTES,
             string.format("the Hover Label allocated %d bytes over %d updates", bytes, UPDATES))
-    end)
+    end, true)
 end)
 
 test("TheHoverLabelAllocatesNothingWhileShowingOnACouplingPoint", function()
@@ -845,7 +848,6 @@ test("TheHoverLabelAllocatesNothingWhileShowingOnACouplingPoint", function()
         getHeldHandTool = function() return nil end,
         getLookRay = function(player) return 0, 1.7, 0, 0, 0, -1 end,
     }
-    local drawn = 0
     withGlobals({
         g_time = 10000,
         g_inputBinding = { getMousePosition = function() return 0.5, 0.5 end },
@@ -854,13 +856,6 @@ test("TheHoverLabelAllocatesNothingWhileShowingOnACouplingPoint", function()
         g_manualAttach = { vehicleAttachmentHandler = handler, canPlayerPerformManualAttachment = true },
         VehicleAttachmentHandler = handlerClass,
         Player = { getLookRay = localPlayerObj.getLookRay },
-        RenderText = { ALIGN_LEFT = 0, ALIGN_CENTER = 1, ALIGN_RIGHT = 2, VERTICAL_ALIGN_BASELINE = 0 },
-        renderText3D = function(x, y, z, rx, ry, rz, size, text) drawn = drawn + 1 end,
-        setTextAlignment = function() end,
-        setTextVerticalAlignment = function() end,
-        setTextBold = function() end,
-        setTextColor = function() end,
-        setTextDepthTestEnabled = function() end,
         drawDebugLine = function() end,
         drawDebugPoint = function() end,
         entityExists = function(node) return node ~= nil and node ~= 0 end,
@@ -890,8 +885,8 @@ test("TheHoverLabelAllocatesNothingWhileShowingOnACouplingPoint", function()
             VRCompanion:updateMotionControllers(16.6)
         end
         VRCompanion:placePointerRayForRender()
-        assert(drawn > 0, "the label must be showing before the allocations are counted")
-        drawn = 0
+        assert(StubText.rendered > 0, "the label must be showing before the allocations are counted")
+        StubText.rendered = 0
         local bytes = bytesAllocatedOver(UPDATES, function()
             g_time = g_time + 16
             VRCompanion:updateMotionControllers(16.6)
@@ -903,10 +898,10 @@ test("TheHoverLabelAllocatesNothingWhileShowingOnACouplingPoint", function()
         VRCompanion:runSubsystemMapUnload()
         assert(kind == "couplingPoint", "the ray is on the Coupling Point, not " .. tostring(kind))
         assert(labelled == "Detach: Plow", "the label is Manual Attach's text and the Implement's name, not " .. tostring(labelled))
-        assert(drawn >= UPDATES * 4, "a label is drawn twice (shadow and text) for each placed frame")
+        assert(StubText.rendered >= UPDATES * 4, "a label is drawn twice (shadow and text) for each placed frame")
         assert(bytes <= SLACK_BYTES,
             string.format("the Hover Label on a Coupling Point allocated %d bytes over %d updates", bytes, UPDATES))
-    end)
+    end, true)
 end)
 
 test("TheHoverLabelAllocatesNothingWhileShowingOnAnObjectGrabTarget", function()
@@ -933,7 +928,6 @@ test("TheHoverLabelAllocatesNothingWhileShowingOnAnObjectGrabTarget", function()
         targeter = { closestTargetsByKey = { [handToolHandsCls] = grabbableTarget } },
     }
     local gameObject = { getName = function(self) return "Seed pallet" end }
-    local drawn = 0
     withGlobals({
         g_time = 10000,
         g_inputBinding = { getMousePosition = function() return 0.5, 0.5 end },
@@ -941,13 +935,6 @@ test("TheHoverLabelAllocatesNothingWhileShowingOnAnObjectGrabTarget", function()
         g_currentMission = { player = localPlayerObj, getNodeObject = function(mission, node) return gameObject end },
         Player = { getLookRay = localPlayerObj.getLookRay },
         HandToolHands = handToolHandsCls,
-        RenderText = { ALIGN_LEFT = 0, ALIGN_CENTER = 1, ALIGN_RIGHT = 2, VERTICAL_ALIGN_BASELINE = 0 },
-        renderText3D = function(x, y, z, rx, ry, rz, size, text) drawn = drawn + 1 end,
-        setTextAlignment = function() end,
-        setTextVerticalAlignment = function() end,
-        setTextBold = function() end,
-        setTextColor = function() end,
-        setTextDepthTestEnabled = function() end,
         drawDebugLine = function() end,
         drawDebugPoint = function() end,
         entityExists = function(node) return node ~= nil and node ~= 0 end,
@@ -974,8 +961,8 @@ test("TheHoverLabelAllocatesNothingWhileShowingOnAnObjectGrabTarget", function()
             VRCompanion:updateMotionControllers(16.6)
         end
         VRCompanion:placePointerRayForRender()
-        assert(drawn > 0, "the label must be showing before the allocations are counted")
-        drawn = 0
+        assert(StubText.rendered > 0, "the label must be showing before the allocations are counted")
+        StubText.rendered = 0
         local bytes = bytesAllocatedOver(UPDATES, function()
             g_time = g_time + 16
             VRCompanion:updateMotionControllers(16.6)
@@ -987,10 +974,10 @@ test("TheHoverLabelAllocatesNothingWhileShowingOnAnObjectGrabTarget", function()
         VRCompanion:runSubsystemMapUnload()
         assert(kind == "objectGrab", "the ray is on the Object Grab target, not " .. tostring(kind))
         assert(labelled == "Seed pallet", "the label is the object's name, not " .. tostring(labelled))
-        assert(drawn >= UPDATES * 4, "a label is drawn twice (shadow and text) for each placed frame")
+        assert(StubText.rendered >= UPDATES * 4, "a label is drawn twice (shadow and text) for each placed frame")
         assert(bytes <= SLACK_BYTES,
             string.format("the Hover Label allocated %d bytes over %d updates", bytes, UPDATES))
-    end)
+    end, true)
 end)
 
 test("TheHoverLabelAllocatesNothingWhileShowingOnAClickPoint", function()
@@ -1008,8 +995,8 @@ test("TheHoverLabelAllocatesNothingWhileShowingOnAClickPoint", function()
         onActionEventExecute = function() end,
     }
     local controller = {
-        stateOn = false,
-        getActionText = function(self) return self.stateOn and "Stop the engine" or "Start the engine" end,
+        stateValue = 0,
+        getActionText = function(self) return self.stateValue > 0.5 and "Stop the engine" or "Start the engine" end,
     }
     local point = setmetatable({ node = pointNode, interactiveController = controller }, { __index = clickPointCls })
     local localPlayerObj = {
@@ -1019,7 +1006,6 @@ test("TheHoverLabelAllocatesNothingWhileShowingOnAClickPoint", function()
         getHeldHandTool = function() return nil end,
         getLookRay = function(player) return 0, 1.7, 0, 0, 0, -1 end,
     }
-    local drawn = 0
     withGlobals({
         g_time = 10000,
         g_inputBinding = { getMousePosition = function() return 0.5, 0.5 end },
@@ -1035,13 +1021,6 @@ test("TheHoverLabelAllocatesNothingWhileShowingOnAClickPoint", function()
         CollisionMask = { ALL = 0xFFFFFFFF },
         CollisionFlag = { TRIGGER = 1, PLAYER = 2, TERRAIN = 4, TERRAIN_DELTA = 8, TERRAIN_DISPLACEMENT = 16 },
         Player = { getLookRay = localPlayerObj.getLookRay },
-        RenderText = { ALIGN_LEFT = 0, ALIGN_CENTER = 1, ALIGN_RIGHT = 2, VERTICAL_ALIGN_BASELINE = 0 },
-        renderText3D = function(x, y, z, rx, ry, rz, size, text) drawn = drawn + 1 end,
-        setTextAlignment = function() end,
-        setTextVerticalAlignment = function() end,
-        setTextBold = function() end,
-        setTextColor = function() end,
-        setTextDepthTestEnabled = function() end,
         drawDebugLine = function() end,
         drawDebugPoint = function() end,
         entityExists = function(node) return node ~= nil and node ~= 0 end,
@@ -1072,24 +1051,32 @@ test("TheHoverLabelAllocatesNothingWhileShowingOnAClickPoint", function()
         end
         for _ = 1, 5 do frame() end
         VRCompanion:placePointerRayForRender()
-        assert(drawn > 0, "the label must be showing before the allocations are counted")
-        drawn = 0
+        assert(StubText.rendered > 0, "the label must be showing before the allocations are counted")
+        StubText.rendered = 0
         local bytes = bytesAllocatedOver(UPDATES, function()
             frame()
             VRCompanion:placePointerRayForRender()
             VRCompanion:placePointerRayForRender()
         end)
         local labelled = VRCompanion:getPointerRay().label
-        controller.stateOn = true
+        controller.stateValue = 1
         frame()
         local changed = VRCompanion:getPointerRay().label
+        local asked = 0
+        controller.getActionText = function(self)
+            asked = asked + 1
+            return string.format("Window: %d percent", asked)
+        end
+        for _ = 1, UPDATES do frame() end
         VRCompanion:runSubsystemMapUnload()
         assert(labelled == "Start the engine", "the label is the Click Point's text, not " .. tostring(labelled))
         assert(changed == "Stop the engine", "and follows its state, not " .. tostring(changed))
-        assert(drawn >= UPDATES * 4, "a label is drawn twice (shadow and text) for each placed frame")
+        assert(asked >= 1 and asked <= UPDATES / 10,
+            string.format("a text built on every call was asked for %d times over %d updates", asked, UPDATES))
+        assert(StubText.rendered >= UPDATES * 4, "a label is drawn twice (shadow and text) for each placed frame")
         assert(bytes <= SLACK_BYTES,
             string.format("the Hover Label on a Click Point allocated %d bytes over %d updates", bytes, UPDATES))
-    end)
+    end, true)
 end)
 
 

@@ -48,9 +48,47 @@ TEST_F(HoverLabelClickPointTest, TheTextFollowsTheClickPointsStateWhereInteracti
     ASSERT_EQ(EvalLua(L, "#StubIC.executed"), "1");
     EXPECT_EQ(Texts(), "Stop beacons|Stop beacons") << "on: a pull stops them";
 
-    Lua("StubIC.points[1].interactiveController.stateOn = false");
+    Lua("StubIC.points[1].interactiveController.stateValue = 0");
     FRAMES(1);
     EXPECT_EQ(Texts(), "Start beacons|Start beacons") << "changed by the game, not by a pull";
+}
+
+TEST_F(HoverLabelClickPointTest, TheTextIsNotAskedForEveryUpdateWhileNothingAboutTheClickPointChanges) {
+    ASSERT_NO_FATAL_FAILURE(StartWithLabelStubs());
+    Lua("StubIC.addPoint('beacons', -0.4, -0.2, 1.0, { posText = 'Stop beacons', negText = 'Start beacons' })");
+    POINT_HAND(kRight, kHandX, kHandY, kHandZ);
+    FRAMES(12);
+    ASSERT_EQ(EvalLua(L, "StubIC.selected()"), "beacons");
+    Lua(R"luau(
+        _G.textAsked = 0
+        local controller = StubIC.points[1].interactiveController
+        local original = controller.getActionText
+        controller.getActionText = function(self, getForced)
+            textAsked = textAsked + 1
+            return original(self, getForced)
+        end
+    )luau");
+    FRAMES(60);
+    EXPECT_EQ(Texts(), "Start beacons|Start beacons");
+    EXPECT_LE(Number(L, "textAsked"), 8.0) << "60 updates ask for the text only now and then";
+
+    Lua("textAsked = 0");
+    Lua("StubIC.points[1].interactiveController.stateValue = 1");
+    FRAMES(1);
+    EXPECT_EQ(Texts(), "Stop beacons|Stop beacons") << "a change of the controller's state is read at once";
+    EXPECT_GE(Number(L, "textAsked"), 1.0);
+}
+
+TEST_F(HoverLabelClickPointTest, ATextAnActorForcesAndChangesWithoutTheControllersStateChangingIsReadAgainWithinASecond) {
+    ASSERT_NO_FATAL_FAILURE(StartWithLabelStubs());
+    Lua("StubIC.addPoint('window', -0.4, -0.2, 1.0, { posText = 'Close window', negText = 'Open window', forcedText = 'Window: 40 percent' })");
+    POINT_HAND(kRight, kHandX, kHandY, kHandZ);
+    FRAMES(12);
+    ASSERT_EQ(Texts(), "Window: 40 percent|Window: 40 percent");
+
+    Lua("StubIC.points[1].interactiveController.forcedText = 'Window: 80 percent'");
+    FRAMES(60);
+    EXPECT_EQ(Texts(), "Window: 80 percent|Window: 80 percent");
 }
 
 TEST_F(HoverLabelClickPointTest, TheTextIsTheOneInteractiveControlForcesWhereAnActorForcesOneAndTheSelectedClickPointsOwnOtherwise) {
@@ -91,8 +129,9 @@ TEST_F(HoverLabelClickPointTest, ACouplingPointThatWinsTheConeTakesTheRayWithNoC
 
     ASSERT_EQ(DrawnEnd(), kRearHitch) << "the hitch is nearer the ray's centre";
     ASSERT_EQ(EvalLua(L, "tostring(StubIC.selected())"), "nil");
-    EXPECT_EQ(Texts(), "") << "no Click Point text on the Coupling Point";
-    EXPECT_EQ(Calls(), 0);
+    const std::string texts = Texts();
+    EXPECT_EQ(texts.find("lift"), std::string::npos) << "no Click Point text on the Coupling Point: " << texts;
+    EXPECT_NE(texts.find("Attach"), std::string::npos) << "the Coupling Point's own label: " << texts;
 }
 
 TEST_F(HoverLabelClickPointTest, AClickPointWithoutActionTextDrawsNoLabelAndStaysClickable) {
@@ -118,11 +157,11 @@ TEST_F(HoverLabelClickPointTest, AClickPointWhoseControllerHasNoActionTextFuncti
     EXPECT_EQ(Calls(), 0);
 
     Lua("StubIC.points[1].interactiveController.getActionText = function() return '' end");
-    FRAMES(1);
+    FRAMES(60);
     EXPECT_EQ(Calls(), 0);
 
     Lua("StubIC.points[1].interactiveController.getActionText = function() error('boom') end");
-    FRAMES(1);
+    FRAMES(60);
     EXPECT_EQ(DrawnEnd(), "-0.40 -0.20 1.00");
     EXPECT_EQ(Calls(), 0);
 }

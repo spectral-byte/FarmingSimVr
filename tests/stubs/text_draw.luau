@@ -23,14 +23,24 @@
             end
             _G.setTextDepthTestEnabled = function(value) S.current.depthTest = value end
         end
-        _G.utf8Strlen = function(text) return #text end
-        _G.utf8Substr = function(text, from, count) return string.sub(text, from + 1, from + count) end
+        _G.utf8Strlen = function(text) return utf8.len(text) or #text end
+        _G.utf8Substr = function(text, from, count)
+            local first = utf8.offset(text, from + 1) or (#text + 1)
+            local last = utf8.offset(text, from + count + 1) or (#text + 1)
+            return string.sub(text, first, last - 1)
+        end
         _G.getText3DWidth = function(size, text) return size * 0.5 * #text end
         if options.missing == true then
             _G.renderText3D = nil
             return
         end
+        S.rendered = 0
+        if options.countOnly == true then
+            _G.renderText3D = function() S.rendered = S.rendered + 1 end
+            return
+        end
         _G.renderText3D = function(x, y, z, rx, ry, rz, size, text)
+            S.rendered = S.rendered + 1
             local current = S.current
             table.insert(S.calls, {
                 x = x, y = y, z = z, rx = rx, ry = ry, rz = rz, size = size, text = text,

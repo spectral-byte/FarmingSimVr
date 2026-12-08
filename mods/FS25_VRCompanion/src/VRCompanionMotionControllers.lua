@@ -1,5 +1,7 @@
 VRCompanion = VRCompanion or {}
 
+local engine = VRCompanion.getEngineGlobal
+
 VRCompanion.MOTION_HAND_LEFT = 0
 VRCompanion.MOTION_HAND_RIGHT = 1
 VRCompanion.pointerHand = nil
@@ -27,7 +29,8 @@ VRCompanion.POINTER_RAY_LENGTH = 3
 VRCompanion.DEFAULT_POINTER_LABELS_ENABLED = true
 VRCompanion.pointerLabelsEnabled = VRCompanion.DEFAULT_POINTER_LABELS_ENABLED
 VRCompanion.pointerLabelSources = VRCompanion.pointerLabelSources or {}
-VRCompanion.POINTER_LABEL_MAX_LENGTH = 28
+VRCompanion.POINTER_LABEL_MAX_LENGTH = 32
+VRCompanion.POINTER_LABEL_NAME_MAX_LENGTH = 14
 VRCompanion.POINTER_LABEL_SIZE_PER_METRE = 0.03
 VRCompanion.POINTER_LABEL_MIN_SIZE = 0.02
 VRCompanion.POINTER_LABEL_MAX_SIZE = 0.12
@@ -547,23 +550,29 @@ local function noteRayInHead(self, ray)
     inHead.valid = true
 end
 
-local function clampPointerLabel(self, targetKind)
+local function clampLength(text, limit)
+    local length, substr = engine("utf8Strlen"), engine("utf8Substr")
+    if type(length) == "function" and type(substr) == "function" then
+        if length(text) > limit then return substr(text, 0, limit) end
+        return text
+    end
+    if #text > limit then return string.sub(text, 1, limit) end
+    return text
+end
+
+local function resolvePointerLabel(self, targetKind)
     local source = self.pointerLabelSources[targetKind]
     if source == nil then return nil end
-    local ok, text = pcall(source, self)
+    local ok, text, name = pcall(source, self)
     if not ok or type(text) ~= "string" or text == "" then return nil end
-    if text == state.labelSource then return state.labelClamped end
-    local limit = self.POINTER_LABEL_MAX_LENGTH
-    local length = utf8Strlen or (_G and _G.utf8Strlen)
-    local substr = utf8Substr or (_G and _G.utf8Substr)
-    local clamped = text
-    if type(length) == "function" and type(substr) == "function" then
-        if length(text) > limit then clamped = substr(text, 0, limit) end
-    elseif #text > limit then
-        clamped = string.sub(text, 1, limit)
+    if type(name) ~= "string" or name == "" then name = nil end
+    if text == state.labelText and name == state.labelName then return state.label end
+    local label = clampLength(text, self.POINTER_LABEL_MAX_LENGTH)
+    if name ~= nil then
+        label = label .. ": " .. clampLength(name, self.POINTER_LABEL_NAME_MAX_LENGTH)
     end
-    state.labelSource, state.labelClamped = text, clamped
-    return clamped
+    state.labelText, state.labelName, state.label = text, name, label
+    return label
 end
 
 function VRCompanion:updatePointerRay(dt)
@@ -634,7 +643,7 @@ function VRCompanion:updatePointerRay(dt)
         end
         noteRayInHead(self, ray)
         if self.pointerLabelsEnabled ~= false then
-            ray.label = clampPointerLabel(self, targetKind)
+            ray.label = resolvePointerLabel(self, targetKind)
         end
     end
 end
@@ -685,22 +694,36 @@ local RAY_COLORS = {
     objectGrab = { 0.95, 0.90, 0.25, 1.00, 1.00, 0.75 },
 }
 
-local function textNative(name)
-    local fn = _G and _G[name]
-    if type(fn) == "function" then return fn end
-    return nil
+local LABEL_TEXT_STATE = { align = "ALIGN_CENTER", vertical = "VERTICAL_ALIGN_BASELINE", bold = true, depthTest = false }
+local GAME_TEXT_STATE = { align = "ALIGN_LEFT", vertical = "VERTICAL_ALIGN_BASELINE", bold = false, depthTest = true }
+local GAME_TEXT_COLOUR = { 1, 1, 1, 1 }
+
+local function applyTextState(shape, colour)
+    local renderText = engine("RenderText")
+    local setAlign, setVertical = engine("setTextAlignment"), engine("setTextVerticalAlignment")
+    if type(renderText) == "table" then
+        if type(setAlign) == "function" then setAlign(renderText[shape.align]) end
+        if type(setVertical) == "function" then setVertical(renderText[shape.vertical]) end
+    end
+    local setBold, setDepthTest, setColor = engine("setTextBold"), engine("setTextDepthTestEnabled"), engine("setTextColor")
+    if type(setBold) == "function" then setBold(shape.bold) end
+    if type(setDepthTest) == "function" then setDepthTest(shape.depthTest) end
+    if type(setColor) == "function" then setColor(colour[1], colour[2], colour[3], colour[4]) end
 end
 
-local function setTextColour(setColor, colour)
-    if setColor ~= nil then setColor(colour[1], colour[2], colour[3], colour[4]) end
+local function renderLabelWithShadow(self, render, label, ex, y, ez, yaw, size, nudge)
+    applyTextState(LABEL_TEXT_STATE, self.POINTER_LABEL_SHADOW_COLOR)
+    render(ex + math.cos(yaw) * nudge, y - nudge, ez - math.sin(yaw) * nudge, 0, yaw, 0, size, label)
+    applyTextState(LABEL_TEXT_STATE, self.POINTER_LABEL_COLOR)
+    render(ex, y, ez, 0, yaw, 0, size, label)
 end
 
 local function drawPointerLabel(self, localToWorldFn, listener, ex, ey, ez)
     local ray, inHead = state.ray, state.rayInHead
     local label = ray.label
     if label == nil or inHead.ez > 0 or self.pointerLabelsEnabled == false then return end
-    local render = textNative("renderText3D")
-    if render == nil then return end
+    local render = engine("renderText3D")
+    if type(render) ~= "function" then return end
     local okH, hx, _, hz = pcall(localToWorldFn, listener, 0, 0, 0)
     if not okH or type(hx) ~= "number" then return end
     local distance = math.sqrt(inHead.ex * inHead.ex + inHead.ey * inHead.ey + inHead.ez * inHead.ez)
@@ -708,23 +731,8 @@ local function drawPointerLabel(self, localToWorldFn, listener, ex, ey, ez)
     local yaw = math.atan2(hx - ex, hz - ez)
     local y = ey + size * self.POINTER_LABEL_LIFT_IN_SIZES
     local nudge = size * self.POINTER_LABEL_SHADOW_IN_SIZES
-    local setColor, setAlign = textNative("setTextColor"), textNative("setTextAlignment")
-    local setVertical, setBold = textNative("setTextVerticalAlignment"), textNative("setTextBold")
-    local setDepthTest = textNative("setTextDepthTestEnabled")
-    local renderText = VRCompanion.getEngineGlobal("RenderText")
-    if setAlign ~= nil and type(renderText) == "table" then setAlign(renderText.ALIGN_CENTER) end
-    if setVertical ~= nil and type(renderText) == "table" then setVertical(renderText.VERTICAL_ALIGN_BASELINE) end
-    if setBold ~= nil then setBold(true) end
-    if setDepthTest ~= nil then setDepthTest(false) end
-    setTextColour(setColor, self.POINTER_LABEL_SHADOW_COLOR)
-    render(ex + math.cos(yaw) * nudge, y - nudge, ez - math.sin(yaw) * nudge, 0, yaw, 0, size, label)
-    setTextColour(setColor, self.POINTER_LABEL_COLOR)
-    render(ex, y, ez, 0, yaw, 0, size, label)
-    if setDepthTest ~= nil then setDepthTest(true) end
-    if setBold ~= nil then setBold(false) end
-    if setVertical ~= nil and type(renderText) == "table" then setVertical(renderText.VERTICAL_ALIGN_BASELINE) end
-    if setAlign ~= nil and type(renderText) == "table" then setAlign(renderText.ALIGN_LEFT) end
-    if setColor ~= nil then setColor(1, 1, 1, 1) end
+    pcall(renderLabelWithShadow, self, render, label, ex, y, ez, yaw, size, nudge)
+    pcall(applyTextState, GAME_TEXT_STATE, GAME_TEXT_COLOUR)
 end
 
 function VRCompanion:placePointerRayForRender()
@@ -870,7 +878,7 @@ end
 function VRCompanion:consoleCommandSetPointerLabels(arg)
     local enabled = VRCompanion.parseOnOffArgument(arg)
     if arg == nil or arg == "" or string.lower(tostring(arg)) == "status" then
-        return string.format("Pointer Labels are %s. Usage: vrPointerLabels <on|off> (saved)",
+        return string.format("Hover Labels are %s. Usage: vrPointerLabels <on|off> (saved)",
             self.pointerLabelsEnabled ~= false and "on" or "off")
     end
     if enabled == nil then
@@ -881,12 +889,12 @@ function VRCompanion:consoleCommandSetPointerLabels(arg)
     local mission = g_currentMission or _G.g_currentMission
     if mission ~= nil and type(mission.showBlinkingWarning) == "function" then
         pcall(function()
-            mission:showBlinkingWarning(VRCompanion.formatLocalisedText("vrPointerLabels_set", "VR Pointer Labels: %s (Saved)",
+            mission:showBlinkingWarning(VRCompanion.formatLocalisedText("vrPointerLabels_set", "VR Hover Labels: %s (Saved)",
                 VRCompanion.onOffText(enabled)), 2500)
         end)
     end
-    print(string.format("[FS25_VR] Pointer Labels set to: %s", enabled and "on" or "off"))
-    return string.format("Pointer Labels set to: %s (Saved)", enabled and "on" or "off")
+    print(string.format("[FS25_VR] Hover Labels set to: %s", enabled and "on" or "off"))
+    return string.format("Hover Labels set to: %s (Saved)", enabled and "on" or "off")
 end
 
 function VRCompanion:consoleCommandSetMotionControllers(arg)
@@ -957,7 +965,7 @@ function VRCompanion:getPointerDiagnostics()
     virtualHandsText = virtualHandsText .. " | " .. self:getManualAttachDiagnostics()
     local pointer = state.pointerHand
     local trigger = pointer ~= nil and state.hands[pointer].trigger or 0
-    return string.format("Pointer Ray: %s | Pointer Hand: %s | trigger: %.2f | pointer controlled by: %s | Pointer Labels: %s | %s | Left hand: %s | Right hand: %s%s",
+    return string.format("Pointer Ray: %s | Pointer Hand: %s | trigger: %.2f | pointer controlled by: %s | Hover Labels: %s | %s | Left hand: %s | Right hand: %s%s",
         tostring(state.rayReason or "not updated yet"),
         pointer == 0 and "left" or pointer == 1 and "right" or "none", trigger,
         self:getPointerOwner(), self.pointerLabelsEnabled ~= false and "on" or "off", icText,
@@ -989,6 +997,6 @@ VRCompanion:registerSubsystem("motionControllers", {
         { name = "vrMotionControllers", description = "Turn Motion Controller input on or off (saved; the Injector's session is untouched): vrMotionControllers [on|off]", method = "consoleCommandSetMotionControllers" },
         { name = "vrMotionControllerStatus", description = "Report each Motion Controller's tracked and in-use state and the Pointer Hand: vrMotionControllerStatus", method = "consoleCommandMotionControllerStatus" },
         { name = "vrPointerCone", description = "How wide (degrees) the cone around the Pointer Ray is inside which the nearest Click Point or Manual Attach Coupling Point is selected (saved): vrPointerCone [degrees]", method = "consoleCommandSetPointerCone" },
-        { name = "vrPointerLabels", description = "Turn the Hover Label drawn above the Pointer Ray's end on or off (saved): vrPointerLabels [on|off]", method = "consoleCommandSetPointerLabels" },
+        { name = "vrPointerLabels", description = "Turn the Hover Labels drawn above the Pointer Ray's end on or off (saved): vrPointerLabels [on|off]", method = "consoleCommandSetPointerLabels" },
     },
 })

@@ -102,12 +102,33 @@ TEST_F(HoverLabelCouplingTest, WithoutManualAttachTextInTheInfoTheRayWorksAndNoL
     EXPECT_EQ(Performs("joint"), 1) << "and a pull still works it";
 }
 
-TEST_F(HoverLabelCouplingTest, ALongTextAndNameAreClampedByTheLabelsLengthLimit) {
+TEST_F(HoverLabelCouplingTest, ALongImplementNameIsCutAtItsOwnLimitAndTheActionTextStaysWhole) {
     ASSERT_NO_FATAL_FAILURE(StartWithLabelStubs("manual_attach_tractor_with_attached_implement"));
     Lua("plow.name = 'A very long implement name that goes on'");
     POINT_HAND(kRight, kHandX, kHandY, kHandZ);
     ASSERT_EQ(DrawnEnd(), kRearHitch);
-    EXPECT_EQ(Texts(), std::string("Detach: A very long implement ").substr(0, 28) + "|" + std::string("Detach: A very long implement ").substr(0, 28));
+    const std::string label = "Detach: A very long im";
+    EXPECT_EQ(Texts(), label + "|" + label);
+    EXPECT_EQ(Number(L, "VRCompanion.POINTER_LABEL_NAME_MAX_LENGTH"), 14.0);
+}
+
+TEST_F(HoverLabelCouplingTest, TheGermanHoseTextOfThirtyOneCharactersKeepsEveryWordAndTheStartOfTheImplementsName) {
+    ASSERT_NO_FATAL_FAILURE(StartWithLabelStubs("manual_attach_tractor_with_attached_implement"));
+    Lua(R"luau(
+        plow.name = 'Lemken Juwel 8 plough'
+        local hoses = StubManualAttach.handler.connectionHosesAttachment
+        local original = hoses.getActionEventInfo
+        hoses.getActionEventInfo = function(self, a, b, c, d, e)
+            local info = original(self, a, b, c, d, e)
+            if info.text ~= nil then info.text = "Halten um Schl\u{E4}uche anzukuppeln" end
+            return info
+        end
+    )luau");
+    ASSERT_EQ(EvalLua(L, "utf8.len('Halten um Schl\\u{E4}uche anzukuppeln')"), "31");
+    POINT_HAND(kRight, kHoseHandX, kHoseHandY, kHandZ);
+    ASSERT_EQ(DrawnEnd(), kRearHoseCoupler);
+    const std::string label = "Halten um Schl\xC3\xA4uche anzukuppeln: Lemken Juwel 8";
+    EXPECT_EQ(Texts(), label + "|" + label);
 }
 
 TEST_F(HoverLabelCouplingTest, ACouplingPointLabelIsNotDrawnWhereTheSettingGateIsOff) {

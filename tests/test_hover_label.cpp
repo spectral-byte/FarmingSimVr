@@ -86,8 +86,8 @@ TEST_F(HoverLabelTest, TheTextIsClampedToALengthAndItsSizeAndLiftAreNamedConstan
     POINT_HAND(kRight, kHandX, kHandY, kHandZ);
     ASSERT_NE(DrawnEnd(), "none");
 
-    EXPECT_EQ(Texts(), std::string(28, 'x') + "|" + std::string(28, 'x'));
-    EXPECT_EQ(Number(L, "VRCompanion.POINTER_LABEL_MAX_LENGTH"), 28.0);
+    EXPECT_EQ(Texts(), std::string(32, 'x') + "|" + std::string(32, 'x'));
+    EXPECT_EQ(Number(L, "VRCompanion.POINTER_LABEL_MAX_LENGTH"), 32.0);
     const double size = Field("size");
     EXPECT_GE(size, Number(L, "VRCompanion.POINTER_LABEL_MIN_SIZE"));
     EXPECT_LE(size, Number(L, "VRCompanion.POINTER_LABEL_MAX_SIZE"));
@@ -114,6 +114,39 @@ TEST_F(HoverLabelTest, WithoutRenderText3DOrTheTextStateNativesNothingBreaksAndN
     ASSERT_EQ(RunLuauChunk(L, "StubText.install({ noState = true })", "=noTextState"), 0);
     FRAMES(2);
     EXPECT_EQ(Texts(), "Open|Open") << "the text is drawn with what the engine has";
+}
+
+TEST_F(HoverLabelTest, ARaisingRenderText3DLeavesTheEnginesTextStateAsItWasAndDoesNotStopTheRayOrTheCameraPath) {
+    ASSERT_NO_FATAL_FAILURE(StartWithLabelStubs());
+    EnterZone();
+    POINT_HAND(kRight, kHandX, kHandY, kHandZ);
+    ASSERT_EQ(Calls(), 2);
+
+    ASSERT_EQ(RunLuauChunk(L, "_G.renderText3D = function() error('boom') end", "=raisingRenderText3D"), 0);
+    ASSERT_EQ(RunLuauChunk(L, "StubText.drawPass()", "=drawWithRaisingRenderText3D"), 0) << "the error does not reach the camera path";
+    FRAMES(2);
+    EXPECT_EQ(DrawnEnd(), "-0.40 -0.20 1.95") << "the ray is drawn all the same";
+    EXPECT_EQ(EvalLua(L, "tostring(StubText.isRestored())"), "true") << "bold, depth test, alignment and colour are the game's again";
+
+    ASSERT_EQ(RunLuauChunk(L, "StubText.install()", "=reinstall"), 0);
+    FRAMES(1);
+    EXPECT_EQ(Texts(), "Open|Open") << "the label draws again once the call works";
+}
+
+TEST_F(HoverLabelTest, NoLabelIsDrawnWhileTheHandHoldsAHandToolAndItReturnsWhenTheToolIsPutAway) {
+    ASSERT_NO_FATAL_FAILURE(StartWithLabelStubs());
+    EnterZone();
+    POINT_HAND(kRight, kHandX, kHandY, kHandZ);
+    ASSERT_EQ(Calls(), 2);
+
+    ASSERT_EQ(RunLuauChunk(L, kHoldLance, "=holdLance"), 0);
+    FRAMES(3);
+    EXPECT_EQ(DrawnEnd(), "none") << "the Pointer Hand holds a Hand Tool, so there is no ray";
+    EXPECT_EQ(Calls(), 0);
+
+    ASSERT_EQ(RunLuauChunk(L, "StubHandTool.drop(lance)", "=putAway"), 0);
+    POINT_HAND(kRight, kHandX, kHandY, kHandZ);
+    EXPECT_EQ(Calls(), 2);
 }
 
 TEST_F(HoverLabelTest, NoLabelIsDrawnWhereverThePointerRayIsNotDrawnAndItReturnsWithTheRay) {

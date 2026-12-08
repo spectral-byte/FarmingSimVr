@@ -237,7 +237,7 @@ PERFORMANCE & SETTINGS
   * vrObjectGrab <on|off>                (pick up objects with a Motion Controller's grip while on foot; on by default)
   * vrPointerCone [degrees]              (how wide the cone around the Pointer Ray is inside which the nearest Click Point
                                           or Manual Attach Coupling Point is selected, 0.5 to 45; 5 by default)
-  * vrPointerLabels <on|off>             (the text drawn above the end of the Pointer Ray naming what a pull would do;
+  * vrPointerLabels <on|off>             (Hover Labels: the text drawn above the end of the Pointer Ray naming what a pull would do;
                                           on by default)
   * vrFishCatch [ask|sell|release]       (answer the fish catch dialog of the Highlands Fishing DLC for you; ask by default)
 

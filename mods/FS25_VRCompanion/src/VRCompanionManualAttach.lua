@@ -42,9 +42,8 @@ local function newState()
         landedVehicle = nil,
         landedJoint = nil,
         landedKind = nil,
-        labelText = nil,
         labelObject = nil,
-        labelValue = nil,
+        labelName = nil,
     }
 end
 
@@ -157,7 +156,7 @@ local function addHitch(vehicle, jointIndex, attachable, attachableJointIndex, i
     state.count = count
     local hitch = state.hitches[count]
     if hitch == nil then
-        hitch = {}
+        hitch = { texts = {} }
         state.hitches[count] = hitch
     end
     hitch.vehicle, hitch.jointIndex, hitch.attachable, hitch.attachableJointIndex, hitch.implement = vehicle, jointIndex, attachable, attachableJointIndex, implement
@@ -287,18 +286,19 @@ local function selectFromRay(self, ray, canPerform)
     pick.cos, pick.hitch, pick.kind = math.cos(math.rad(self.pointerConeDegrees)), nil, nil
     for i = 1, state.count do
         local hitch = state.hitches[i]
+        local texts = hitch.texts
         local pointable, text = isPointable(state.handler.vehicleJointAttachment, hitch, canPerform)
-        hitch.hitchText = text
+        texts.hitch = text
         if pointable then
             consider(hitch, "hitch", hitch.joint.jointTransform, ray, getWorldTranslation)
         end
-        hitch.ptoText, hitch.hosesText = nil, nil
+        texts.pto, texts.hoses = nil, nil
         if hitch.implement ~= nil then
             pointable, text = isPointable(state.handler.powerTakeOffAttachment, hitch, canPerform)
-            hitch.ptoText = text
+            texts.pto = text
             if pointable then considerPtoStubs(hitch, ray, getWorldTranslation) end
             pointable, text = isPointable(state.handler.connectionHosesAttachment, hitch, canPerform)
-            hitch.hosesText = text
+            texts.hoses = text
             if pointable then considerHoseCouplers(hitch, ray, getWorldTranslation) end
         end
     end
@@ -386,8 +386,6 @@ function VRCompanion:updateManualAttach(dt, suppressed, clickCos)
     return true, selected.x, selected.y, selected.z
 end
 
-local LABEL_TEXT_FIELD = { hitch = "hitchText", pto = "ptoText", hoses = "hosesText" }
-
 local function implementName(object)
     if type(object) ~= "table" or type(object.getName) ~= "function" then return nil end
     local ok, name = pcall(object.getName, object)
@@ -398,15 +396,13 @@ end
 VRCompanion.pointerLabelSources.couplingPoint = function()
     local selected = state.selected
     if selected == nil then return nil end
-    local text = selected[LABEL_TEXT_FIELD[state.selectedKind]]
+    local text = selected.texts[state.selectedKind]
     if type(text) ~= "string" or text == "" then return nil end
     local object = selected.implement or selected.attachable
-    if text == state.labelText and object == state.labelObject then return state.labelValue end
-    local name = implementName(object)
-    local label = text
-    if name ~= nil then label = text .. ": " .. name end
-    state.labelText, state.labelObject, state.labelValue = text, object, label
-    return label
+    if object ~= state.labelObject then
+        state.labelObject, state.labelName = object, implementName(object)
+    end
+    return text, state.labelName
 end
 
 function VRCompanion:getManualAttachDiagnostics()

@@ -28,7 +28,7 @@ TEST_F(HoverLabelSettingTest, VrPointerLabelsOffDrawsNoTextOnTheNextFrameWhileTh
     ASSERT_NO_FATAL_FAILURE(StartAimingAtTheDoor());
     ASSERT_EQ(Calls(), 2);
 
-    EXPECT_EQ(Command(", 'off'"), "Pointer Labels set to: off (Saved)");
+    EXPECT_EQ(Command(", 'off'"), "Hover Labels set to: off (Saved)");
     EXPECT_EQ(Calls(), 0) << "at once, with no update in between";
     FRAMES(3);
     EXPECT_EQ(Calls(), 0);
@@ -36,7 +36,7 @@ TEST_F(HoverLabelSettingTest, VrPointerLabelsOffDrawsNoTextOnTheNextFrameWhileTh
     EXPECT_EQ(EvalLua(L, "tostring(VRCompanion:getPointerRay().visible)"), "true");
     EXPECT_EQ(EvalLua(L, "tostring(VRCompanion:getPointerRay().targetKind)"), "animatedObject");
 
-    EXPECT_EQ(Command(", 'on'"), "Pointer Labels set to: on (Saved)");
+    EXPECT_EQ(Command(", 'on'"), "Hover Labels set to: on (Saved)");
     FRAMES(1);
     EXPECT_EQ(Calls(), 2);
 }
@@ -44,14 +44,14 @@ TEST_F(HoverLabelSettingTest, VrPointerLabelsOffDrawsNoTextOnTheNextFrameWhileTh
 TEST_F(HoverLabelSettingTest, WithoutAnArgumentOrWithStatusTheCommandReportsTheSettingAndAnInvalidArgumentChangesNothing) {
     ASSERT_NO_FATAL_FAILURE(StartAimingAtTheDoor());
 
-    EXPECT_EQ(Command(""), "Pointer Labels are on. Usage: vrPointerLabels <on|off> (saved)");
+    EXPECT_EQ(Command(""), "Hover Labels are on. Usage: vrPointerLabels <on|off> (saved)");
     EXPECT_EQ(Command(", 'maybe'"), "Usage: vrPointerLabels <on|off>");
     EXPECT_EQ(Command(", '2'"), "Usage: vrPointerLabels <on|off>");
     EXPECT_EQ(EvalLua(L, "tostring(VRCompanion.pointerLabelsEnabled)"), "true");
     EXPECT_EQ(Calls(), 2);
 
-    EXPECT_EQ(Command(", 'false'"), "Pointer Labels set to: off (Saved)");
-    EXPECT_EQ(Command(", 'status'"), "Pointer Labels are off. Usage: vrPointerLabels <on|off> (saved)");
+    EXPECT_EQ(Command(", 'false'"), "Hover Labels set to: off (Saved)");
+    EXPECT_EQ(Command(", 'status'"), "Hover Labels are off. Usage: vrPointerLabels <on|off> (saved)");
     EXPECT_EQ(Command(", 'maybe'"), "Usage: vrPointerLabels <on|off>");
     EXPECT_EQ(EvalLua(L, "tostring(VRCompanion.pointerLabelsEnabled)"), "false");
     EXPECT_EQ(Calls(), 0);
@@ -61,11 +61,11 @@ TEST_F(HoverLabelSettingTest, ThePointerRayDiagnosticsShowWhetherPointerLabelsAr
     ASSERT_NO_FATAL_FAILURE(StartAimingAtTheDoor());
 
     std::string report = EvalLua(L, "runCommand('vrPointerDiagnostics')");
-    EXPECT_NE(report.find("Pointer Labels: on"), std::string::npos) << report;
+    EXPECT_NE(report.find("Hover Labels: on"), std::string::npos) << report;
 
-    ASSERT_EQ(Command(", 'off'"), "Pointer Labels set to: off (Saved)");
+    ASSERT_EQ(Command(", 'off'"), "Hover Labels set to: off (Saved)");
     report = EvalLua(L, "runCommand('vrPointerDiagnostics')");
-    EXPECT_NE(report.find("Pointer Labels: off"), std::string::npos) << report;
-    EXPECT_EQ(report.find("Pointer Labels: on"), std::string::npos) << report;
+    EXPECT_NE(report.find("Hover Labels: off"), std::string::npos) << report;
+    EXPECT_EQ(report.find("Hover Labels: on"), std::string::npos) << report;
     EXPECT_NE(report.find("Pointer Ray:"), std::string::npos) << "the existing report is still there: " << report;
 }

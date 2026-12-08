@@ -6,6 +6,7 @@ local CLICK_POINT_FUNCTIONS = {
 }
 local MANAGER_FUNCTIONS = { "getActiveInteractiveController", "onActionEventExecute" }
 local STALE_MS = 500
+local LABEL_REFRESH_MS = 500
 local OFF_SCREEN = -1000
 
 local function newState()
@@ -26,6 +27,10 @@ local function newState()
         vehicleReport = nil,
         vehicleCheckMs = 0,
         vehicleLogs = 0,
+        labelController = nil,
+        labelStateValue = nil,
+        labelAtMs = 0,
+        labelText = nil,
     }
 end
 
@@ -421,7 +426,12 @@ VRCompanion.pointerLabelSources.clickPoint = function()
     if selected == nil then return nil end
     local controller = selected.interactiveController
     if type(controller) ~= "table" or type(controller.getActionText) ~= "function" then return nil end
-    return controller:getActionText()
+    if controller ~= state.labelController or controller.stateValue ~= state.labelStateValue
+        or state.clockMs - state.labelAtMs >= LABEL_REFRESH_MS then
+        local text = controller:getActionText()
+        state.labelController, state.labelStateValue, state.labelAtMs, state.labelText = controller, controller.stateValue, state.clockMs, text
+    end
+    return state.labelText
 end
 
 function VRCompanion:resetInteractiveControlSupport()

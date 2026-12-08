@@ -224,7 +224,7 @@ This record holds the non-obvious decisions behind the Motion Controllers as the
       VRCompanion:placePointerRayForRender()      the line and dot, drawn before every rendered frame from the update's
                                                    end points relative to the head (called by placeAndBindEyes), and the
                                                    Hover Label above its end point when state.ray.label is set
-      VRCompanion.pointerLabelSources[targetKind] = function(self) -> string | nil   a target's label (see Hover Label)
+      VRCompanion.pointerLabelSources[targetKind] = function(self) -> text | nil [, name]   a target's label (see Hover Label)
       VRCompanion.pointerLabelsEnabled             the gate for every label, saved by `vrPointerLabels <on|off>` (default true)
 
     Haptics (VRBridge.pulseHaptic(hand, durationMs, strength) -> boolean)
@@ -376,19 +376,25 @@ This record holds the non-obvious decisions behind the Motion Controllers as the
   The label slot is state.ray.label: a string or nil, set by updatePointerRay beside ray.visible and reset on every path that
   clears ray.visible (the top of updatePointerRay, clearHands, the missing-bridge exit), so a label never outlives its ray.
   A target supplies its text through ONE registry, filled by the target's own file (all load after VRCompanionMotionControllers.lua):
-    VRCompanion.pointerLabelSources[targetKind] = function(self) return string | nil end
+    VRCompanion.pointerLabelSources[targetKind] = function(self) return text | nil [, name] end
   with targetKind one of "animatedObject", "couplingPoint", "clickPoint", "objectGrab" (all filled below; a source that answers nil leaves the ray drawn with
   no text). The source runs once per update, only for the target that won, and may return nil (no label). A raising source is
-  caught and gives no label. updatePointerRay clamps the string (POINTER_LABEL_MAX_LENGTH characters, utf8Substr) and caches the
-  clamped result by the source string, so a source that returns the same stored string each update costs nothing; a source that builds
-  a new string each update allocates, so it must cache its own string by (target, state).
+  caught and gives no label. The source answers the text and, for a target that has one besides its action text, a second string, the
+  name. resolvePointerLabel (updatePointerRay) clamps the text to POINTER_LABEL_MAX_LENGTH characters (32) and the name to
+  POINTER_LABEL_NAME_MAX_LENGTH (14; both provisional, #271 decides), each with utf8Strlen / utf8Substr read through
+  VRCompanion.getEngineGlobal (ADR-0042), the label being "<text>: <name>" (the text alone without a name). The name is clamped on its own so that a
+  long action text cannot push the name out and a long name cannot cut the action text. It caches the resolved string by (text,
+  name), so a source that returns the same stored strings each update costs nothing; a source that builds a new string each update
+  allocates, so it must cache its own strings by (target, state).
   The one gate for the setting is VRCompanion.pointerLabelsEnabled (default DEFAULT_POINTER_LABELS_ENABLED = true, tested as
   ~= false in updatePointerRay): off leaves ray.label nil and the ray as it was.
   The setting is `vrSettings.pointerLabels` in settings.xml, set by the console command `vrPointerLabels [on|off]` (no argument or
   status reports it; anything else prints the usage and changes nothing) with the confirmation text `vrPointerLabels_set`. A key
   absent or unreadable keeps the default, on. drawPointerLabel checks the gate as well, so off draws no text from the very next
   rendered frame, while on brings the label back with the next update (updatePointerRay only fills ray.label while the gate is on, so
-  an off setting costs no source calls). vrPointerDiagnostics shows it as "Pointer Labels: on|off" after "pointer controlled by".
+  an off setting costs no source calls). vrPointerDiagnostics shows it as "Hover Labels: on|off" after "pointer controlled by"; the player-facing texts (the confirmation
+  `vrPointerLabels_set` in English and German, the console command's replies) call the feature Hover Labels, the term of CONTEXT.md, while
+  the command, the setting key and the code keep the spec's "pointerLabels" name.
   Animated Objects: the source is the selected object's controls.posActionText or negActionText (the game stores the resolved text
   in *ActionText; the XML attributes are #posText / #negText). Which one is the game's own rule for the prompt
   (AnimatedObjectActivatable:updateActionEventTexts): posActionText when (direction == 0 and time == 0) or direction < 0, else
@@ -404,25 +410,32 @@ This record holds the non-obvious decisions behind the Motion Controllers as the
   Coupling Points (spectral-byte/FarmingSimVr-issues#272): the source is filled by VRCompanionManualAttach.lua for "couplingPoint".
   The text is Manual Attach's own getActionEventInfo(...).text for the attachment of the selected kind (joint, PTO or hoses),
   verbatim: it is the string the Pointer Ray's selection already got from isPointable for every hitch in reach each update, kept on
-  the hitch (hitchText, ptoText, hosesText), so the label adds no call to Manual Attach and never asks for a fresh info table.
+  the hitch (hitch.texts.hitch, .pto, .hoses), so the label adds no call to Manual Attach and never asks for a fresh info table.
   Manual Attach's hose text is "Hold to attach hoses" / "Hold to detach hoses", and the label says exactly that though a pull is
-  one trigger pull: the player reads the same words as on Manual Attach's own prompt. The label is "<text>: <Implement name>"
-  (hitch.implement or hitch.attachable, getName under pcall). The composed string is cached by (text, Implement), so it is rebuilt
-  only when the selected Coupling Point's Implement changes or Manual Attach's text for it changes (after an attach, connect or
-  disconnect); the 28 character clamp then cuts the end of a long name (the hoses text alone takes 22).
+  one trigger pull: the player reads the same words as on Manual Attach's own prompt. The source answers the text and the
+  Implement's name (hitch.implement or hitch.attachable, getName under pcall, looked up again only when that object changes), so
+  the label is "<text>: <name>" with the text whole up to 32 characters (the German hose text is 31) and the name cut to 14: enough to
+  tell the Implements on the three close Coupling Points apart whatever the language. The composed string is rebuilt only when
+  the text or the name changes (after an attach, connect or disconnect, or another Implement).
   Click Points (spectral-byte/FarmingSimVr-issues#273): the source is state.selected.interactiveController:getActionText(), the text
   Interactive Control itself puts in the input help for that Click Point (InteractiveControl.lua calls it with no argument, so an
-  actor's forced action text comes first, then posText / negText by the controller's state). Interactive Control returns stored
-  strings in the usual case, so the source allocates nothing; a controller without getActionText, with no text or with an empty one
-  gives no label. state.selected is nil while a Coupling Point wins the cone (updateInteractiveControl is told selectNone), so the
+  actor's forced action text comes first, then posText / negText by the controller's state). An actor's forcedActionText is a
+  function of another mod (InteractiveActorFunction:getForcedActionText calls data.forcedActionText(target, loadData, actor)) and may
+  build a string on every call, so the source does not ask every update: it caches the text by (the selected controller, the
+  controller's stateValue, the time) and asks again when the selected controller changes, when its stateValue changes (a pull, or
+  the game moving it; the state getActionText answers by for a non-analog controller), or after LABEL_REFRESH_MS (500 ms of the
+  Click Point clock). The last refresh is the cost that remains: Interactive Control has no change signal for a forced text (nor for
+  an analog controller's direction, which its active action decides), so a text that changes with neither shows up to half a second
+  late, and a forced text that allocates does so at most twice a second, not every update. A controller without getActionText, with
+  no text or with an empty one gives no label. state.selected is nil while a Coupling Point wins the cone (updateInteractiveControl is told selectNone), so the
   label clears with it. A cab's Click Points are updated by updateCabClickPointsWithoutDraw while the HUD is hidden, so they label too.
   ```
 
-- **`drawPointerLabel`**: Drawn by `placePointerRayForRender`, beside the line and the dot, so it is placed for every rendered frame from the update's head-relative end point (the same carrying as the line: both eyes, both stereo modes, frames with no update); `VRCompanion:draw` is too late and one eye stale (see `placePointerRayForRender`). Skipped when there is no label, when the head-relative end point is behind the head (`inHead.ez > 0`, forward is -Z of the listener), and when `renderText3D` does not exist (the engine has the call and the game's own debug text uses it, but scriptBinding.xml does not list it, so it is looked up per call and nothing breaks without it). Every `setText*` native is looked up and skipped on its own.
+- **`drawPointerLabel`**: Drawn by `placePointerRayForRender`, beside the line and the dot, so it is placed for every rendered frame from the update's head-relative end point (the same carrying as the line: both eyes, both stereo modes, frames with no update); `VRCompanion:draw` is too late and one eye stale (see `placePointerRayForRender`). Skipped when there is no label, when the head-relative end point is behind the head (`inHead.ez > 0`, forward is -Z of the listener), and when `renderText3D` does not exist (the engine has the call and the game's own debug text uses it, but scriptBinding.xml does not list it, so it is looked up per call and nothing breaks without it). Every engine global it reads (`renderText3D`, the `setText*` natives, `RenderText`) is read through `VRCompanion.getEngineGlobal` (ADR-0042) and every `setText*` native is skipped on its own when missing.
 - **`drawPointerLabel`, shadow**: The engine has no shadow or outline for 3D text (the game's own 2D shadow, HUDTextDisplay.lua, is a dark second draw nudged by an offset), so the label is drawn twice per placed frame: first `POINTER_LABEL_SHADOW_COLOR`, nudged by `POINTER_LABEL_SHADOW_IN_SIZES` of the size down and along the text's own right, then `POINTER_LABEL_COLOR` at the anchor. Tests count two calls per placed frame.
-- **`drawPointerLabel`, global text state**: The engine's text state is global. The label sets centred alignment, baseline vertical alignment, bold and the depth test off (so a surface the hit point lies on does not cut the text, as DebugInfoTable does), draws, and puts back left alignment, baseline, not bold, depth test on and white (1, 1, 1, 1), the state the game's own debug text leaves. The bold and white guesses are the game's defaults, unverified in a headset.
+- **`drawPointerLabel`, global text state**: The engine's text state is global. The label sets centred alignment, baseline vertical alignment, bold and the depth test off (so a surface the hit point lies on does not cut the text, as DebugInfoTable does), draws, and puts back left alignment, baseline, not bold, depth test on and white (1, 1, 1, 1), the state the game's own debug text leaves. The bold and white guesses are the game's defaults, unverified in a headset. One function (`applyTextState`) sets the state from a shape table (`LABEL_TEXT_STATE`, `GAME_TEXT_STATE`) and a colour, so the setting and the putting back are the same code. The draws run under pcall and the putting back runs after them whether they raised or not, so a raising `renderText3D` (or a raising `setText*`) leaves the engine's text state as the game expects it and no error reaches the camera path; the label is just not drawn that frame.
 - **`drawPointerLabel`, facing**: PROVISIONAL. The text turns about Y only (rx = rz = 0), `ry = atan2(headX - labelX, headZ - labelZ)` as the game's `DebugUtil.getYRotatationToCamera` faces its debug text to the camera, from the head's current world position (`localToWorld(listener, 0, 0, 0)`), so it needs no `getWorldRotation` (the stub scene has none). Whether the engine's text reads from the +Z side (so it needs `ry + pi`), is single sided, or is mirrored is only known in the headset.
-- **`drawPointerLabel`, size and offset**: PROVISIONAL. The size is the head-to-end distance times `POINTER_LABEL_SIZE_PER_METRE` (0.03, about 1.7 degrees of glyph height) clamped to `POINTER_LABEL_MIN_SIZE` 0.02 and `POINTER_LABEL_MAX_SIZE` 0.12 (metres), so it stays readable along the 3 m ray instead of shrinking with distance. The baseline sits `POINTER_LABEL_LIFT_IN_SIZES` (0.6) sizes above the end point in world Y (not the head's, so a head roll does not tilt it). The text is clamped to `POINTER_LABEL_MAX_LENGTH` 28 characters. Shadow nudge `POINTER_LABEL_SHADOW_IN_SIZES` 0.08 of the size; text colour white, shadow (0, 0, 0, 0.85). Headset questions for #271: does `renderText3D` called from the camera path render in that frame in both eyes and both stereo modes, orientation and mirroring, depth test off against on, constant versus distance-scaled size, the lift, and readability against bright sky and dark cabs.
+- **`drawPointerLabel`, size and offset**: PROVISIONAL. The size is the head-to-end distance times `POINTER_LABEL_SIZE_PER_METRE` (0.03, about 1.7 degrees of glyph height) clamped to `POINTER_LABEL_MIN_SIZE` 0.02 and `POINTER_LABEL_MAX_SIZE` 0.12 (metres), so it stays readable along the 3 m ray instead of shrinking with distance. The baseline sits `POINTER_LABEL_LIFT_IN_SIZES` (0.6) sizes above the end point in world Y (not the head's, so a head roll does not tilt it). The text is clamped to `POINTER_LABEL_MAX_LENGTH` 32 characters and a second part, the Implement's name on a Coupling Point, to `POINTER_LABEL_NAME_MAX_LENGTH` 14 (see the source registry above; the German hose text is 31). Shadow nudge `POINTER_LABEL_SHADOW_IN_SIZES` 0.08 of the size; text colour white, shadow (0, 0, 0, 0.85). Two choices are provisional for #271 to confirm or reverse: the depth test is off (`setTextDepthTestEnabled(false)`, so the label is drawn through geometry, as the game's DebugInfoTable does) and the size scales with the distance (the spec asked for a fixed readable size; a fixed size is `POINTER_LABEL_SIZE_PER_METRE` replaced by a constant size, MIN = MAX). Headset questions for #271: does `renderText3D` called from the camera path render in that frame in both eyes and both stereo modes, orientation and mirroring, depth test off against on, constant versus distance-scaled size, the lift, and readability against bright sky and dark cabs.
 - **`VRCompanion:resetMotionControllers`**: Map unload: forget everything seen this session. The saved setting stays as it is. The Menu Pointer, Virtual Hands, Wheel Grab and Virtual Gamepad reset in hooks of their own, and so do Hand Tools, Object Grab, Interactive Control, Animated Objects and Manual Attach (registered unload order is the reverse of modDesc.xml order, so Hand Tools reset before the Virtual Hands go: a tool hangs below a hand); the registry removes the console commands.
 - **`registerSubsystem "motionControllers"`**:
 

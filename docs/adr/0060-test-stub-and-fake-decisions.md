@@ -685,8 +685,8 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
     from the camera, IC tests it with no mouse position, so it is never clickable), outdoor (bool: on a
     vehicle's exterior, for a player on foot; see StubIC.tick), offScreen (bool: it projects off the screen, so
     IC runs no mouse test on it at all and its clickable state stays as it was), posText, negText (the controller's
-    getActionText returns negText while its stateOn is false and posText once true, as IC does for a non-analog
-    controller; an analog one returns posText), stateOn (initial state; a non-analog execute flips it), forcedText (an
+    getActionText returns negText while its stateValue (0 or 1, as IC's controller has it) is under 0.5 and posText above, as IC does for a non-analog
+    controller; an analog one returns posText), stateOn (initial stateValue 1; a non-analog execute flips it), forcedText (an
     actor's forced action text, which getActionText(nil or true) returns first); none of them: no text
   StubIC.equip(vehicle, state) / StubIC.stateSetting (1 toggle, 2 always on, 3 always off) /
     StubIC.stateWrites / StubIC.changeCamera(vehicle, cam)  the vehicle side, see below
@@ -880,10 +880,13 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
   ```text
   The engine's world-space text (the Hover Label, ADR-0046)
   StubText.install(options)   defines RenderText (the alignment enums), setTextAlignment, setTextVerticalAlignment, setTextBold,
-    setTextColor, setTextDepthTestEnabled (they set StubText.current, as the engine's global text state), utf8Strlen, utf8Substr,
-    getText3DWidth, and renderText3D, which records every call in StubText.calls as { x, y, z, rx, ry, rz, size, text, alignment,
-    vertical, bold, r, g, b, a, depthTest } with the text state of that moment.
-    options: missing (no renderText3D, as an engine that lacks it), noState (no setText* natives).
+    setTextColor, setTextDepthTestEnabled (they set StubText.current, as the engine's global text state), utf8Strlen, utf8Substr
+    (both count UTF-8 characters, as the engine's do, not bytes), getText3DWidth, and renderText3D, which records every call in
+    StubText.calls as { x, y, z, rx, ry, rz, size, text, alignment, vertical, bold, r, g, b, a, depthTest } with the text state of that
+    moment. StubText.rendered counts the calls.
+    options: missing (no renderText3D, as an engine that lacks it), noState (no setText* natives), countOnly (renderText3D only counts
+    in StubText.rendered and records nothing, so the per-update allocation suite, which loads this file with loadstring and
+    require("@lune/fs"), measures no allocation of the stub's own).
   StubText.drawPass() -> calls   clears the record, runs the camera path (StubScene.updateCamera), answers what it drew
   StubText.texts()   the texts of the calls, joined by "|"          StubText.last()   the last call
   StubText.isRestored()   the text state is the default again (left aligned, baseline, not bold, white, depth test on)

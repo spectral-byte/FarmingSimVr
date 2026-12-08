@@ -235,3 +235,24 @@ TEST_F(CompanionModTest, ReleasingATwoHandedWheelGrabFallsBackToTheConfiguredToo
     FRAMES(1);
     EXPECT_EQ(PointerHand(L), "0");
 }
+
+TEST_F(CompanionModTest, NoHoverLabelIsDrawnForAHandHoldingTheSteeringWheel) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge, true));
+    ASSERT_EQ(RunLuauChunk(L, StubInstalled("text_draw", "StubText.install()").c_str(), "=textDraw"), 0);
+    ASSERT_EQ(RunLuauChunk(L, "for _, point in ipairs(StubIC.points) do point.interactiveController.negText = 'Start ' .. point.name end", "=texts"), 0);
+    SetGameTime(10000);
+
+    POINT_AT_OWN_CLICK_POINT(kLeft);
+    ASSERT_EQ(EvalLua(L, "StubIC.selected()"), "leftPoint");
+    ASSERT_EQ(EvalLua(L, "(function() StubText.drawPass(); return StubText.texts() end)()"), "Start leftPoint|Start leftPoint")
+        << "the Pointer Hand's ray carries the label";
+
+    BRING_HAND(kLeft, RimPoint(L, kRimRadius, 0.0));
+    headset.SetHandInputs(kLeft, Grip(1.0f));
+    FRAMES(3);
+    ASSERT_EQ(EvalLua(L, "VRCompanion:isHandHoldingSteeringWheel(0)"), "true");
+    ASSERT_EQ(PointerRay(L), "nil");
+    EXPECT_EQ(EvalLua(L, "#StubText.drawPass()"), "0") << "a hand holding the Steering Wheel draws no label";
+}
