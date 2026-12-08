@@ -8,6 +8,7 @@ This record holds the non-obvious decisions behind VRBridge and the Luau interce
 ### `src/luau/luau_interceptor.cpp`
 
 - **`static_assert(LUA_VECTOR_SIZE == 3, "TValue layout differs from the engine's");`**: The Injector calls its own Luau VM on the game's lua_State, so its struct layouts must match the engine's. The host's layout cannot be read from the binary; these pin the Injector's side to stock 0.662 defaults, which the in-game check (ADR-0002 amendment) confirmed the engine uses.
+- **`HostEmbedsMatchingLuau`, `IsNameCharacter(rdataBase[i - 1])`**: A marker must not be the tail of a longer flag name, but the linker may pack it right after binary data with no NUL in front (the 2026-12-08 game build did this to `LuauCompileMathLerp`). So only a name character before it disqualifies it (ADR-0002, "Game build of 2026-12-08").
 - **`LuauInterceptor::AttachToHostSections`, `if (!HostEmbedsMatchingLuau(rdataBase, rdataSize)) {`**: The Injector calls its own statically linked Luau VM on the game's lua_State, which is only safe when the engine embeds the same release. Refuse before any detour can reach VRBridge injection.
 
 ### `src/luau/luau_interceptor.h`

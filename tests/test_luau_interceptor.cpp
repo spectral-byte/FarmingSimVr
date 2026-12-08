@@ -6,6 +6,7 @@
 #include "luau/vr_bridge.h"
 #include "luacode.h"
 #include <windows.h>
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -364,6 +365,27 @@ TEST(LuauVersionGuardTest, MarkerWithLeadingCharactersDoesNotCount) {
     std::vector<uint8_t> rdata = MakeRdata(markers);
 
     EXPECT_FALSE(fs25vr::HostEmbedsMatchingLuau(rdata.data(), rdata.size()));
+}
+
+TEST(LuauVersionGuardTest, MarkerPackedRightAfterBinaryDataCounts) {
+    std::vector<uint8_t> rdata = MakeRdata(AllFingerprintMarkers());
+    const std::string marker = "LuauCompileMathLerp";
+    auto at = std::search(rdata.begin(), rdata.end(), marker.begin(), marker.end());
+    ASSERT_NE(at, rdata.end());
+    const uint8_t gameTableTail[] = {0x0A, 0x09, 0x05, 0x04, 0x03, 0x03, 0x02, 0x02, 0x01};
+    rdata.insert(at, std::begin(gameTableTail), std::end(gameTableTail));
+
+    EXPECT_TRUE(fs25vr::HostEmbedsMatchingLuau(rdata.data(), rdata.size()));
+}
+
+TEST(LuauVersionGuardTest, MarkerInsideALongerNameDoesNotCount) {
+    for (const std::string prefix : {"_", "9", "Q"}) {
+        std::vector<std::string> markers = AllFingerprintMarkers();
+        markers[0] = prefix + markers[0];
+        std::vector<uint8_t> rdata = MakeRdata(markers);
+
+        EXPECT_FALSE(fs25vr::HostEmbedsMatchingLuau(rdata.data(), rdata.size())) << "prefix: " << prefix;
+    }
 }
 
 TEST(LuauVersionGuardTest, MarkerWithTrailingCharactersDoesNotCount) {

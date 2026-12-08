@@ -26,6 +26,8 @@ The Injector calls its own statically linked Luau VM on the game's `lua_State*`,
 
 **In-game verification.** On 2026-10-04 VRBridge injection was confirmed working in game (the acceptance check for this approach). All nine fingerprint markers were confirmed present, as whole NUL-delimited strings, in the executable of that game build (dated 2026-09-29).
 
+**Game build of 2026-12-08.** The Steam update of 2026-12-08 kept all nine markers, so the engine still embeds Luau 0.662, but its linker packed `LuauCompileMathLerp` directly after a byte table ending in `01`, with no NUL in front. The fingerprint then failed and VRBridge was never injected, leaving every build in 2D. A marker now counts when the byte before it is a NUL or any byte that cannot be part of a flag name (not a letter, digit or underscore). That still rejects a marker that is the tail of a longer name, which is what the NUL rule guarded against, while ignoring how the linker packs the section.
+
 **Decision.**
 1. The Injector now pins Luau **0.662** (previously 0.650, which did not match).
 2. `LuauInterceptor::AttachToEngine` scans the host's `.rdata` for the 0.662 fingerprint (`HostEmbedsMatchingLuau`) before installing the detour. On a mismatch, for example after a game patch bumps Luau, it logs an error and skips VRBridge injection instead of touching the game's VM.

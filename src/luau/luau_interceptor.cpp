@@ -20,6 +20,10 @@ static_assert(LUA_EXTRA_SIZE == 1, "TValue layout differs from the engine's");
 static_assert(LUA_UTAG_LIMIT == 128 && LUA_LUTAG_LIMIT == 128, "global_State layout differs from the engine's");
 static_assert(LUA_SIZECLASSES == 40 && LUA_MEMORY_CATEGORIES == 256, "global_State layout differs from the engine's");
 
+static bool IsNameCharacter(uint8_t byte) {
+    return (byte >= '0' && byte <= '9') || (byte >= 'A' && byte <= 'Z') || (byte >= 'a' && byte <= 'z') || byte == '_';
+}
+
 bool HostEmbedsMatchingLuau(const uint8_t* rdataBase, size_t rdataSize) {
     if (!rdataBase) return false;
 
@@ -34,7 +38,7 @@ bool HostEmbedsMatchingLuau(const uint8_t* rdataBase, size_t rdataSize) {
     bool found[markerCount] = {};
     size_t remaining = markerCount;
     for (size_t i = 0; i < rdataSize && remaining > 0; ++i) {
-        if (rdataBase[i] == 0 || (i != 0 && rdataBase[i - 1] != 0)) continue;
+        if (rdataBase[i] == 0 || (i != 0 && IsNameCharacter(rdataBase[i - 1]))) continue;
         for (size_t m = 0; m < markerCount; ++m) {
             if (found[m]) continue;
             const size_t needleLen = needleLens[m];
