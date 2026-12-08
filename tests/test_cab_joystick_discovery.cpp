@@ -104,7 +104,7 @@ TEST_F(CompanionModTest, ADashboardWhoseAttacherJointHoldsNoImplementIsNoJoystic
     EXPECT_EQ(CallCount(L), 0);
 }
 
-TEST_F(CompanionModTest, DetachingTheImplementWhileTheJoystickIsHeldEndsTheHoldWithNeutralForTheToolThatLeft) {
+TEST_F(CompanionModTest, DetachingTheImplementWhileTheJoystickIsHeldEndsTheHoldAndSendsNothingToTheToolThatLeft) {
     FakeTrackedHeadset headset;
     fs25vr::VRBridge bridge(headset.manager, nullptr);
     ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge));
@@ -113,11 +113,12 @@ TEST_F(CompanionModTest, DetachingTheImplementWhileTheJoystickIsHeldEndsTheHoldW
     CAB_GRAB(kRight, SwungAboutX(L, "armStick", 0.0));
     CAB_MOVE_HAND_TO(kRight, SwungAboutX(L, "armStick", 10.0));
     ASSERT_GT(LastValueTo(L, "loader", kArm), 0.4);
+    const int callsWhileHeld = CallCount(L);
 
     ASSERT_EQ(RunLuauChunk(L, "StubCyl.detach(cab.vehicle, loader)", "=detach"), 0);
     CAB_FRAMES(1);
     EXPECT_FALSE(Holds(L, kRight));
-    EXPECT_EQ(LastValueTo(L, "loader", kArm), 0.0);
+    EXPECT_EQ(CallCount(L), callsWhileHeld);
     const int calls = CallCount(L);
     CAB_FRAMES(10);
     EXPECT_EQ(CallCount(L), calls) << "nothing is sent to the implement that left";
