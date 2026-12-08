@@ -106,6 +106,7 @@ TEST_F(SubsystemSettingsTest, ASavedFileHoldsTheSameKeysAndValuesAsBeforeTheRegi
         end
         run("vrMotionControllers", "off")
         run("vrPointerCone", "7")
+        run("vrPointerLabels", "off")
         run("vrWheelGrab", "off")
         run("vrHandTools", "off")
         run("vrToolHand", "left")
@@ -163,6 +164,7 @@ TEST_F(SubsystemSettingsTest, ASavedFileHoldsTheSameKeysAndValuesAsBeforeTheRegi
         "vrSettings.mouseConfinement=false\n"
         "vrSettings.objectGrab=false\n"
         "vrSettings.pointerConeDegrees=7\n"
+        "vrSettings.pointerLabels=false\n"
         "vrSettings.recenterVrTrackingSpace=true\n"
         "vrSettings.renderingMode=DualPass\n"
         "vrSettings.seatOffsets.seatOffset(0)#camera=2\n"
@@ -185,6 +187,7 @@ TEST_F(SubsystemSettingsTest, AnOldFileLoadsToTheSameSettingsAndTheSameVRBridgeC
         xmlFiles[SETTINGS_PATH] = {
             ["vrSettings.motionControllers"] = false,
             ["vrSettings.pointerConeDegrees"] = 7,
+            ["vrSettings.pointerLabels"] = false,
             ["vrSettings.wheelGrab"] = false,
             ["vrSettings.handTools"] = false,
             ["vrSettings.toolHand"] = "left",
@@ -336,4 +339,38 @@ TEST_F(SubsystemSettingsTest, ASaveOrLoadHookThatIsNotAFunctionRaisesWhenTheSubs
         assert(VRCompanion:saveConfiguration(SETTINGS_PATH))
         VRCompanion:loadConfiguration(SETTINGS_PATH)
     )luau", "=settingsHookValidation"), 0);
+}
+
+TEST_F(SubsystemSettingsTest, PointerLabelsAreOnWhenTheKeyIsAbsentOrUnreadableAndTheSavedValueComesBackOnTheNextMap) {
+    ASSERT_EQ(RunLuauChunk(L, R"luau(
+        local commands = {}
+        _G.addConsoleCommand = function(name, _, method, target) commands[name] = { method = method, target = target } end
+        local function loaded(file)
+            xmlFiles[SETTINGS_PATH] = file
+            VRCompanion:loadMap("testMap")
+            local value = VRCompanion.pointerLabelsEnabled
+            VRCompanion:deleteMap()
+            return value
+        end
+        _G.absent = loaded({})
+        _G.unreadable = loaded({ ["vrSettings.pointerLabels"] = "perhaps" })
+        _G.savedOff = loaded({ ["vrSettings.pointerLabels"] = false })
+        _G.savedOffAsText = loaded({ ["vrSettings.pointerLabels"] = "off" })
+        _G.savedOn = loaded({ ["vrSettings.pointerLabels"] = true })
+
+        xmlFiles[SETTINGS_PATH] = {}
+        VRCompanion:loadMap("testMap")
+        local command = commands["vrPointerLabels"]
+        command.target[command.method](command.target, "off")
+        VRCompanion:deleteMap()
+        VRCompanion.pointerLabelsEnabled = true
+        VRCompanion:loadMap("testMap")
+        _G.afterSaveAndReload = VRCompanion.pointerLabelsEnabled
+    )luau", "=pointerLabelsPersistence"), 0);
+    EXPECT_EQ(EvalLua(L, "tostring(absent)"), "true");
+    EXPECT_EQ(EvalLua(L, "tostring(unreadable)"), "true");
+    EXPECT_EQ(EvalLua(L, "tostring(savedOff)"), "false");
+    EXPECT_EQ(EvalLua(L, "tostring(savedOffAsText)"), "false");
+    EXPECT_EQ(EvalLua(L, "tostring(savedOn)"), "true");
+    EXPECT_EQ(EvalLua(L, "tostring(afterSaveAndReload)"), "false");
 }

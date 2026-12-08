@@ -225,7 +225,7 @@ This record holds the non-obvious decisions behind the Motion Controllers as the
                                                    end points relative to the head (called by placeAndBindEyes), and the
                                                    Hover Label above its end point when state.ray.label is set
       VRCompanion.pointerLabelSources[targetKind] = function(self) -> string | nil   a target's label (see Hover Label)
-      VRCompanion.pointerLabelsEnabled             the gate for every label (default true)
+      VRCompanion.pointerLabelsEnabled             the gate for every label, saved by `vrPointerLabels <on|off>` (default true)
 
     Haptics (VRBridge.pulseHaptic(hand, durationMs, strength) -> boolean)
       VRCompanion:pulseHand(hand, durationMs, strength) -> boolean   one hand; false when off or the runtime refuses
@@ -384,6 +384,11 @@ This record holds the non-obvious decisions behind the Motion Controllers as the
   a new string each update allocates, so it must cache its own string by (target, state).
   The one gate for the setting is VRCompanion.pointerLabelsEnabled (default DEFAULT_POINTER_LABELS_ENABLED = true, tested as
   ~= false in updatePointerRay): off leaves ray.label nil and the ray as it was.
+  The setting is `vrSettings.pointerLabels` in settings.xml, set by the console command `vrPointerLabels [on|off]` (no argument or
+  status reports it; anything else prints the usage and changes nothing) with the confirmation text `vrPointerLabels_set`. A key
+  absent or unreadable keeps the default, on. drawPointerLabel checks the gate as well, so off draws no text from the very next
+  rendered frame, while on brings the label back with the next update (updatePointerRay only fills ray.label while the gate is on, so
+  an off setting costs no source calls). vrPointerDiagnostics shows it as "Pointer Labels: on|off" after "pointer controlled by".
   Animated Objects: the source is the selected object's controls.posActionText or negActionText (the game stores the resolved text
   in *ActionText; the XML attributes are #posText / #negText). Which one is the game's own rule for the prompt
   (AnimatedObjectActivatable:updateActionEventTexts): posActionText when (direction == 0 and time == 0) or direction < 0, else
