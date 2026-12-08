@@ -6,7 +6,7 @@
     function StubHandTool.looseObject(x, y, z, mass, options)
         options = options or {}
         local node = StubScene.newNode(options.name or "looseObject", 0, x, y, z)
-        local object = { node = node, mass = mass, radius = options.radius or 0.15, canBePickedUp = true }
+        local object = { node = node, mass = mass, radius = options.radius or 0.15, canBePickedUp = true, gameObject = options.gameObject }
         object.getCanBePickedUp = function(self, player) return self.canBePickedUp end
         StubHandTool.looseObjects[node] = object
         table.insert(StubHandTool.looseObjectList, object)
@@ -42,6 +42,11 @@
         StubHandTool.dirtyRaised, StubHandTool.jointFrames = {}, {}
         local Class = { TARGET_MASK = 1 }
         _G.HandToolHands = Class
+        _G.g_currentMission = _G.g_currentMission or {}
+        _G.g_currentMission.getNodeObject = function(_, node)
+            local object = StubHandTool.looseObjects[node]
+            return object ~= nil and object.gameObject or nil
+        end
         _G.setJointFrame = function(jointId, frame, node) table.insert(StubHandTool.jointFrames, { jointId = jointId, frame = frame, node = node }) end
         local H = StubHandTool.HANDS
 
@@ -236,6 +241,7 @@
         local H = StubHandTool.HANDS
         local spec = tool.spec_hands
         spec.hasSuperStrength, spec.currentMaximumMass, spec.pickupDistance = false, H.MAXIMUM_MASS, H.PICKUP_DISTANCE
+        spec.pickupText = "Pick up"
         spec.heldItemNode, spec.heldItemJointId, spec.currentHoldDistance = nil, nil, 0
         spec.kinematicNode = StubScene.newNode("handsKinematic", 0)
         spec.kinematicRotationNode = StubScene.newNode("handsKinematicRotation", spec.kinematicNode)

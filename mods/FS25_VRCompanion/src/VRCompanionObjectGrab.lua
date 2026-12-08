@@ -35,6 +35,8 @@ local function newState()
         lastSnapMs = nil,
         aimBehind = VRCompanion.OBJECT_GRAB_REACH_BEHIND,
         peeked = { player = nil, node = nil, target = nil, waiting = false },
+        labelNode = nil,
+        labelText = nil,
     }
 end
 
@@ -586,6 +588,7 @@ function VRCompanion:settleObjectGrabRayTarget(isTarget)
     peeked.target = nil
     if not isTarget then
         state.landedNode = nil
+        state.labelNode = nil
         return
     end
     if target == nil then return end
@@ -594,6 +597,52 @@ function VRCompanion:settleObjectGrabRayTarget(isTarget)
         self:pulsePointerHand(self.OBJECT_GRAB_LAND_PULSE_MS, self.OBJECT_GRAB_LAND_PULSE_STRENGTH)
     end
     tryGrab(self, peeked.player, target, peeked.waiting)
+end
+
+local function nonEmptyString(value)
+    if type(value) == "string" and value ~= "" then return value end
+    return nil
+end
+
+local function nameFromFillType(object)
+    local manager = engine("g_fillTypeManager")
+    if type(object.getFillType) ~= "function" or type(manager) ~= "table" or type(manager.getFillTypeByIndex) ~= "function" then
+        return nil
+    end
+    local okIndex, index = pcall(object.getFillType, object)
+    if not okIndex or index == nil then return nil end
+    local okType, fillType = pcall(manager.getFillTypeByIndex, manager, index)
+    if not okType or type(fillType) ~= "table" then return nil end
+    return nonEmptyString(fillType.title)
+end
+
+local function objectName(node)
+    local mission = engine("g_currentMission")
+    if type(mission) ~= "table" or type(mission.getNodeObject) ~= "function" then return nil end
+    local okObject, object = pcall(mission.getNodeObject, mission, node)
+    if not okObject or type(object) ~= "table" then return nil end
+    if type(object.getName) == "function" then
+        local okName, name = pcall(object.getName, object)
+        if okName and nonEmptyString(name) ~= nil then return name end
+    end
+    return nameFromFillType(object)
+end
+
+local function pickUpPrompt(player)
+    local hands = player.hands
+    if type(hands) ~= "table" or type(hands.spec_hands) ~= "table" then return nil end
+    return nonEmptyString(hands.spec_hands.pickupText)
+end
+
+VRCompanion.pointerLabelSources.objectGrab = function()
+    local peeked = state.peeked
+    local node = peeked.node
+    if node == nil then return nil end
+    if node ~= state.labelNode then
+        state.labelNode = node
+        state.labelText = objectName(node) or pickUpPrompt(peeked.player)
+    end
+    return state.labelText
 end
 
 local function drawIsHeldBack(tool)

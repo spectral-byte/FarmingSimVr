@@ -42,6 +42,8 @@ local function newState()
         landedVehicle = nil,
         landedJoint = nil,
         landedKind = nil,
+        labelObject = nil,
+        labelName = nil,
     }
 end
 
@@ -154,7 +156,7 @@ local function addHitch(vehicle, jointIndex, attachable, attachableJointIndex, i
     state.count = count
     local hitch = state.hitches[count]
     if hitch == nil then
-        hitch = {}
+        hitch = { texts = {} }
         state.hitches[count] = hitch
     end
     hitch.vehicle, hitch.jointIndex, hitch.attachable, hitch.attachableJointIndex, hitch.implement = vehicle, jointIndex, attachable, attachableJointIndex, implement
@@ -225,7 +227,8 @@ end
 
 local function isPointable(attachment, hitch, canPerform)
     local ok, info = pcall(attachment.getActionEventInfo, attachment, hitch.vehicle, hitch.attachable, hitch.implement, hitch.jointIndex, canPerform)
-    return ok and type(info) == "table" and info.visibility == true
+    if not ok or type(info) ~= "table" or info.visibility ~= true then return false, nil end
+    return true, info.text
 end
 
 -- The Coupling Point nearest the centre of the ray so far in this update (its angle's cosine, the hitch it belongs to, which of the three it
@@ -283,12 +286,20 @@ local function selectFromRay(self, ray, canPerform)
     pick.cos, pick.hitch, pick.kind = math.cos(math.rad(self.pointerConeDegrees)), nil, nil
     for i = 1, state.count do
         local hitch = state.hitches[i]
-        if isPointable(state.handler.vehicleJointAttachment, hitch, canPerform) then
+        local texts = hitch.texts
+        local pointable, text = isPointable(state.handler.vehicleJointAttachment, hitch, canPerform)
+        texts.hitch = text
+        if pointable then
             consider(hitch, "hitch", hitch.joint.jointTransform, ray, getWorldTranslation)
         end
+        texts.pto, texts.hoses = nil, nil
         if hitch.implement ~= nil then
-            if isPointable(state.handler.powerTakeOffAttachment, hitch, canPerform) then considerPtoStubs(hitch, ray, getWorldTranslation) end
-            if isPointable(state.handler.connectionHosesAttachment, hitch, canPerform) then considerHoseCouplers(hitch, ray, getWorldTranslation) end
+            pointable, text = isPointable(state.handler.powerTakeOffAttachment, hitch, canPerform)
+            texts.pto = text
+            if pointable then considerPtoStubs(hitch, ray, getWorldTranslation) end
+            pointable, text = isPointable(state.handler.connectionHosesAttachment, hitch, canPerform)
+            texts.hoses = text
+            if pointable then considerHoseCouplers(hitch, ray, getWorldTranslation) end
         end
     end
     local best = pick.hitch
@@ -373,6 +384,25 @@ function VRCompanion:updateManualAttach(dt, suppressed, clickCos)
         end
     end
     return true, selected.x, selected.y, selected.z
+end
+
+local function implementName(object)
+    if type(object) ~= "table" or type(object.getName) ~= "function" then return nil end
+    local ok, name = pcall(object.getName, object)
+    if ok and type(name) == "string" and name ~= "" then return name end
+    return nil
+end
+
+VRCompanion.pointerLabelSources.couplingPoint = function()
+    local selected = state.selected
+    if selected == nil then return nil end
+    local text = selected.texts[state.selectedKind]
+    if type(text) ~= "string" or text == "" then return nil end
+    local object = selected.implement or selected.attachable
+    if object ~= state.labelObject then
+        state.labelObject, state.labelName = object, implementName(object)
+    end
+    return text, state.labelName
 end
 
 function VRCompanion:getManualAttachDiagnostics()

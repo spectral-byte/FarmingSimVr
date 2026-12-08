@@ -195,8 +195,17 @@ test("TheGuiVisibilityPollAllocatesNothingWhileAStereoDialogShows", function()
         string.format("the GUI visibility poll allocated %d bytes over %d polls with a Stereo Dialog showing", bytes, UPDATES))
 end)
 
-local function withGlobals(overrides, fn)
-    local saved = {}
+loadstring(require("@lune/fs").readFile("tests/stubs/text_draw.luau"), "=textDraw")()
+local TEXT_STUB_GLOBALS = { "RenderText", "renderText3D", "setTextAlignment", "setTextVerticalAlignment", "setTextBold",
+    "setTextColor", "setTextDepthTestEnabled", "utf8Strlen", "utf8Substr", "getText3DWidth" }
+
+local function withGlobals(overrides, fn, withTextStubs)
+    local saved, savedText, savedLabels = {}, {}, VRCompanion.pointerLabelsEnabled
+    if withTextStubs then
+        for _, name in ipairs(TEXT_STUB_GLOBALS) do savedText[name] = _G[name] end
+        StubText.install({ countOnly = true })
+        VRCompanion.pointerLabelsEnabled = true
+    end
     for k, v in pairs(overrides) do
         saved[k] = _G[k]
         _G[k] = v
@@ -207,6 +216,10 @@ local function withGlobals(overrides, fn)
     end
     for k in pairs(overrides) do
         if saved[k] == nil then _G[k] = nil end
+    end
+    if withTextStubs then
+        for _, name in ipairs(TEXT_STUB_GLOBALS) do _G[name] = savedText[name] end
+        VRCompanion.pointerLabelsEnabled = savedLabels
     end
     assert(ok, tostring(err))
 end
@@ -717,6 +730,357 @@ test("VirtualHandsAnimatedObjectsAndChainsawAllocateNothing", function()
             string.format("Virtual Hands + Animated Objects + Chainsaw allocated %d bytes over %d updates", bytes, UPDATES))
     end)
 end)
+
+test("TheHoverLabelAllocatesNothingWhileShowingOnAnAnimatedObject", function()
+    local animatedObjCls = {
+        triggerCallback = function(object, triggerId, otherId, onEnter, onLeave, onStay) end,
+        getCanBeTriggered = function(object) return true end,
+    }
+    local animatedActivatableCls = {
+        onAnimationInputToggle = function(activatable) end,
+    }
+    local doorPartNode = 101
+    local doorObj = {
+        isDeleted = false,
+        controls = { posAction = "ACTIVATE", posActionEventId = "ev1", posActionText = "Open the barn door", negActionText = "Close the barn door" },
+        activatable = { onAnimationInputToggle = animatedActivatableCls.onAnimationInputToggle },
+        animation = { parts = { { node = doorPartNode } }, time = 0, direction = 0 },
+        getCanBeTriggered = animatedObjCls.getCanBeTriggered,
+    }
+    local localPlayerObj = {
+        isOwner = true,
+        rootNode = 2,
+        camera = { isFirstPerson = true, getRotation = function() return 0, 0, 0 end },
+        getHeldHandTool = function() return nil end,
+        getLookRay = function(player) return 0, 1.7, 0, 0, 0, -1 end,
+    }
+    withGlobals({
+        g_time = 10000,
+        g_inputBinding = { getMousePosition = function() return 0.5, 0.5 end },
+        g_localPlayer = localPlayerObj,
+        g_currentMission = {
+            player = localPlayerObj,
+            missionInfo = { isa = function() return true end },
+        },
+        FSCareerMissionInfo = {},
+        CollisionMask = { ALL = 0xFFFFFFFF },
+        CollisionFlag = { TRIGGER = 1, PLAYER = 2, TERRAIN = 4, TERRAIN_DELTA = 8, TERRAIN_DISPLACEMENT = 16 },
+        AnimatedObject = animatedObjCls,
+        AnimatedObjectActivatable = animatedActivatableCls,
+        Player = { getLookRay = localPlayerObj.getLookRay },
+        drawDebugLine = function() end,
+        drawDebugPoint = function() end,
+        entityExists = function(node) return node ~= nil and node ~= 0 end,
+        getParent = function() return 1 end,
+        getRootNode = function() return 1 end,
+        getWorldTranslation = function() return 0, 1.7, 0 end,
+        getWorldQuaternion = function() return 0, 0, 0, 1 end,
+        worldToLocal = function(_, x, y, z) return x, y - 1.7, z end,
+        localToWorld = function(_, x, y, z) return x, y + 1.7, z end,
+        raycastClosest = function(ox, oy, oz, dx, dy, dz, dist, cbName, cbTarget)
+            cbTarget[cbName](cbTarget, doorPartNode, 0, 1.7, -1.0, 1.0)
+            return true
+        end,
+    }, function()
+        VRCompanion.cyclopeanAudioListenerNode = 10
+        VRCompanion.is2DViewActive = false
+        VRCompanion.trackedCameraShown = true
+        VRCompanion:pollGuiVisibility()
+        VRCompanion:runSubsystemMapLoad()
+        animatedObjCls.triggerCallback(doorObj, 1, localPlayerObj.rootNode, true, false, false)
+        VRCompanion:updateMotionControllers(16.6)
+        VRCompanion:notePointerRayMoved()
+        for _ = 1, 3 do
+            g_time = g_time + 16
+            VRCompanion:updateMotionControllers(16.6)
+        end
+        VRCompanion:placePointerRayForRender()
+        assert(StubText.rendered > 0, "the label must be showing before the allocations are counted")
+        StubText.rendered = 0
+        local bytes = bytesAllocatedOver(UPDATES, function()
+            g_time = g_time + 16
+            VRCompanion:updateMotionControllers(16.6)
+            VRCompanion:placePointerRayForRender()
+            VRCompanion:placePointerRayForRender()
+        end)
+        local labelled = VRCompanion:getPointerRay().label
+        VRCompanion:runSubsystemMapUnload()
+        assert(labelled == "Open the barn door", "the label is the door's text, not " .. tostring(labelled))
+        assert(StubText.rendered >= UPDATES * 4, "a label is drawn twice (shadow and text) for each placed frame")
+        assert(bytes <= SLACK_BYTES,
+            string.format("the Hover Label allocated %d bytes over %d updates", bytes, UPDATES))
+    end, true)
+end)
+
+test("TheHoverLabelAllocatesNothingWhileShowingOnACouplingPoint", function()
+    local info = { id = 1, text = "Detach", priority = 1, visibility = true, isExtraInfo = false }
+    local hidden = { id = 2, text = nil, priority = 1, visibility = false, isExtraInfo = false }
+    local plow = { getName = function(self) return "Plow" end }
+    local implements = { { object = plow, jointDescIndex = 1 } }
+    local vehicle = {
+        rootNode = 3,
+        spec_attacherJoints = { attacherJoints = { { jointTransform = 201, jointIndex = 0 } } },
+        getAttachedImplements = function(self) return implements end,
+        getName = function(self) return "Tractor" end,
+    }
+    local function attachment(shown)
+        return {
+            getActionEventInfo = function(self, attacherVehicle, attachable, attachedImplement, jointDescIndex, playerCanPerform) return shown end,
+            performAttachment = function(self, a, b, c, d, e, f, g) end,
+        }
+    end
+    local handler = {
+        detectedVehicles = { vehicle },
+        playerCanPerformManualAttachment = true,
+        executeAttachment = function(self, which) end,
+        vehicleJointAttachment = attachment(info),
+        powerTakeOffAttachment = attachment(hidden),
+        connectionHosesAttachment = attachment(hidden),
+    }
+    local handlerClass = {
+        MAX_ATTACH_DISTANCE_SQ = 0.49, MAX_ATTACH_ANGLE = 0.34, PLAYER_MIN_DISTANCE_SQ = 8,
+        getAttachableInJointRange = function(a, b, c, d, e, f) return nil, nil end,
+        isVehicleValid = function(candidate) return true end,
+        updateCandidates = function(self) end,
+    }
+    local localPlayerObj = {
+        isOwner = true,
+        rootNode = 2,
+        camera = { isFirstPerson = true, getRotation = function() return 0, 0, 0 end },
+        getHeldHandTool = function() return nil end,
+        getLookRay = function(player) return 0, 1.7, 0, 0, 0, -1 end,
+    }
+    withGlobals({
+        g_time = 10000,
+        g_inputBinding = { getMousePosition = function() return 0.5, 0.5 end },
+        g_localPlayer = localPlayerObj,
+        g_currentMission = { player = localPlayerObj },
+        g_manualAttach = { vehicleAttachmentHandler = handler, canPlayerPerformManualAttachment = true },
+        VehicleAttachmentHandler = handlerClass,
+        Player = { getLookRay = localPlayerObj.getLookRay },
+        drawDebugLine = function() end,
+        drawDebugPoint = function() end,
+        entityExists = function(node) return node ~= nil and node ~= 0 end,
+        getParent = function() return 1 end,
+        getRootNode = function() return 1 end,
+        localToLocal = function() return 0, 0, 0 end,
+        getWorldTranslation = function(node)
+            if node == 201 then
+                local ray = VRCompanion:getPointerRay()
+                if ray ~= nil then return ray.ox + ray.dx, ray.oy + ray.dy, ray.oz + ray.dz end
+            end
+            return 0, 1.7, 0
+        end,
+        getWorldQuaternion = function() return 0, 0, 0, 1 end,
+        worldToLocal = function(_, x, y, z) return x, y - 1.7, z end,
+        localToWorld = function(_, x, y, z) return x, y + 1.7, z end,
+    }, function()
+        VRCompanion.cyclopeanAudioListenerNode = 10
+        VRCompanion.is2DViewActive = false
+        VRCompanion.trackedCameraShown = true
+        VRCompanion:pollGuiVisibility()
+        VRCompanion:runSubsystemMapLoad()
+        VRCompanion:updateMotionControllers(16.6)
+        VRCompanion:notePointerRayMoved()
+        for _ = 1, 3 do
+            g_time = g_time + 16
+            VRCompanion:updateMotionControllers(16.6)
+        end
+        VRCompanion:placePointerRayForRender()
+        assert(StubText.rendered > 0, "the label must be showing before the allocations are counted")
+        StubText.rendered = 0
+        local bytes = bytesAllocatedOver(UPDATES, function()
+            g_time = g_time + 16
+            VRCompanion:updateMotionControllers(16.6)
+            VRCompanion:placePointerRayForRender()
+            VRCompanion:placePointerRayForRender()
+        end)
+        local ray = VRCompanion:getPointerRay()
+        local labelled, kind = ray.label, ray.targetKind
+        VRCompanion:runSubsystemMapUnload()
+        assert(kind == "couplingPoint", "the ray is on the Coupling Point, not " .. tostring(kind))
+        assert(labelled == "Detach: Plow", "the label is Manual Attach's text and the Implement's name, not " .. tostring(labelled))
+        assert(StubText.rendered >= UPDATES * 4, "a label is drawn twice (shadow and text) for each placed frame")
+        assert(bytes <= SLACK_BYTES,
+            string.format("the Hover Label on a Coupling Point allocated %d bytes over %d updates", bytes, UPDATES))
+    end, true)
+end)
+
+test("TheHoverLabelAllocatesNothingWhileShowingOnAnObjectGrabTarget", function()
+    local handToolHandsCls = {
+        TARGET_MASK = 1,
+        onDraw = function(tool) end,
+        updateKinematicNode = function(tool) end,
+        onHeldItemJointBroken = function(tool, jointIndex) end,
+        getCanPickUpNode = function(tool, node) return true end,
+    }
+    local handsInst = setmetatable({
+        spec_hands = { pickupDistance = 2.0, pickupText = "Pick up" },
+        getIsHeld = function(self) return true end,
+        getIsHoldingItem = function(self) return false end,
+        getCarryingPlayer = function(self) return _G.g_localPlayer end,
+    }, { __index = handToolHandsCls })
+    local grabbableTarget = { node = 42, x = 0.2, y = 1.0, z = -1.0, distance = 1.2 }
+    local localPlayerObj = {
+        isOwner = true,
+        camera = { isFirstPerson = true },
+        hands = handsInst,
+        getHeldHandTool = function(self) return nil end,
+        getLookRay = function(player) return 0, 1.7, 0, 0, 0, -1 end,
+        targeter = { closestTargetsByKey = { [handToolHandsCls] = grabbableTarget } },
+    }
+    local gameObject = { getName = function(self) return "Seed pallet" end }
+    withGlobals({
+        g_time = 10000,
+        g_inputBinding = { getMousePosition = function() return 0.5, 0.5 end },
+        g_localPlayer = localPlayerObj,
+        g_currentMission = { player = localPlayerObj, getNodeObject = function(mission, node) return gameObject end },
+        Player = { getLookRay = localPlayerObj.getLookRay },
+        HandToolHands = handToolHandsCls,
+        drawDebugLine = function() end,
+        drawDebugPoint = function() end,
+        entityExists = function(node) return node ~= nil and node ~= 0 end,
+        getWorldTranslation = function() return 0, 1.7, 0 end,
+        getWorldQuaternion = function() return 0, 0, 0, 1 end,
+        worldToLocal = function(_, x, y, z) return x, y - 1.7, z end,
+        localToWorld = function(_, x, y, z) return x, y + 1.7, z end,
+        getParent = function() return 1 end,
+        getRootNode = function() return 1 end,
+        raycastClosest = function(ox, oy, oz, dx, dy, dz, dist, cbName, cbTarget)
+            cbTarget[cbName](cbTarget, 42, 0.2, 1.0, -1.0, 1.2)
+            return true
+        end,
+    }, function()
+        VRCompanion.cyclopeanAudioListenerNode = 10
+        VRCompanion.is2DViewActive = false
+        VRCompanion.trackedCameraShown = true
+        VRCompanion:pollGuiVisibility()
+        VRCompanion:runSubsystemMapLoad()
+        VRCompanion:updateMotionControllers(16.6)
+        VRCompanion:notePointerRayMoved()
+        for _ = 1, 3 do
+            g_time = g_time + 16
+            VRCompanion:updateMotionControllers(16.6)
+        end
+        VRCompanion:placePointerRayForRender()
+        assert(StubText.rendered > 0, "the label must be showing before the allocations are counted")
+        StubText.rendered = 0
+        local bytes = bytesAllocatedOver(UPDATES, function()
+            g_time = g_time + 16
+            VRCompanion:updateMotionControllers(16.6)
+            VRCompanion:placePointerRayForRender()
+            VRCompanion:placePointerRayForRender()
+        end)
+        local ray = VRCompanion:getPointerRay()
+        local kind, labelled = ray.targetKind, ray.label
+        VRCompanion:runSubsystemMapUnload()
+        assert(kind == "objectGrab", "the ray is on the Object Grab target, not " .. tostring(kind))
+        assert(labelled == "Seed pallet", "the label is the object's name, not " .. tostring(labelled))
+        assert(StubText.rendered >= UPDATES * 4, "a label is drawn twice (shadow and text) for each placed frame")
+        assert(bytes <= SLACK_BYTES,
+            string.format("the Hover Label allocated %d bytes over %d updates", bytes, UPDATES))
+    end, true)
+end)
+
+test("TheHoverLabelAllocatesNothingWhileShowingOnAClickPoint", function()
+    local pointNode = 301
+    local clickPointCls = {}
+    function clickPointCls.setActivated(point, activated) point.activated = activated end
+    function clickPointCls.isExecutable(point) return point.activated end
+    function clickPointCls.setClickable(point, clickable) point.clickable = clickable end
+    function clickPointCls.isClickable(point) return point.clickable end
+    function clickPointCls.updateClickable(point, mx, my) end
+    function clickPointCls.updateScreenPosition(point, mx, my) end
+    function clickPointCls.update(point) point:setActivated(true) end
+    local managerCls = {
+        getActiveInteractiveController = function() return nil end,
+        onActionEventExecute = function() end,
+    }
+    local controller = {
+        stateValue = 0,
+        getActionText = function(self) return self.stateValue > 0.5 and "Stop the engine" or "Start the engine" end,
+    }
+    local point = setmetatable({ node = pointNode, interactiveController = controller }, { __index = clickPointCls })
+    local localPlayerObj = {
+        isOwner = true,
+        rootNode = 2,
+        camera = { isFirstPerson = true, getRotation = function() return 0, 0, 0 end },
+        getHeldHandTool = function() return nil end,
+        getLookRay = function(player) return 0, 1.7, 0, 0, 0, -1 end,
+    }
+    withGlobals({
+        g_time = 10000,
+        g_inputBinding = { getMousePosition = function() return 0.5, 0.5 end },
+        g_localPlayer = localPlayerObj,
+        g_currentMission = {
+            player = localPlayerObj,
+            interactiveControl = managerCls,
+            missionInfo = { isa = function() return true end },
+        },
+        g_modIsLoaded = { FS25_interactiveControl = true },
+        FS25_interactiveControl = { InteractiveClickPoint = clickPointCls, InteractiveControlManager = managerCls },
+        FSCareerMissionInfo = {},
+        CollisionMask = { ALL = 0xFFFFFFFF },
+        CollisionFlag = { TRIGGER = 1, PLAYER = 2, TERRAIN = 4, TERRAIN_DELTA = 8, TERRAIN_DISPLACEMENT = 16 },
+        Player = { getLookRay = localPlayerObj.getLookRay },
+        drawDebugLine = function() end,
+        drawDebugPoint = function() end,
+        entityExists = function(node) return node ~= nil and node ~= 0 end,
+        getParent = function() return 1 end,
+        getRootNode = function() return 1 end,
+        getWorldTranslation = function(node)
+            if node == pointNode then
+                local ray = VRCompanion:getPointerRay()
+                if ray ~= nil then return ray.ox + ray.dx * 1.5, ray.oy + ray.dy * 1.5, ray.oz + ray.dz * 1.5 end
+            end
+            return 0, 1.7, 0
+        end,
+        getWorldQuaternion = function() return 0, 0, 0, 1 end,
+        worldToLocal = function(_, x, y, z) return x, y - 1.7, z end,
+        localToWorld = function(_, x, y, z) return x, y + 1.7, z end,
+        raycastClosest = function() return false end,
+    }, function()
+        VRCompanion.cyclopeanAudioListenerNode = 10
+        VRCompanion.is2DViewActive = false
+        VRCompanion.trackedCameraShown = true
+        VRCompanion:pollGuiVisibility()
+        VRCompanion:runSubsystemMapLoad()
+        VRCompanion:notePointerRayMoved()
+        local function frame()
+            g_time = g_time + 16
+            point:update()
+            VRCompanion:updateMotionControllers(16.6)
+        end
+        for _ = 1, 5 do frame() end
+        VRCompanion:placePointerRayForRender()
+        assert(StubText.rendered > 0, "the label must be showing before the allocations are counted")
+        StubText.rendered = 0
+        local bytes = bytesAllocatedOver(UPDATES, function()
+            frame()
+            VRCompanion:placePointerRayForRender()
+            VRCompanion:placePointerRayForRender()
+        end)
+        local labelled = VRCompanion:getPointerRay().label
+        controller.stateValue = 1
+        frame()
+        local changed = VRCompanion:getPointerRay().label
+        local asked = 0
+        controller.getActionText = function(self)
+            asked = asked + 1
+            return string.format("Window: %d percent", asked)
+        end
+        for _ = 1, UPDATES do frame() end
+        VRCompanion:runSubsystemMapUnload()
+        assert(labelled == "Start the engine", "the label is the Click Point's text, not " .. tostring(labelled))
+        assert(changed == "Stop the engine", "and follows its state, not " .. tostring(changed))
+        assert(asked >= 1 and asked <= UPDATES / 10,
+            string.format("a text built on every call was asked for %d times over %d updates", asked, UPDATES))
+        assert(StubText.rendered >= UPDATES * 4, "a label is drawn twice (shadow and text) for each placed frame")
+        assert(bytes <= SLACK_BYTES,
+            string.format("the Hover Label on a Click Point allocated %d bytes over %d updates", bytes, UPDATES))
+    end, true)
+end)
+
 
 print(string.format("Summary: %d passed, %d failed", passed, failed))
 assert(failed == 0, string.format("%d tests failed in test_per_update_allocations.luau", failed))

@@ -287,6 +287,11 @@ add_executable(fs25_vr_tests
     tests/test_animated_objects_nearer.cpp
     tests/test_animated_objects_pointer.cpp
     tests/test_animated_objects_wraps.cpp
+    tests/test_hover_label.cpp
+    tests/test_hover_label_setting.cpp
+    tests/test_hover_label_object_grab.cpp
+    tests/test_hover_label_coupling.cpp
+    tests/test_hover_label_click_point.cpp
     tests/test_manual_attach_shared_cone.cpp
     tests/test_manual_attach_hitch.cpp
     tests/test_manual_attach_reach.cpp
