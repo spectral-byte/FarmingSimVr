@@ -21,6 +21,7 @@ inline const std::vector<std::string>& CompanionModLoadOrder() {
         "src/VRCompanionMotionControllers.lua",
         "src/VRCompanionMenuPointer.lua",
         "src/VRCompanionVirtualHands.lua",
+        "src/VRCompanionGrab.lua",
         "src/VRCompanionWheelGrab.lua",
         "src/VRCompanionVirtualGamepad.lua",
         "src/VRCompanionHandTools.lua",
