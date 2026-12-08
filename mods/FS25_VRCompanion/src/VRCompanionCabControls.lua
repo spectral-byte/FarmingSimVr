@@ -8,6 +8,7 @@ VRCompanion.CAB_CONTROLS_MIN_SWING_RADIUS = 0.02
 VRCompanion.CAB_CONTROLS_ASSUMED_RANGE = math.rad(20)
 VRCompanion.CAB_CONTROLS_INPUT_FAILURES_BEFORE_GIVING_UP = 3
 VRCompanion.CAB_CONTROLS_PULL_AWAY_DISTANCE = 0.30
+VRCompanion.CAB_CONTROLS_MAX_HANDLE_DISTANCE = 0.6
 
 VRCompanion.DEFAULT_CAB_CONTROLS_DEADZONE_DEGREES = 2
 VRCompanion.DEFAULT_CAB_CONTROLS_FULL_DEFLECTION_DEGREES = 20
@@ -23,6 +24,7 @@ VRCompanion.CAB_CONTROLS_END_STOP_PULSE_STRENGTH = 0.8
 VRCompanion.CAB_CONTROLS_END_STOP_EPSILON = 0.0005
 
 local HANDS = { 0, 1 }
+local HAND_CHAINS = { "rightArm", "leftArm" }
 
 local MOVING_TOOL_VALUE_TYPE = "cylindered.movingTool"
 local PITCH_AXIS = 1
@@ -90,6 +92,9 @@ local function newState()
         slotCount = 0,
         byNode = {},
         seen = {},
+        found = {},
+        grabPoints = {},
+        grabPointsFor = nil,
         reason = "not updated yet",
         reported = nil,
         lastEnd = {},
@@ -139,25 +144,44 @@ local function implementAt(vehicle, index)
     return nil
 end
 
-local function ownerOfDashboard(vehicle, dashboard)
+local function hasToolFor(owner, axis)
+    local spec = owner.spec_cylindered
+    if type(spec) ~= "table" or type(spec.movingTools) ~= "table" then return false end
+    for _, tool in ipairs(spec.movingTools) do
+        if tool.axis == axis then return true end
+    end
+    return false
+end
+
+local function noteImplement(owner, axis, found)
+    if owner == nil then return end
+    if found.first == nil then found.first = owner end
+    if found.withTool == nil and hasToolFor(owner, axis) then found.withTool = owner end
+end
+
+local function implementsAtJoints(vehicle, dashboard, found)
     local indices, nodes = dashboard.attacherJointIndices, dashboard.attacherJointNodes
-    if indices == nil and nodes == nil then return vehicle end
     if indices ~= nil then
         for _, index in ipairs(indices) do
-            local owner = implementAt(vehicle, index)
-            if owner ~= nil then return owner end
+            noteImplement(implementAt(vehicle, index), dashboard.axis, found)
         end
     end
     if nodes ~= nil then
         for _, node in ipairs(nodes) do
             local index = askVehicle(vehicle, "getAttacherJointIndexByNode", node)
-            if index ~= nil then
-                local owner = implementAt(vehicle, index)
-                if owner ~= nil then return owner end
-            end
+            if index ~= nil then noteImplement(implementAt(vehicle, index), dashboard.axis, found) end
         end
     end
-    return nil
+end
+
+local function ownerOfDashboard(vehicle, dashboard)
+    if dashboard.attacherJointIndices == nil and dashboard.attacherJointNodes == nil then return vehicle end
+    local found = state.found
+    found.first, found.withTool = nil, nil
+    implementsAtJoints(vehicle, dashboard, found)
+    if found.withTool ~= nil then return found.withTool end
+    if hasToolFor(vehicle, dashboard.axis) then return vehicle end
+    return found.first
 end
 
 local function toolFor(owner, axis)
@@ -186,7 +210,7 @@ local function resolveTool(slot, vehicle)
     slot.owner, slot.toolIndex, slot.tool, slot.why = nil, nil, nil, nil
     local owner = ownerOfDashboard(vehicle, dashboard)
     if owner == nil then
-        slot.why = "no implement is attached to its attacher joint"
+        slot.why = "no implement is attached to its attacher joint, and the vehicle has no moving tool of its own for its axis"
         return
     end
     local index, tool = toolFor(owner, dashboard.axis)
@@ -311,7 +335,69 @@ local function joystickFor(handle)
     return joystick
 end
 
-local function groupSlots()
+local function isBelow(node, ancestor)
+    local getParent = engine("getParent")
+    if type(getParent) ~= "function" then return false end
+    local current = node
+    for _ = 1, MAX_NESTING do
+        local ok, parent = pcall(getParent, current)
+        if not ok or parent == nil or parent == 0 then return false end
+        if parent == ancestor then return true end
+        current = parent
+    end
+    return false
+end
+
+local function handTargetOf(vehicle, joystick)
+    local enterable = vehicle.spec_enterable
+    if type(enterable) ~= "table" then return nil end
+    local byReference = enterable.characterTargetNodeReferenceToState
+    if type(byReference) == "table" then
+        for index = 1, joystick.axisCount do
+            local states = byReference[joystick.axes[index].node]
+            if type(states) == "table" then
+                for _, entry in ipairs(states) do
+                    if type(entry) == "table" and entry.node ~= nil and isBelow(entry.node, joystick.node) then return entry.node end
+                end
+            end
+        end
+    end
+    local character = enterable.vehicleCharacter
+    local targets = type(character) == "table" and character.ikChainTargets or nil
+    if type(targets) ~= "table" then return nil end
+    for _, chain in ipairs(HAND_CHAINS) do
+        local target = targets[chain]
+        if type(target) == "table" and target.targetNode ~= nil and isBelow(target.targetNode, joystick.node) then
+            return target.targetNode
+        end
+    end
+    return nil
+end
+
+local function distanceBetween(first, second)
+    local getWorldTranslation = engine("getWorldTranslation")
+    if type(getWorldTranslation) ~= "function" then return nil end
+    local okFirst, ax, ay, az = pcall(getWorldTranslation, first)
+    local okSecond, bx, by, bz = pcall(getWorldTranslation, second)
+    if not okFirst or not okSecond or type(ax) ~= "number" or type(bx) ~= "number" then return nil end
+    local dx, dy, dz = ax - bx, ay - by, az - bz
+    return math.sqrt(dx * dx + dy * dy + dz * dz)
+end
+
+local function grabPointFor(vehicle, joystick)
+    local grab = state.grabPoints[joystick.node]
+    if grab ~= nil then return grab end
+    grab = { node = joystick.node, offset = 0 }
+    local target = handTargetOf(vehicle, joystick)
+    local offset = target ~= nil and distanceBetween(target, joystick.node) or nil
+    if offset ~= nil and offset <= VRCompanion.CAB_CONTROLS_MAX_HANDLE_DISTANCE then
+        grab.node, grab.offset = target, offset
+    end
+    state.grabPoints[joystick.node] = grab
+    return grab
+end
+
+local function groupSlots(vehicle)
     for index = 1, state.slotCount do
         local slot = state.slots[index]
         local handle, depth = handleOf(slot.node)
@@ -322,6 +408,8 @@ local function groupSlots()
     end
     for index = 1, state.joystickCount do
         local joystick = state.joysticks[index]
+        local grab = grabPointFor(vehicle, joystick)
+        joystick.grabNode, joystick.grabOffset = grab.node, grab.offset
         joystick.why = joystick.axes[1].why
         for axisIndex = 1, joystick.axisCount do
             if joystick.axes[axisIndex].why == nil then
@@ -337,6 +425,10 @@ local function discoverJoysticks(vehicle)
     state.slotCount = 0
     clearTable(state.byNode)
     clearTable(state.seen)
+    if state.grabPointsFor ~= vehicle then
+        clearTable(state.grabPoints)
+        state.grabPointsFor = vehicle
+    end
     local spec = vehicle.spec_dashboard
     if type(spec) ~= "table" then return end
     collectDashboards(vehicle, spec.criticalDashboards, 1)
@@ -344,7 +436,7 @@ local function discoverJoysticks(vehicle)
     collectDashboards(vehicle, spec.groupDashboards, 2)
     local byType = spec.dashboardsByValueType
     if type(byType) == "table" then collectDashboards(vehicle, byType[MOVING_TOOL_VALUE_TYPE], 1) end
-    groupSlots()
+    groupSlots(vehicle)
 end
 
 local function installWrap()
@@ -418,7 +510,7 @@ end
 local function distanceTo(joystick, world)
     local getWorldTranslation = engine("getWorldTranslation")
     if type(getWorldTranslation) ~= "function" then return nil end
-    local ok, x, y, z = pcall(getWorldTranslation, joystick.node)
+    local ok, x, y, z = pcall(getWorldTranslation, joystick.grabNode)
     if not ok or type(x) ~= "number" then return nil end
     local dx, dy, dz = world.x - x, world.y - y, world.z - z
     return math.sqrt(dx * dx + dy * dy + dz * dz)
@@ -531,7 +623,8 @@ end
 local function whyNothingIsSent(vehicle, entry, held)
     if vehicle == nil or entry.vehicle ~= vehicle then return "the vehicle is no longer controlled" end
     if askVehicle(vehicle, "getIsEntered") == false then return "the vehicle is not entered" end
-    if held.owner == nil or held.dashboard == nil or ownerOfDashboard(vehicle, held.dashboard) ~= held.owner then
+    if held.owner == nil or held.dashboard == nil then return "the implement is detached" end
+    if held.owner ~= vehicle and ownerOfDashboard(vehicle, held.dashboard) ~= held.owner then
         return "the implement is detached"
     end
     if type(engine("Cylindered")) ~= "table" then return "the game's moving tool input is gone" end
@@ -941,8 +1034,12 @@ end
 local AXIS_NAMES = { [1] = "X", [2] = "Y", [3] = "Z" }
 
 local function describeJoystick(index, joystick)
-    return string.format("Cab Joystick %d: %s (node %s), %d %s", index, nodeName(joystick.node), tostring(joystick.node),
+    local text = string.format("Cab Joystick %d: %s (node %s), %d %s", index, nodeName(joystick.node), tostring(joystick.node),
         joystick.axisCount, joystick.axisCount == 1 and "axis" or "axes")
+    if joystick.grabNode ~= joystick.node then
+        text = text .. string.format(", grab point %s, %.2f m from the pivot", nodeName(joystick.grabNode), joystick.grabOffset)
+    end
+    return text
 end
 
 local function describeAxis(vehicle, slot)

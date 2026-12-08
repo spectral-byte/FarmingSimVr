@@ -39,6 +39,9 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
                            tick that moves the steering toward the input and turns the node (ADR-0027)
     cylindered_vehicle     a vehicle with moving tools and joystick dashboards (StubCyl): the game's Cylindered.actionEventInput that
                            records every call, the dashboards that tilt the joystick nodes and a tractor with a front loader (ADR-0061)
+    cylindered_skid_steer  a skid steer with moving tools of its own, an empty attacher joint named by its joystick dashboards
+                           and a joystick whose hand target sits 0.43 m from its pivot, for StubCyl (run after
+                           cylindered_vehicle; ADR-0061)
     hand_tool              a player on foot who holds Hand Tools (StubHandTool): the game's HandTool, Player and
                            PlayerTargeter, the pressure washer lance and another mod's tool (which the Companion Mod
                            does not support), with attachToolToCamera / getLookRay install variants and extension

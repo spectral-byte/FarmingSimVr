@@ -260,6 +260,7 @@ add_executable(fs25_vr_tests
     tests/test_cab_joystick_haptics.cpp
     tests/test_cab_joystick_two_hands.cpp
     tests/test_cab_joystick_allocations.cpp
+    tests/test_cab_joystick_skid_steer.cpp
     tests/test_virtual_gamepad_menu_use.cpp
     tests/test_virtual_gamepad_cab_use.cpp
     tests/test_virtual_gamepad_default_bindings.cpp
