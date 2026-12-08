@@ -473,6 +473,8 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
   StubHandTool.looseObject(x, y, z, mass, options) -> object   a loose object (a sphere of options.radius, 0.15 m, with a node
     at its centre) at the world position. object.node, object.mass (the game's unit, tonnes), object.canBePickedUp (true: false
     is an object that refuses the pick-up, like a strapped-down one). StubHandTool.looseObjects[node] -> object.
+    options.gameObject is what g_currentMission:getNodeObject(node) answers for the node (nil: no object, like a log's split shape).
+    The hands' spec_hands.pickupText is "Pick up" (the game's action_pickUpObject text).
   The hands tool's methods, as the game has them and as a test sees what they did:
     getCanPickUpNode(node)   false for no node, a node that is gone, while holding something, a mass over currentMaximumMass, or an
       object that refuses (unless super strength)
