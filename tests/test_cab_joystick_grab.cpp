@@ -126,8 +126,8 @@ TEST_F(CompanionModTest, EachHandHoldsAJoystickOfItsOwnAtTheSameTimeAndMovesItsO
     CAB_MOVE_HAND_TO(kRight, SwungAboutX(L, "armStick", 10.0));
     CAB_MOVE_HAND_TO(kLeft, SwungAboutX(L, "toolStick", -10.0));
     CAB_FRAMES(2);
-    EXPECT_NEAR(LastValueTo(L, "loader", kArm), 0.5, 0.02);
-    EXPECT_NEAR(LastValueTo(L, "loader", kBucket), -0.5, 0.02);
+    EXPECT_NEAR(LastValueTo(L, "loader", kArm), 0.4444, 0.02);
+    EXPECT_NEAR(LastValueTo(L, "loader", kBucket), -0.4444, 0.02);
 
     CAB_LET_GO(kRight);
     EXPECT_FALSE(Holds(L, kRight));

@@ -85,7 +85,7 @@ TEST_F(CompanionModTest, EverySituationThatMakesCabControlsInertEndsTheHoldAtOnc
         CAB_MOVE_HAND_TO(kRight, SwungAboutX(L, "armStick", 10.0));
         CAB_FRAMES(3);
         ASSERT_TRUE(Holds(L, kRight)) << situation.name << ": the joystick was held to begin with";
-        ASSERT_NEAR(LastValueTo(L, "loader", kArm), 0.5, 0.02) << situation.name;
+        ASSERT_NEAR(LastValueTo(L, "loader", kArm), 0.4444, 0.02) << situation.name;
 
         const int callsBefore = CallCount(L);
         situation.begin(L, headset);

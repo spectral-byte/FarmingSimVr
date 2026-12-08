@@ -82,5 +82,5 @@ TEST_F(CompanionModTest, VrCabControlsDiagnosticsNamesTheRangeItAssumedWhenTheDa
 
     CAB_GRAB(kRight, SwungAboutX(L, "armStick", 0.0));
     CAB_MOVE_HAND_TO(kRight, SwungAboutX(L, "armStick", 10.0));
-    EXPECT_NEAR(LastValueTo(L, "loader", 1), 0.5, 0.02) << "the assumed 20 degree range is used";
+    EXPECT_NEAR(LastValueTo(L, "loader", 1), 0.4444, 0.02) << "the assumed 20 degree range is used";
 }

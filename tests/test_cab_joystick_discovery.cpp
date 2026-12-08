@@ -18,7 +18,7 @@ void StartMod(lua_State* L, fs25vr::VRBridge& bridge, const std::string& scene =
     do { \
         CAB_GRAB(kRight, SwungAboutX(L, "armStick", 0.0)); \
         CAB_MOVE_HAND_TO(kRight, SwungAboutX(L, "armStick", 10.0)); \
-        EXPECT_NEAR(LastValueTo(L, "loader", kArm), 0.5, 0.02) << label; \
+        EXPECT_NEAR(LastValueTo(L, "loader", kArm), 0.4444, 0.02) << label; \
         CAB_LET_GO(kRight); \
     } while (0)
 
@@ -59,7 +59,7 @@ TEST_F(CompanionModTest, ADashboardWithNoAttacherJointBelongsToTheControlledVehi
 
     CAB_GRAB(kRight, SwungAboutX(L, "armStick", 0.0));
     CAB_MOVE_HAND_TO(kRight, SwungAboutX(L, "armStick", 10.0));
-    EXPECT_NEAR(LastValueTo(L, "cab.vehicle", 1), 0.5, 0.02);
+    EXPECT_NEAR(LastValueTo(L, "cab.vehicle", 1), 0.4444, 0.02);
     EXPECT_EQ(EvalLua(L, "StubCyl.callsTo(cab.vehicle, 1)[1].action"), "AXIS_CRANE_ARM");
 }
 
@@ -78,22 +78,6 @@ TEST_F(CompanionModTest, DashboardsOfAnyOtherValueTypeAreNotCabJoysticks) {
     EXPECT_FALSE(Holds(L, kRight));
     EXPECT_EQ(CallCount(L), 0);
     EXPECT_EQ(EvalLua(L, "select(2, VRCompanion:isCabControlsAvailable())"), "the vehicle has no Cab Joysticks");
-}
-
-TEST_F(CompanionModTest, ANodeWithTwoDashboardsIsOneJoystickAndForwardAndBackDrivesTheDashboardTiltingAboutX) {
-    FakeTrackedHeadset headset;
-    fs25vr::VRBridge bridge(headset.manager, nullptr);
-    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge));
-    ASSERT_EQ(RunLuauChunk(L, R"luau(
-        StubCyl.addDashboard(cab.vehicle, { node = armStick, axis = "AXIS_FRONTLOADER_TOOL", rotAxis = 3,
-            minRot = -0.35, maxRot = 0.35, jointIndex = 1 })
-    )luau", "=sideToSideDashboard"), 0);
-    SetGameTime(10000);
-
-    CAB_GRAB(kRight, SwungAboutX(L, "armStick", 0.0));
-    CAB_MOVE_HAND_TO(kRight, SwungAboutX(L, "armStick", 10.0));
-    EXPECT_NEAR(LastValueTo(L, "loader", kArm), 0.5, 0.02);
-    EXPECT_EQ(CallsTo(L, "loader", kBucket), 0) << "the side-to-side axis is another ticket's";
 }
 
 TEST_F(CompanionModTest, OfSeveralDashboardsOnTheSameNodeAndAxisTheOneWhoseAttacherJointHoldsAnImplementIsTheOneThatCounts) {
