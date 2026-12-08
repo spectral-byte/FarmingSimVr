@@ -7,6 +7,7 @@ VRCompanion.CAB_CONTROLS_GRAB_RADIUS = 0.18
 VRCompanion.CAB_CONTROLS_MIN_SWING_RADIUS = 0.02
 VRCompanion.CAB_CONTROLS_DEFAULT_FULL_DEFLECTION = math.rad(20)
 VRCompanion.CAB_CONTROLS_INPUT_FAILURES_BEFORE_GIVING_UP = 3
+VRCompanion.CAB_CONTROLS_PULL_AWAY_DISTANCE = 0.30
 
 local HANDS = { 0, 1 }
 local HAND_NAMES = { [0] = "left", [1] = "right" }
@@ -53,7 +54,8 @@ local wraps = VRCompanion.GameWraps.newSet({
 })
 
 local function newHold()
-    return { holding = false, node = nil, owner = nil, toolIndex = nil, axis = nil, reference = nil, move = 0, value = nil }
+    return { holding = false, node = nil, owner = nil, toolIndex = nil, axis = nil, reference = nil, move = 0, value = nil,
+        vehicle = nil, dashboard = nil, pin = nil }
 end
 
 local function newState()
@@ -66,6 +68,7 @@ local function newState()
         seen = {},
         reason = "not updated yet",
         reported = nil,
+        lastEnd = {},
         scratch = nil,
         sending = false,
         eventsPredateWrap = false,
@@ -397,20 +400,50 @@ end
 local function clearHold(entry)
     entry.holding = false
     entry.node, entry.owner, entry.toolIndex, entry.axis, entry.reference = nil, nil, nil, nil, nil
+    entry.vehicle, entry.dashboard, entry.pin = nil, nil, nil
     entry.move, entry.value = 0, nil
 end
 
-local function endHold(hand)
+local function whyNothingIsSent(vehicle, entry)
+    if vehicle == nil or entry.vehicle ~= vehicle then return "the vehicle is no longer controlled" end
+    if askVehicle(vehicle, "getIsEntered") == false then return "the vehicle is not entered" end
+    if entry.owner == nil or entry.dashboard == nil or ownerOfDashboard(vehicle, entry.dashboard) ~= entry.owner then
+        return "the implement is detached"
+    end
+    if type(engine("Cylindered")) ~= "table" then return "the game's moving tool input is gone" end
+    return nil
+end
+
+local function endHold(hand, vehicle, reason)
     local entry = state.hands[hand]
     if not entry.holding then return end
-    if type(engine("Cylindered")) == "table" and entry.owner ~= nil then
-        sendInput(entry.owner, entry.axis, entry.toolIndex, 0)
-    end
+    local notSent = whyNothingIsSent(vehicle, entry)
+    if notSent == nil then sendInput(entry.owner, entry.axis, entry.toolIndex, 0) end
+    local text = reason .. (notSent == nil and "; neutral sent" or ("; nothing sent (" .. notSent .. ")"))
+    state.lastEnd[hand] = text
+    print(string.format("[FS25_VR] Cab Controls: %s hand let go of the Cab Joystick: %s", HAND_NAMES[hand], text))
     clearHold(entry)
 end
 
-local function endAllHolds()
-    for _, hand in ipairs(HANDS) do endHold(hand) end
+local function endAllHolds(vehicle, reason)
+    for _, hand in ipairs(HANDS) do endHold(hand, vehicle, reason) end
+end
+
+local function endHoldsUnavailable(vehicle, reason)
+    for _, hand in ipairs(HANDS) do
+        local entry = state.hands[hand]
+        if entry.holding then
+            local text
+            if vehicle == nil then
+                text = "the player left the vehicle"
+            elseif entry.vehicle ~= vehicle then
+                text = "the controlled vehicle changed"
+            else
+                text = "Cab Controls became unavailable (" .. reason .. ")"
+            end
+            endHold(hand, vehicle, text)
+        end
+    end
 end
 
 local function dropAllHoldsWithoutSending()
@@ -446,17 +479,19 @@ local function reportSqueeze(self, hand, inUse, located, why, joystick, taken, d
     print(string.format("[FS25_VR] Cab Controls: %s grip squeezed, Cab Joystick %s", HAND_NAMES[hand], outcome))
 end
 
-local function beginHold(hand, joystick)
+local function beginHold(hand, joystick, vehicle)
     local entry = state.hands[hand]
     entry.holding = true
     entry.node, entry.owner, entry.toolIndex, entry.axis = joystick.node, joystick.owner, joystick.toolIndex, joystick.axis
+    entry.vehicle, entry.dashboard = vehicle, joystick.dashboard
     entry.move, entry.value = 0, nil
     entry.reference = nil
+    entry.pin = Grab.pin(joystick.node, state.scratch)
     local angle, radial = swingOf(joystick)
     if angle ~= nil and radial >= VRCompanion.CAB_CONTROLS_MIN_SWING_RADIUS then entry.reference = angle end
 end
 
-local function tryGrab(self, hand)
+local function tryGrab(self, hand, vehicle)
     local inUse = self:isHandInUse(hand)
     local located, why = locateHand(self, hand)
     local joystick, distance, nearest, nearestDistance
@@ -469,7 +504,7 @@ local function tryGrab(self, hand)
     end
     local mayGrab = inUse and joystick ~= nil and Grab.reserveGrip(self, hand)
     reportSqueeze(self, hand, inUse, located, why, joystick, mayGrab, distance, nearest, nearestDistance)
-    if mayGrab then beginHold(hand, joystick) end
+    if mayGrab then beginHold(hand, joystick, vehicle) end
 end
 
 local function reserveOnHover(self, hand)
@@ -479,8 +514,32 @@ local function reserveOnHover(self, hand)
     if joystick ~= nil then Grab.reserveGrip(self, hand) end
 end
 
-local function holdStillValid(entry, joystick)
-    return joystick ~= nil and joystick.why == nil and joystick.owner == entry.owner and joystick.toolIndex == entry.toolIndex
+local function joystickProblem(entry, joystick)
+    if joystick == nil then return "its dashboard is gone" end
+    if joystick.owner ~= entry.owner then
+        if joystick.owner == nil then return "the implement that owns the moving tool was detached" end
+        return "a different implement is attached at its joint"
+    end
+    if joystick.tool == nil or joystick.toolIndex ~= entry.toolIndex then
+        return "the control group was switched or Easy Arm Control was toggled, so the player can no longer move its tool"
+    end
+    if joystick.why ~= nil then return "the moving tool can no longer be moved (" .. joystick.why .. ")" end
+    return nil
+end
+
+local function holdEndReason(self, hand, entry, joystick, vehicle)
+    if entry.vehicle ~= vehicle then return "the controlled vehicle changed" end
+    if not state.grips[hand].tracked then return "the hand lost tracking" end
+    if not state.grips[hand].gripDown then return "the grip was let go" end
+    local problem = joystickProblem(entry, joystick)
+    if problem ~= nil then return problem end
+    if not Grab.reserveGrip(self, hand) then return "the Virtual Gamepad took the grip" end
+    local located, why = locateHand(self, hand)
+    if not located then return "the hand is not located (" .. tostring(why) .. ")" end
+    if Grab.isPulledAway(entry.pin, state.scratch, self.CAB_CONTROLS_PULL_AWAY_DISTANCE) then
+        return string.format("the hand was pulled more than %.2f m away from where it took hold", self.CAB_CONTROLS_PULL_AWAY_DISTANCE)
+    end
+    return nil
 end
 
 local function sendHold(self, hand, joystick)
@@ -498,12 +557,12 @@ local function sendHold(self, hand, joystick)
     return true
 end
 
-local function updateHold(self, hand)
+local function updateHold(self, hand, vehicle)
     local entry = state.hands[hand]
     local joystick = state.byNode[entry.node]
-    if not state.grips[hand].gripDown or not holdStillValid(entry, joystick) or not Grab.reserveGrip(self, hand)
-        or not locateHand(self, hand) then
-        endHold(hand)
+    local ending = holdEndReason(self, hand, entry, joystick, vehicle)
+    if ending ~= nil then
+        endHold(hand, vehicle, ending)
         return false
     end
     local angle, radial = swingOf(joystick)
@@ -531,18 +590,18 @@ function VRCompanion:updateCabControls(dt)
     end
     reportAvailability(reason)
     if reason ~= nil then
-        endAllHolds()
+        endHoldsUnavailable(self:getControlledVehicle(), reason)
         return
     end
     for _, hand in ipairs(HANDS) do
         local entry = state.hands[hand]
         if entry.holding then
-            if updateHold(self, hand) then
+            if updateHold(self, hand, vehicle) then
                 dropAllHoldsWithoutSending()
                 return
             end
         elseif grips[hand].pressed then
-            tryGrab(self, hand)
+            tryGrab(self, hand, vehicle)
         else
             reserveOnHover(self, hand)
         end
@@ -660,7 +719,8 @@ local function describeHand(self, hand)
     end
     local sent = state.hands[hand].value
     local sentText = sent ~= nil and string.format(", input sent %.2f", sent) or ""
-    return string.format("%s hand: %s, grip %.2f, %s%s", name, where, pose.grip or 0, holding, sentText)
+    local ended = state.lastEnd[hand] ~= nil and (", last hold ended: " .. state.lastEnd[hand]) or ""
+    return string.format("%s hand: %s, grip %.2f, %s%s%s", name, where, pose.grip or 0, holding, sentText, ended)
 end
 
 local function diagnosticFields(self)
@@ -711,7 +771,7 @@ function VRCompanion:loadCabControls()
 end
 
 function VRCompanion:resetCabControls()
-    endAllHolds()
+    endAllHolds(self:getControlledVehicle(), "the map was unloaded")
     wraps:reset()
     state = newState()
 end
