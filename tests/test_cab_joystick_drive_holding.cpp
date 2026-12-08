@@ -184,7 +184,7 @@ TEST_F(CompanionModTest, TheLeftHandCanSteerWithTheDriveJoystickWhileTheRightHan
     CAB_FRAMES(3);
 
     EXPECT_NEAR(LastSteering(L), -0.5, 1e-4) << "the left hand steers";
-    EXPECT_NEAR(LastValueTo(L, "cab.vehicle", kArm), 0.4444, 0.02) << "the right hand lifts the arm";
+    EXPECT_NEAR(LastValueTo(L, "cab.vehicle", kArm), 0.6154, 0.02) << "the right hand lifts the arm";
 
     ClearSteeringCalls(L);
     CAB_LET_GO(kLeft);
@@ -192,7 +192,7 @@ TEST_F(CompanionModTest, TheLeftHandCanSteerWithTheDriveJoystickWhileTheRightHan
     EXPECT_TRUE(Holds(L, kRight)) << "the other hand keeps its hold";
     EXPECT_EQ(LastSteering(L), 0.0) << "the left hand's let go sent steering zero";
     CAB_FRAMES(3);
-    EXPECT_NEAR(LastValueTo(L, "cab.vehicle", kArm), 0.4444, 0.02) << "and the arm went on moving";
+    EXPECT_NEAR(LastValueTo(L, "cab.vehicle", kArm), 0.6154, 0.02) << "and the arm went on moving";
 
     const int steeringCalls = SteeringCalls(L);
     CAB_LET_GO(kRight);
@@ -287,7 +287,7 @@ TEST_F(CompanionModTest, VrCabControlsDiagnosticsNamesTheDriveJoystickAHandCould
     CAB_FRAMES(3);
     reply = CabControlsDiagnostics(L);
     EXPECT_TRUE(Contains(reply, "holding joystickLeft (steering tilt 11.0 deg, sent -0.50; drive tilt ")) << reply;
-    EXPECT_TRUE(Contains(reply, " deg, sent 0.00)")) << reply;
+    EXPECT_TRUE(Contains(reply, " deg, sent 0.00, direction unknown, accelerator 0.00, brake 0.00)")) << reply;
     EXPECT_TRUE(Contains(reply, "Left hand would take: nothing (it holds a Drive Joystick)")) << reply;
 }
 
@@ -310,7 +310,7 @@ TEST_F(CompanionModTest, ADriveJoysticksSteeringGivingUpEndsOnlyItsOwnHoldAndThe
 
     EXPECT_FALSE(Holds(L, kLeft)) << "the Drive Joystick's hold ended";
     EXPECT_TRUE(Holds(L, kRight)) << "the loader's Cab Joystick was not dropped with it";
-    EXPECT_NEAR(LastValueTo(L, "cab.vehicle", kArm), 0.4444, 0.02) << "and its arm went on moving";
+    EXPECT_NEAR(LastValueTo(L, "cab.vehicle", kArm), 0.6154, 0.02) << "and its arm went on moving";
 }
 
 TEST_F(CompanionModTest, TheMovingToolInputGivingUpSendsASteeringZeroForTheDriveJoystickAHandStillHolds) {

@@ -1,4 +1,63 @@
     StubDrive = {}
+    StubDrive.directionEvents = {}
+    StubDrive.pendingDirections = {}
+
+    local EVENT_TYPES = { TYPE_DIRECTION_CHANGE = 8, TYPE_DIRECTION_CHANGE_POS = 9, TYPE_DIRECTION_CHANGE_NEG = 10 }
+
+    function StubDrive.installMotor(vehicle, options)
+        local mode = options.directionMode
+        if mode == nil then return end
+        StubDrive.directionEvents = {}
+        StubDrive.pendingDirections = {}
+        StubDrive.eventsLost = options.directionEventsLost == true
+        StubDrive.eventsRaise = false
+        vehicle.spec_motorized = { directionChangeMode = mode, motor = { currentDirection = options.direction or 1 } }
+        vehicle.stubSpeed = options.speed or 0
+        function vehicle:getDirectionChangeMode() return self.spec_motorized.directionChangeMode end
+        function vehicle:getIsManualDirectionChangeActive()
+            return self.spec_motorized.directionChangeMode == 2 and not self:getIsAIActive()
+        end
+        function vehicle:getLastSpeed() return self.stubSpeed end
+        if not options.noEventClass then
+            _G.MotorGearShiftEvent = {
+                TYPE_DIRECTION_CHANGE = EVENT_TYPES.TYPE_DIRECTION_CHANGE,
+                TYPE_DIRECTION_CHANGE_POS = EVENT_TYPES.TYPE_DIRECTION_CHANGE_POS,
+                TYPE_DIRECTION_CHANGE_NEG = EVENT_TYPES.TYPE_DIRECTION_CHANGE_NEG,
+                sendToServer = function(target, shiftType, shiftValue)
+                    if StubDrive.eventsRaise then error("MotorGearShiftEvent.sendToServer: the connection is gone") end
+                    table.insert(StubDrive.directionEvents, { vehicle = target, shiftType = shiftType, time = _G.g_time or 0 })
+                    if not StubDrive.eventsLost then table.insert(StubDrive.pendingDirections, { vehicle = target, shiftType = shiftType }) end
+                end,
+            }
+        end
+    end
+
+    function StubDrive.setSpeed(kmh) _G.cab.vehicle.stubSpeed = kmh end
+
+    function StubDrive.direction() return _G.cab.vehicle.spec_motorized.motor.currentDirection end
+
+    function StubDrive.eventsOfType(shiftType)
+        local count = 0
+        for _, event in ipairs(StubDrive.directionEvents) do
+            if event.shiftType == EVENT_TYPES[shiftType] then count = count + 1 end
+        end
+        return count
+    end
+
+    function StubDrive.tick()
+        local pending = StubDrive.pendingDirections
+        StubDrive.pendingDirections = {}
+        for _, event in ipairs(pending) do
+            local motor = event.vehicle.spec_motorized.motor
+            if event.shiftType == EVENT_TYPES.TYPE_DIRECTION_CHANGE_POS then
+                motor.currentDirection = 1
+            elseif event.shiftType == EVENT_TYPES.TYPE_DIRECTION_CHANGE_NEG then
+                motor.currentDirection = -1
+            else
+                motor.currentDirection = -motor.currentDirection
+            end
+        end
+    end
 
     function StubDrive.cab(options)
         options = options or {}
@@ -8,6 +67,7 @@
         StubSteer.install()
         StubSteer.equip(vehicle, { parent = cab.parent, noWheel = not options.normalWheel, bounds = options.bounds,
             turnedSeat = options.turnedSeat, helper = options.helper })
+        StubDrive.installMotor(vehicle, options)
         if options.noLoaderStick then
             local dashboards = vehicle.spec_dashboard
             dashboards.criticalDashboards = {}
@@ -38,7 +98,11 @@
             enterable.vehicleCharacter.ikChainTargets.leftArm = { targetNode = hand }
         end
         if not options.noSpeedDir then
-            StubCyl.addDashboard(vehicle, { node = speedDirNode, valueType = "motorized.speedDir" })
+            local speedDir = StubCyl.addDashboard(vehicle, { node = speedDirNode, valueType = "motorized.speedDir" })
+            if options.driveRangeDegrees ~= nil then
+                local range = math.rad(options.driveRangeDegrees)
+                speedDir.minRot, speedDir.maxRot = { 0, 0, range }, { 0, 0, -range }
+            end
         end
         StubDrive.cruiseCalls = {}
         vehicle.spec_drivable.cruiseControl = { state = options.cruiseOn and 1 or 0 }

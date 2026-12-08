@@ -10,7 +10,8 @@
             StubCyl.addTool(cab.vehicle, { axis = "AXIS_FRONTLOADER_TOOL", invertAxis = true })
         end
         local stick = StubCyl.addJoystick(cab.vehicle, { name = "joystickRight", x = 0.30, y = 0.72, z = 0.40 })
-        local minRot, maxRot = math.rad(-15), math.rad(15)
+        local range = options.rangeDegrees or 15
+        local minRot, maxRot = math.rad(-range), math.rad(range)
         local armDashboard = StubCyl.addDashboard(cab.vehicle, { node = stick, axis = "AXIS_FRONTLOADER_ARM", rotAxis = 1,
             minRot = minRot, maxRot = maxRot, jointIndex = 1 })
         local toolDashboard = StubCyl.addDashboard(cab.vehicle, { node = stick, axis = "AXIS_FRONTLOADER_TOOL", rotAxis = 3,

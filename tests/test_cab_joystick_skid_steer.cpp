@@ -30,7 +30,7 @@ TEST_F(CompanionModTest, AVehicleWhoseDashboardNamesAnEmptyAttacherJointMovesIts
     CAB_GRAB(kRight, SwungAboutX(L, "stick", 0.0));
     ASSERT_TRUE(Holds(L, kRight));
     CAB_MOVE_HAND_TO(kRight, SwungAboutX(L, "stick", 10.0));
-    EXPECT_NEAR(LastValueTo(L, "cab.vehicle", kArm), 0.4444, 0.02);
+    EXPECT_NEAR(LastValueTo(L, "cab.vehicle", kArm), 0.6154, 0.02);
     EXPECT_EQ(EvalLua(L, "StubCyl.callsTo(cab.vehicle, 1)[1].action"), "AXIS_FRONTLOADER_ARM");
     EXPECT_NEAR(LastValueTo(L, "cab.vehicle", kTool), 0.0, 0.001) << "the hand has not tilted about Z";
 }
@@ -44,7 +44,7 @@ TEST_F(CompanionModTest, AnImplementAtTheNamedJointThatHasTheAxisStillOwnsTheToo
 
     CAB_GRAB(kRight, SwungAboutX(L, "stick", 0.0));
     CAB_MOVE_HAND_TO(kRight, SwungAboutX(L, "stick", 10.0));
-    EXPECT_NEAR(LastValueTo(L, "loader", kArm), 0.4444, 0.02);
+    EXPECT_NEAR(LastValueTo(L, "loader", kArm), 0.6154, 0.02);
     EXPECT_EQ(CallCount(L), CallsTo(L, "loader", kArm) + CallsTo(L, "loader", kTool)) << "nothing reached the vehicle's own tools";
 }
 
@@ -57,7 +57,7 @@ TEST_F(CompanionModTest, AnImplementWithNoMovingToolAtTheNamedJointLeavesTheOwnT
 
     CAB_GRAB(kRight, SwungAboutX(L, "stick", 0.0));
     CAB_MOVE_HAND_TO(kRight, SwungAboutX(L, "stick", 10.0));
-    EXPECT_NEAR(LastValueTo(L, "cab.vehicle", kArm), 0.4444, 0.02);
+    EXPECT_NEAR(LastValueTo(L, "cab.vehicle", kArm), 0.6154, 0.02);
 }
 
 TEST_F(CompanionModTest, AttachingAndDetachingABucketWhileTheVehiclesOwnArmIsHeldDoesNotLetGo) {
@@ -74,7 +74,7 @@ TEST_F(CompanionModTest, AttachingAndDetachingABucketWhileTheVehiclesOwnArmIsHel
     ASSERT_EQ(RunLuauChunk(L, "StubCyl.detach(cab.vehicle, bucket)", "=detach"), 0);
     CAB_FRAMES(2);
     EXPECT_TRUE(Holds(L, kRight));
-    EXPECT_NEAR(LastValueTo(L, "cab.vehicle", kArm), 0.4444, 0.02);
+    EXPECT_NEAR(LastValueTo(L, "cab.vehicle", kArm), 0.6154, 0.02);
 }
 
 TEST_F(CompanionModTest, AnImplementThatTakesTheAxisOverWhileTheVehiclesOwnArmIsHeldEndsTheHoldAndStopsTheArm) {
@@ -159,10 +159,10 @@ TEST_F(CompanionModTest, TheTiltOfAHandOnTheHandleIsMeasuredAboutThePivotNotAbou
     ASSERT_TRUE(Holds(L, kRight));
     CAB_MOVE_HAND_TO(kRight, HandTargetSwungAboutX(L, 10.0));
     EXPECT_TRUE(Holds(L, kRight));
-    EXPECT_NEAR(LastValueTo(L, "cab.vehicle", kArm), 0.4444, 0.02);
+    EXPECT_NEAR(LastValueTo(L, "cab.vehicle", kArm), 0.6154, 0.02);
 
     CAB_MOVE_HAND_TO(kRight, HandTargetSwungAboutX(L, -10.0));
-    EXPECT_NEAR(LastValueTo(L, "cab.vehicle", kArm), -0.4444, 0.02);
+    EXPECT_NEAR(LastValueTo(L, "cab.vehicle", kArm), -0.6154, 0.02);
 }
 
 TEST_F(CompanionModTest, AHandThatTookHoldOfTheHandleLetsGoOnlyOnceItIsPulledMoreThanThirtyCentimetresFromWhereItTookHold) {
