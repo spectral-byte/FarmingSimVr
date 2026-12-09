@@ -106,6 +106,13 @@ FakeOpenXrControllers::Inputs Everything(bool stickClick = true) {
     return inputs;
 }
 
+FakeOpenXrControllers::Inputs IndexTrackpadPress() {
+    FakeOpenXrControllers::Inputs inputs;
+    inputs.trackpadTouch = true;
+    inputs.trackpadForce = 1.0f;
+    return inputs;
+}
+
 class VirtualGamepadMenuUseTest : public CompanionModTest {
 protected:
     FakeTrackedHeadset headset;
@@ -182,6 +189,23 @@ TEST_F(VirtualGamepadMenuUseTest, WhileAMenuShowsTheWholePadReadsNeutralOnBothHa
     EXPECT_EQ(pad.sThumbLY, 0);
     EXPECT_EQ(pad.sThumbRX, 0);
     EXPECT_EQ(pad.sThumbRY, 0);
+}
+
+TEST_F(VirtualGamepadMenuUseTest, WhileAMenuShowsAnIndexTrackpadPressGivesNeitherStartNorBack) {
+    StartWithPadOn();
+    ASSERT_FALSE(HasFatalFailure());
+    headset.runtime->controllers.BindProfile(0, "/interaction_profiles/valve/index_controller");
+    headset.runtime->controllers.BindProfile(1, "/interaction_profiles/valve/index_controller");
+    ASSERT_EQ(RunLuauChunk(L, "runCommand('vrVirtualGamepadTrackpad', 'on')", "=trackpadOn"), 0);
+    NextFrame(&headset);
+    Hold(kLeft, IndexTrackpadPress());
+    ASSERT_EQ(Pad().wButtons, XINPUT_GAMEPAD_START) << "outside menus the option works";
+    Release(kLeft);
+
+    OpenMenu();
+    Hold(kLeft, IndexTrackpadPress());
+    Hold(kRight, IndexTrackpadPress());
+    EXPECT_EQ(Pad().wButtons, 0);
 }
 
 TEST_F(VirtualGamepadMenuUseTest, TheMenusOwnTriggerClickBackAndScrollStillWorkAndNoneOfThemReachesThePad) {
@@ -421,8 +445,8 @@ TEST_F(VirtualGamepadMenuUseTest, TheStatusCommandListsTheInputsTheCompanionModI
     OpenMenu();
     const std::string status = EvalLua(L, "runCommand('vrMotionControllerStatus')");
     EXPECT_NE(status.find("the Companion Mod is using: left trigger, left grip, left thumbstick, left thumbstick click, left lower button, "
-                          "left upper button, left menu button, right trigger, right grip, right thumbstick, right thumbstick click, "
-                          "right lower button, right upper button"),
+                          "left upper button, left menu button, left trackpad press, right trigger, right grip, right thumbstick, "
+                          "right thumbstick click, right lower button, right upper button, right trackpad press"),
               std::string::npos) << status;
 
     CloseMenu();

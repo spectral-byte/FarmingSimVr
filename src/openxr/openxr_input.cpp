@@ -10,6 +10,9 @@ namespace {
 
 constexpr const char* kHandPaths[OpenXrInput::kHandCount] = { "/user/hand/left", "/user/hand/right" };
 
+constexpr float kTrackpadPressForce = 0.5f;
+constexpr float kTrackpadReleaseForce = 0.3f;
+
 struct HandBinding {
     XrAction action;
     const char* leftSuffix;
@@ -68,8 +71,8 @@ void OpenXrInput::CreateGripPoseAction(IOpenXrDispatch& dispatch) {
     }
 }
 
-bool OpenXrInput::SuggestBindings(IOpenXrDispatch& dispatch, XrInstance instance) {
-    const std::vector<Profile> profiles = {
+bool OpenXrInput::SuggestBindings(IOpenXrDispatch& dispatch, XrInstance instance, bool hpMixedRealityController) {
+    std::vector<Profile> profiles = {
         { "/interaction_profiles/oculus/touch_controller", {
             { m_aimPoseAction, "input/aim/pose", "input/aim/pose" },
             { m_gripPoseAction, "input/grip/pose", "input/grip/pose" },
@@ -90,6 +93,9 @@ bool OpenXrInput::SuggestBindings(IOpenXrDispatch& dispatch, XrInstance instance
             { m_thumbstickClickAction, "input/thumbstick/click", "input/thumbstick/click" },
             { m_buttonLowerAction, "input/a/click", "input/a/click" },
             { m_buttonUpperAction, "input/b/click", "input/b/click" },
+            { m_trackpadAction, "input/trackpad", "input/trackpad" },
+            { m_trackpadTouchAction, "input/trackpad/touch", "input/trackpad/touch" },
+            { m_trackpadForceAction, "input/trackpad/force", "input/trackpad/force" },
             { m_hapticAction, "output/haptic", "output/haptic" } } },
         { "/interaction_profiles/htc/vive_controller", {
             { m_aimPoseAction, "input/aim/pose", "input/aim/pose" },
@@ -106,7 +112,29 @@ bool OpenXrInput::SuggestBindings(IOpenXrDispatch& dispatch, XrInstance instance
             { m_triggerAction, "input/select/click", "input/select/click" },
             { m_menuAction, "input/menu/click", "input/menu/click" },
             { m_hapticAction, "output/haptic", "output/haptic" } } },
+        { "/interaction_profiles/microsoft/motion_controller", {
+            { m_aimPoseAction, "input/aim/pose", "input/aim/pose" },
+            { m_gripPoseAction, "input/grip/pose", "input/grip/pose" },
+            { m_triggerAction, "input/trigger/value", "input/trigger/value" },
+            { m_gripAction, "input/squeeze/click", "input/squeeze/click" },
+            { m_thumbstickAction, "input/thumbstick", "input/thumbstick" },
+            { m_thumbstickClickAction, "input/thumbstick/click", "input/thumbstick/click" },
+            { m_menuAction, "input/menu/click", "input/menu/click" },
+            { m_hapticAction, "output/haptic", "output/haptic" } } },
     };
+    if (hpMixedRealityController) {
+        profiles.push_back({ "/interaction_profiles/hp/mixed_reality_controller", {
+            { m_aimPoseAction, "input/aim/pose", "input/aim/pose" },
+            { m_gripPoseAction, "input/grip/pose", "input/grip/pose" },
+            { m_triggerAction, "input/trigger/value", "input/trigger/value" },
+            { m_gripAction, "input/squeeze/value", "input/squeeze/value" },
+            { m_thumbstickAction, "input/thumbstick", "input/thumbstick" },
+            { m_thumbstickClickAction, "input/thumbstick/click", "input/thumbstick/click" },
+            { m_buttonLowerAction, "input/x/click", "input/a/click" },
+            { m_buttonUpperAction, "input/y/click", "input/b/click" },
+            { m_menuAction, "input/menu/click", "input/menu/click" },
+            { m_hapticAction, "output/haptic", "output/haptic" } } });
+    }
 
     uint32_t accepted = 0;
     XrResult lastFailure = XR_SUCCESS;
@@ -148,7 +176,7 @@ bool OpenXrInput::SuggestBindings(IOpenXrDispatch& dispatch, XrInstance instance
     return true;
 }
 
-bool OpenXrInput::Create(IOpenXrDispatch& dispatch, XrInstance instance, XrSession session) {
+bool OpenXrInput::Create(IOpenXrDispatch& dispatch, XrInstance instance, XrSession session, bool hpMixedRealityController) {
     if (m_attempted) return m_ready.load();
     m_attempted = true;
     m_session = session;
@@ -181,12 +209,15 @@ bool OpenXrInput::Create(IOpenXrDispatch& dispatch, XrInstance instance, XrSessi
         !CreateAction(dispatch, kButtonLowerAction, "Lower face button", XR_ACTION_TYPE_BOOLEAN_INPUT, &m_buttonLowerAction) ||
         !CreateAction(dispatch, kButtonUpperAction, "Upper face button", XR_ACTION_TYPE_BOOLEAN_INPUT, &m_buttonUpperAction) ||
         !CreateAction(dispatch, kMenuAction, "Menu button", XR_ACTION_TYPE_BOOLEAN_INPUT, &m_menuAction) ||
-        !CreateAction(dispatch, kHapticAction, "Haptic", XR_ACTION_TYPE_VIBRATION_OUTPUT, &m_hapticAction)) {
+        !CreateAction(dispatch, kHapticAction, "Haptic", XR_ACTION_TYPE_VIBRATION_OUTPUT, &m_hapticAction) ||
+        !CreateAction(dispatch, kTrackpadAction, "Trackpad", XR_ACTION_TYPE_VECTOR2F_INPUT, &m_trackpadAction) ||
+        !CreateAction(dispatch, kTrackpadTouchAction, "Trackpad touch", XR_ACTION_TYPE_BOOLEAN_INPUT, &m_trackpadTouchAction) ||
+        !CreateAction(dispatch, kTrackpadForceAction, "Trackpad force", XR_ACTION_TYPE_FLOAT_INPUT, &m_trackpadForceAction)) {
         return false;
     }
     CreateGripPoseAction(dispatch);
 
-    if (!SuggestBindings(dispatch, instance)) return false;
+    if (!SuggestBindings(dispatch, instance, hpMixedRealityController)) return false;
 
     XrSessionActionSetsAttachInfo attachInfo{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
     attachInfo.countActionSets = 1;
@@ -291,6 +322,15 @@ void OpenXrInput::Sync(IOpenXrDispatch& dispatch, XrSession session) {
         state.buttonLower = readBool(m_buttonLowerAction);
         state.buttonUpper = readBool(m_buttonUpperAction);
         state.menu = readBool(m_menuAction);
+
+        state.trackpadTouch = readBool(m_trackpadTouchAction);
+        XrActionStateVector2f pad{XR_TYPE_ACTION_STATE_VECTOR2F};
+        XrActionStateGetInfo padInfo = getInfo(m_trackpadAction);
+        const bool padActive = XR_SUCCEEDED(dispatch.GetActionStateVector2f(session, &padInfo, &pad)) && pad.isActive;
+        state.trackpadX = padActive ? pad.currentState.x : 0.0f;
+        state.trackpadY = padActive ? pad.currentState.y : 0.0f;
+        const float force = readFloat(m_trackpadForceAction);
+        state.trackpadPress = force >= (state.trackpadPress ? kTrackpadReleaseForce : kTrackpadPressForce);
     }
 }
 
@@ -395,6 +435,7 @@ void OpenXrInput::Destroy(IOpenXrDispatch& dispatch) {
     m_aimPoseAction = m_gripPoseAction = m_triggerAction = m_gripAction = m_thumbstickAction = XR_NULL_HANDLE;
     m_thumbstickClickAction = m_buttonLowerAction = m_buttonUpperAction = m_menuAction = XR_NULL_HANDLE;
     m_hapticAction = XR_NULL_HANDLE;
+    m_trackpadAction = m_trackpadTouchAction = m_trackpadForceAction = XR_NULL_HANDLE;
     m_handPaths = {};
     m_session = XR_NULL_HANDLE;
     m_instance = XR_NULL_HANDLE;

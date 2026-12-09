@@ -59,6 +59,10 @@ function Assert-Output($result, [string]$name, [string]$expected) {
     if ($actual -ne $expected) { throw "output '$name' is '$actual', expected '$expected'" }
 }
 
+function Assert-Reports($result, [string]$assetName) {
+    if ($result.Message -notlike "*assets are named $assetName*") { throw "expected the message to say the assets are named $assetName, got: $($result.Message)" }
+}
+
 function Test-Case([string]$name, [scriptblock]$body) {
     if ($Filter -and $name -notlike $Filter) { return }
     try {
@@ -74,17 +78,17 @@ try {
     Test-Case "a tag equal to the mod version without its last .0 passes" {
         $r = Invoke-TagCheck "v1.2.0" (New-ModDesc "1.2.0.0")
         Assert-Passed $r
-        Assert-Output $r "version" "1.2.0"
-        Assert-Output $r "mod_version" "1.2.0.0"
         Assert-Output $r "prerelease" "false"
+        Assert-Output $r "release_version" "1.2.0"
+        Assert-Reports $r "FS25_VR_v1.2.0*"
     }
 
     Test-Case "a tag with a pre-release suffix passes and marks a pre-release" {
         $r = Invoke-TagCheck "v1.2.0-pre.1" (New-ModDesc "1.2.0.0")
         Assert-Passed $r
-        Assert-Output $r "version" "1.2.0"
-        Assert-Output $r "mod_version" "1.2.0.0"
         Assert-Output $r "prerelease" "true"
+        Assert-Output $r "release_version" "1.2.0-pre.1"
+        Assert-Reports $r "FS25_VR_v1.2.0-pre.1*"
     }
 
     Test-Case "a tag whose version differs from the mod version fails and names both" {

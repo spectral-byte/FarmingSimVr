@@ -66,7 +66,10 @@ TEST(OpenXrManagerTest, ActionSetHoldsRawPerHandInputsAndAHapticOutput) {
     EXPECT_TRUE(HasAction(controllers, "button_upper", XR_ACTION_TYPE_BOOLEAN_INPUT));
     EXPECT_TRUE(HasAction(controllers, "menu", XR_ACTION_TYPE_BOOLEAN_INPUT));
     EXPECT_TRUE(HasAction(controllers, "haptic", XR_ACTION_TYPE_VIBRATION_OUTPUT));
-    EXPECT_EQ(controllers.actions.size(), 10u) << "only raw inputs and the haptic output belong in the set";
+    EXPECT_TRUE(HasAction(controllers, "trackpad", XR_ACTION_TYPE_VECTOR2F_INPUT));
+    EXPECT_TRUE(HasAction(controllers, "trackpad_touch", XR_ACTION_TYPE_BOOLEAN_INPUT));
+    EXPECT_TRUE(HasAction(controllers, "trackpad_force", XR_ACTION_TYPE_FLOAT_INPUT));
+    EXPECT_EQ(controllers.actions.size(), 13u) << "only raw inputs and the haptic output belong in the set";
 }
 
 TEST(OpenXrManagerTest, SuggestedBindingsCoverTouchIndexViveAndKhronosSimpleControllers) {
@@ -120,6 +123,167 @@ TEST(OpenXrManagerTest, SuggestedBindingsCoverTouchIndexViveAndKhronosSimpleCont
               (std::vector<std::string>{ "/user/hand/left/input/select/click", "/user/hand/right/input/select/click" }));
     EXPECT_EQ(controllers.BindingsFor(simple, "menu"),
               (std::vector<std::string>{ "/user/hand/left/input/menu/click", "/user/hand/right/input/menu/click" }));
+}
+
+TEST(OpenXrManagerTest, OnlyTheIndexProfileSuggestsTheTrackpadTouchPositionAndForce) {
+    FakeTrackedHeadset headset;
+    const auto& controllers = headset.runtime->controllers;
+
+    const auto index = "/interaction_profiles/valve/index_controller";
+    EXPECT_EQ(controllers.BindingsFor(index, "trackpad"),
+              (std::vector<std::string>{ "/user/hand/left/input/trackpad", "/user/hand/right/input/trackpad" }));
+    EXPECT_EQ(controllers.BindingsFor(index, "trackpad_touch"),
+              (std::vector<std::string>{ "/user/hand/left/input/trackpad/touch", "/user/hand/right/input/trackpad/touch" }));
+    EXPECT_EQ(controllers.BindingsFor(index, "trackpad_force"),
+              (std::vector<std::string>{ "/user/hand/left/input/trackpad/force", "/user/hand/right/input/trackpad/force" }));
+
+    for (const auto& [profile, bindings] : controllers.suggestedBindings) {
+        if (profile == index) continue;
+        for (const char* action : { "trackpad", "trackpad_touch", "trackpad_force" }) {
+            EXPECT_TRUE(controllers.BindingsFor(profile, action).empty()) << profile << " " << action;
+        }
+    }
+}
+
+TEST(OpenXrManagerTest, HandStateCarriesTheIndexTrackpadTouchPositionAndAPressFromForce) {
+    FakeTrackedHeadset headset;
+    headset.runtime->controllers.BindProfile(0, "/interaction_profiles/valve/index_controller");
+    headset.runtime->controllers.BindProfile(1, "/interaction_profiles/valve/index_controller");
+    Controllers::Inputs right;
+    right.trackpadTouch = true;
+    right.trackpadX = -0.25f;
+    right.trackpadY = 0.5f;
+    right.trackpadForce = 0.2f;
+    headset.SetHandInputs(1, right);
+
+    headset.NextFrame();
+    HandState hand = headset.manager->GetHandState(1);
+    EXPECT_TRUE(hand.trackpadTouch);
+    EXPECT_FLOAT_EQ(hand.trackpadX, -0.25f);
+    EXPECT_FLOAT_EQ(hand.trackpadY, 0.5f);
+    EXPECT_FALSE(hand.trackpadPress) << "a light touch is not a press";
+    EXPECT_FALSE(headset.manager->GetHandState(0).trackpadTouch);
+
+    right.trackpadForce = 0.8f;
+    headset.SetHandInputs(1, right);
+    headset.NextFrame();
+    EXPECT_TRUE(headset.manager->GetHandState(1).trackpadPress);
+    EXPECT_FALSE(headset.manager->GetHandState(0).trackpadPress);
+
+    right.trackpadForce = 0.4f;
+    headset.SetHandInputs(1, right);
+    headset.NextFrame();
+    EXPECT_TRUE(headset.manager->GetHandState(1).trackpadPress) << "a press held at lower force does not flicker";
+
+    right.trackpadForce = 0.1f;
+    headset.SetHandInputs(1, right);
+    headset.NextFrame();
+    EXPECT_FALSE(headset.manager->GetHandState(1).trackpadPress);
+}
+
+TEST(OpenXrManagerTest, ControllersThatAreNotIndexLeaveTheTrackpadFieldsUntouched) {
+    FakeTrackedHeadset headset;
+    headset.runtime->controllers.BindProfile(1, "/interaction_profiles/oculus/touch_controller");
+    Controllers::Inputs right;
+    right.trackpadTouch = true;
+    right.trackpadX = 0.5f;
+    right.trackpadY = 0.5f;
+    right.trackpadForce = 1.0f;
+    right.thumbClick = true;
+    headset.SetHandInputs(1, right);
+
+    headset.NextFrame();
+
+    const HandState hand = headset.manager->GetHandState(1);
+    EXPECT_TRUE(hand.thumbClick);
+    EXPECT_FALSE(hand.trackpadTouch);
+    EXPECT_FLOAT_EQ(hand.trackpadX, 0.0f);
+    EXPECT_FLOAT_EQ(hand.trackpadY, 0.0f);
+    EXPECT_FALSE(hand.trackpadPress);
+}
+
+TEST(OpenXrManagerTest, WindowsMixedRealityControllersGetTheirOwnSuggestedBindings) {
+    FakeTrackedHeadset headset;
+    const auto& controllers = headset.runtime->controllers;
+    const auto wmr = "/interaction_profiles/microsoft/motion_controller";
+
+    ASSERT_EQ(controllers.suggestedBindings.count(wmr), 1u);
+    EXPECT_EQ(controllers.BindingsFor(wmr, "aim_pose"),
+              (std::vector<std::string>{ "/user/hand/left/input/aim/pose", "/user/hand/right/input/aim/pose" }));
+    EXPECT_EQ(controllers.BindingsFor(wmr, "grip_pose"),
+              (std::vector<std::string>{ "/user/hand/left/input/grip/pose", "/user/hand/right/input/grip/pose" }));
+    EXPECT_EQ(controllers.BindingsFor(wmr, "trigger"),
+              (std::vector<std::string>{ "/user/hand/left/input/trigger/value", "/user/hand/right/input/trigger/value" }));
+    EXPECT_EQ(controllers.BindingsFor(wmr, "grip"),
+              (std::vector<std::string>{ "/user/hand/left/input/squeeze/click", "/user/hand/right/input/squeeze/click" }));
+    EXPECT_EQ(controllers.BindingsFor(wmr, "thumbstick"),
+              (std::vector<std::string>{ "/user/hand/left/input/thumbstick", "/user/hand/right/input/thumbstick" }));
+    EXPECT_EQ(controllers.BindingsFor(wmr, "thumbstick_click"),
+              (std::vector<std::string>{ "/user/hand/left/input/thumbstick/click", "/user/hand/right/input/thumbstick/click" }));
+    EXPECT_EQ(controllers.BindingsFor(wmr, "menu"),
+              (std::vector<std::string>{ "/user/hand/left/input/menu/click", "/user/hand/right/input/menu/click" }));
+    EXPECT_EQ(controllers.BindingsFor(wmr, "haptic"),
+              (std::vector<std::string>{ "/user/hand/left/output/haptic", "/user/hand/right/output/haptic" }));
+    EXPECT_TRUE(controllers.BindingsFor(wmr, "button_lower").empty());
+    EXPECT_TRUE(controllers.BindingsFor(wmr, "button_upper").empty());
+}
+
+TEST(OpenXrManagerTest, ReverbG2ProfileIsSuggestedAndItsExtensionEnabledWhenTheRuntimeOffersIt) {
+    auto runtime = std::make_shared<FakeOpenXrRuntime>();
+    runtime->extraExtensions = { XR_EXT_HP_MIXED_REALITY_CONTROLLER_EXTENSION_NAME };
+    OpenXrManager manager(runtime);
+    ASSERT_TRUE(manager.Initialize());
+    ASSERT_TRUE(manager.CreateSession());
+    const auto& controllers = runtime->controllers;
+    const auto g2 = "/interaction_profiles/hp/mixed_reality_controller";
+
+    EXPECT_TRUE(runtime->ExtensionEnabled(XR_EXT_HP_MIXED_REALITY_CONTROLLER_EXTENSION_NAME));
+    ASSERT_EQ(controllers.suggestedBindings.count(g2), 1u);
+    EXPECT_EQ(controllers.BindingsFor(g2, "aim_pose"),
+              (std::vector<std::string>{ "/user/hand/left/input/aim/pose", "/user/hand/right/input/aim/pose" }));
+    EXPECT_EQ(controllers.BindingsFor(g2, "grip_pose"),
+              (std::vector<std::string>{ "/user/hand/left/input/grip/pose", "/user/hand/right/input/grip/pose" }));
+    EXPECT_EQ(controllers.BindingsFor(g2, "trigger"),
+              (std::vector<std::string>{ "/user/hand/left/input/trigger/value", "/user/hand/right/input/trigger/value" }));
+    EXPECT_EQ(controllers.BindingsFor(g2, "grip"),
+              (std::vector<std::string>{ "/user/hand/left/input/squeeze/value", "/user/hand/right/input/squeeze/value" }));
+    EXPECT_EQ(controllers.BindingsFor(g2, "thumbstick"),
+              (std::vector<std::string>{ "/user/hand/left/input/thumbstick", "/user/hand/right/input/thumbstick" }));
+    EXPECT_EQ(controllers.BindingsFor(g2, "thumbstick_click"),
+              (std::vector<std::string>{ "/user/hand/left/input/thumbstick/click", "/user/hand/right/input/thumbstick/click" }));
+    EXPECT_EQ(controllers.BindingsFor(g2, "button_lower"),
+              (std::vector<std::string>{ "/user/hand/left/input/x/click", "/user/hand/right/input/a/click" }));
+    EXPECT_EQ(controllers.BindingsFor(g2, "button_upper"),
+              (std::vector<std::string>{ "/user/hand/left/input/y/click", "/user/hand/right/input/b/click" }));
+    EXPECT_EQ(controllers.BindingsFor(g2, "menu"),
+              (std::vector<std::string>{ "/user/hand/left/input/menu/click", "/user/hand/right/input/menu/click" }));
+    EXPECT_EQ(controllers.BindingsFor(g2, "haptic"),
+              (std::vector<std::string>{ "/user/hand/left/output/haptic", "/user/hand/right/output/haptic" }));
+}
+
+TEST(OpenXrManagerTest, ReverbG2ProfileAndItsExtensionAreLeftOutWhenTheRuntimeDoesNotOfferIt) {
+    FakeTrackedHeadset headset;
+
+    EXPECT_FALSE(headset.runtime->ExtensionEnabled(XR_EXT_HP_MIXED_REALITY_CONTROLLER_EXTENSION_NAME));
+    EXPECT_EQ(headset.runtime->controllers.suggestedBindings.count("/interaction_profiles/hp/mixed_reality_controller"), 0u);
+    EXPECT_EQ(headset.runtime->controllers.suggestedBindings.count("/interaction_profiles/microsoft/motion_controller"), 1u);
+}
+
+TEST(OpenXrManagerTest, ARuntimeThatRefusesTheMixedRealityProfilesStillServesTheOthers) {
+    auto runtime = std::make_shared<FakeOpenXrRuntime>();
+    runtime->extraExtensions = { XR_EXT_HP_MIXED_REALITY_CONTROLLER_EXTENSION_NAME };
+    runtime->controllers.unsupportedProfiles = { "/interaction_profiles/microsoft/motion_controller",
+                                                 "/interaction_profiles/hp/mixed_reality_controller" };
+    OpenXrManager manager(runtime);
+    ASSERT_TRUE(manager.Initialize());
+    ASSERT_TRUE(manager.CreateSession());
+
+    EXPECT_TRUE(manager.HasMotionControllerActions());
+    const auto& suggested = runtime->controllers.suggestedBindings;
+    EXPECT_EQ(suggested.count("/interaction_profiles/microsoft/motion_controller"), 0u);
+    EXPECT_EQ(suggested.count("/interaction_profiles/hp/mixed_reality_controller"), 0u);
+    EXPECT_EQ(suggested.count("/interaction_profiles/oculus/touch_controller"), 1u);
+    EXPECT_EQ(suggested.count("/interaction_profiles/valve/index_controller"), 1u);
 }
 
 namespace {

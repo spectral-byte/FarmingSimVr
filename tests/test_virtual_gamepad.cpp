@@ -653,3 +653,192 @@ TEST_F(VirtualGamepadTest, SuppressedRightStickClickSuppressesPendingAndTriggere
     Pad().SetInputsInUse(kRight, 0);
     EXPECT_EQ(Read().Gamepad.wButtons & XINPUT_GAMEPAD_RIGHT_THUMB, 0);
 }
+
+class VirtualGamepadChordTest : public VirtualGamepadTest {
+protected:
+    void SetChord(const char* where) {
+        ASSERT_EQ(RunLuauChunk(L, std::string("VRBridge.setVirtualGamepadOptions(0.5, '") + where + "')", "=setChord"), 0);
+        NextFrame(&headset);
+    }
+};
+
+TEST_F(VirtualGamepadChordTest, WithTheChordOnTheLeftStickHoldingItsClickMakesAPushTheDPadAndTheLeftStickReadsCentred) {
+    ASSERT_NO_FATAL_FAILURE(StartMod());
+    TurnOn();
+    SetChord("left");
+
+    struct Case { float x, y; WORD dpad; const char* name; };
+    const Case cases[] = {
+        { 0.0f, 1.0f, XINPUT_GAMEPAD_DPAD_UP, "up" },
+        { 0.0f, -1.0f, XINPUT_GAMEPAD_DPAD_DOWN, "down" },
+        { -1.0f, 0.0f, XINPUT_GAMEPAD_DPAD_LEFT, "left" },
+        { 1.0f, 0.0f, XINPUT_GAMEPAD_DPAD_RIGHT, "right" },
+    };
+    for (const Case& c : cases) {
+        Hold(kLeft, Stick(0.0f, 0.0f, true));
+        Hold(kLeft, Stick(c.x, c.y, true));
+        const XINPUT_GAMEPAD pad = Read().Gamepad;
+        EXPECT_EQ(pad.wButtons, c.dpad) << c.name << ": no LS while the click is down";
+        EXPECT_EQ(pad.sThumbLX, 0) << c.name;
+        EXPECT_EQ(pad.sThumbLY, 0) << c.name;
+        Hold(kLeft, {});
+    }
+}
+
+TEST_F(VirtualGamepadChordTest, WithTheChordOnTheLeftStickAClickLetGoWithoutAPushIsLSPressedOnceOnRelease) {
+    ASSERT_NO_FATAL_FAILURE(StartMod());
+    TurnOn();
+    SetChord("left");
+
+    Hold(kLeft, Stick(0.0f, 0.0f, true));
+    EXPECT_EQ(Read().Gamepad.wButtons, 0) << "LS is held back while the click is down";
+
+    Hold(kLeft, {});
+    EXPECT_EQ(Read().Gamepad.wButtons, XINPUT_GAMEPAD_LEFT_THUMB) << "LS arrives on release";
+
+    AdvanceGameTime(300);
+    NextFrame(&headset);
+    EXPECT_EQ(Read().Gamepad.wButtons, 0) << "then it is gone";
+
+    Hold(kLeft, Stick(0.0f, 0.0f, true));
+    Hold(kLeft, Stick(1.0f, 0.0f, true));
+    Hold(kLeft, {});
+    EXPECT_EQ(Read().Gamepad.wButtons, 0) << "a click that pushed never reports LS";
+}
+
+TEST_F(VirtualGamepadChordTest, WithTheChordOnTheLeftStickTheRightStickAndItsClickAreOrdinary) {
+    ASSERT_NO_FATAL_FAILURE(StartMod());
+    TurnOn();
+    SetChord("left");
+
+    Hold(kRight, Stick(0.0f, 1.0f, true));
+    const XINPUT_GAMEPAD pad = Read().Gamepad;
+    EXPECT_EQ(pad.wButtons, XINPUT_GAMEPAD_RIGHT_THUMB) << "RS at once, no D-pad";
+    EXPECT_EQ(pad.sThumbRY, 32767) << "the right stick stays analog under its click";
+}
+
+TEST_F(VirtualGamepadChordTest, WithTheChordOffNeitherStickMakesADPadAndBothClicksPassThrough) {
+    ASSERT_NO_FATAL_FAILURE(StartMod());
+    TurnOn();
+    SetChord("off");
+
+    Hold(kLeft, Stick(1.0f, 0.0f, true));
+    Hold(kRight, Stick(0.0f, 1.0f, true));
+    const XINPUT_GAMEPAD pad = Read().Gamepad;
+    EXPECT_EQ(pad.wButtons, XINPUT_GAMEPAD_LEFT_THUMB | XINPUT_GAMEPAD_RIGHT_THUMB);
+    EXPECT_EQ(pad.sThumbLX, 32767);
+    EXPECT_EQ(pad.sThumbRY, 32767);
+}
+
+TEST_F(VirtualGamepadChordTest, ABridgeCallWithoutAChordArgumentOrWithAnUnknownOneLeavesTheRightStickChord) {
+    ASSERT_NO_FATAL_FAILURE(StartMod());
+    TurnOn();
+
+    for (const char* call : { "VRBridge.setVirtualGamepadOptions(0.5)", "VRBridge.setVirtualGamepadOptions(0.5, 'sideways')",
+                              "VRBridge.setVirtualGamepadOptions(0.5, 3)" }) {
+        SetChord("off");
+        ASSERT_EQ(RunLuauChunk(L, call, "=call"), 0);
+        NextFrame(&headset);
+        Hold(kRight, Stick(0.0f, 0.0f, true));
+        Hold(kRight, Stick(0.0f, 1.0f, true));
+        EXPECT_EQ(Read().Gamepad.wButtons, XINPUT_GAMEPAD_DPAD_UP) << call;
+        Hold(kRight, {});
+    }
+}
+
+TEST_F(VirtualGamepadChordTest, WithTheChordOnTheLeftStickTheCompanionModUsingTheLeftStickClickSuppressesItsReleasePulse) {
+    ASSERT_NO_FATAL_FAILURE(StartMod());
+    TurnOn();
+    SetChord("left");
+
+    Hold(kLeft, Stick(0.0f, 0.0f, true));
+    ASSERT_EQ(Read().Gamepad.wButtons & XINPUT_GAMEPAD_LEFT_THUMB, 0);
+    Pad().SetInputsInUse(kLeft, fs25vr::VirtualGamepad::kInputStickClick);
+    ASSERT_EQ(Read().Gamepad.wButtons & XINPUT_GAMEPAD_LEFT_THUMB, 0);
+    Hold(kLeft, {});
+    Pad().SetInputsInUse(kLeft, 0);
+    EXPECT_EQ(Read().Gamepad.wButtons & XINPUT_GAMEPAD_LEFT_THUMB, 0);
+
+    Hold(kLeft, Stick(0.0f, 0.0f, true));
+    Read();
+    Hold(kLeft, {});
+    ASSERT_EQ(Read().Gamepad.wButtons & XINPUT_GAMEPAD_LEFT_THUMB, XINPUT_GAMEPAD_LEFT_THUMB);
+    Pad().SetInputsInUse(kLeft, fs25vr::VirtualGamepad::kInputStickClick);
+    EXPECT_EQ(Read().Gamepad.wButtons & XINPUT_GAMEPAD_LEFT_THUMB, 0);
+}
+
+TEST_F(VirtualGamepadChordTest, TheDpadCommandWithoutAnArgumentPrintsTheStickAndChangesNothing) {
+    ASSERT_NO_FATAL_FAILURE(StartMod());
+    const std::string fresh = Command("'vrVirtualGamepadDpad'");
+    EXPECT_NE(fresh.find("Virtual Gamepad D-pad chord is right"), std::string::npos) << fresh;
+    EXPECT_NE(fresh.find("Usage: vrVirtualGamepadDpad [right|left|off] (saved, right by default)"), std::string::npos) << fresh;
+    EXPECT_EQ(EvalLua(L, "tostring(savedXml['vrSettings.virtualGamepadDpad'])"), "nil");
+}
+
+TEST_F(VirtualGamepadChordTest, TheDpadCommandMovesTheChordAtOnceAndSavesIt) {
+    ASSERT_NO_FATAL_FAILURE(StartMod());
+    TurnOn();
+
+    const std::string reply = Command("'vrVirtualGamepadDpad', 'left'");
+    EXPECT_NE(reply.find("Virtual Gamepad D-pad chord set to: left (Saved)"), std::string::npos) << reply;
+    EXPECT_EQ(EvalLua(L, "tostring(savedXml['vrSettings.virtualGamepadDpad'])"), "left");
+    NextFrame(&headset);
+    Hold(kLeft, Stick(0.0f, 0.0f, true));
+    Hold(kLeft, Stick(0.0f, 1.0f, true));
+    EXPECT_EQ(Read().Gamepad.wButtons, XINPUT_GAMEPAD_DPAD_UP) << "the next frame has the left stick chord";
+    Hold(kLeft, {});
+
+    Command("'vrVirtualGamepadDpad', 'OFF'");
+    EXPECT_EQ(EvalLua(L, "tostring(savedXml['vrSettings.virtualGamepadDpad'])"), "off");
+    NextFrame(&headset);
+    Hold(kRight, Stick(0.0f, 1.0f, true));
+    EXPECT_EQ(Read().Gamepad.wButtons, XINPUT_GAMEPAD_RIGHT_THUMB) << "off: the click passes through";
+    Hold(kRight, {});
+
+    Command("'vrVirtualGamepadDpad', 'right'");
+    NextFrame(&headset);
+    Hold(kRight, Stick(0.0f, 0.0f, true));
+    Hold(kRight, Stick(0.0f, 1.0f, true));
+    EXPECT_EQ(Read().Gamepad.wButtons, XINPUT_GAMEPAD_DPAD_UP);
+}
+
+TEST_F(VirtualGamepadChordTest, TheDpadCommandRefusesAnythingButRightLeftOrOff) {
+    ASSERT_NO_FATAL_FAILURE(StartMod());
+    Command("'vrVirtualGamepadDpad', 'left'");
+    for (const char* bad : { "up", "both", "1", "true", "lefty" }) {
+        const std::string reply = Command(std::string("'vrVirtualGamepadDpad', '") + bad + "'");
+        EXPECT_NE(reply.find("Usage: vrVirtualGamepadDpad [right|left|off]"), std::string::npos) << bad << ": " << reply;
+        EXPECT_EQ(EvalLua(L, "tostring(savedXml['vrSettings.virtualGamepadDpad'])"), "left") << bad;
+    }
+}
+
+TEST_F(VirtualGamepadChordTest, TheSavedChordStickSurvivesARestartAndReachesTheInjectorOnTheNextMap) {
+    ASSERT_NO_FATAL_FAILURE(StartMod());
+    Command("'vrVirtualGamepadDpad', 'left'");
+    ASSERT_EQ(RunLuauChunk(L, "VRCompanion:deleteMap(); VRCompanion = nil; VRBridge.setVirtualGamepadOptions()", "=endSession"), 0);
+    ASSERT_EQ(RunLuauChunk(L, kConsoleStubs, "=consoleStubs"), 0);
+    ASSERT_EQ(LoadCompanionModChecked(L), 0);
+    EXPECT_EQ(EvalLua(L, "VRCompanion.virtualGamepadDpad"), "right") << "a fresh Companion Mod starts from the default";
+    ASSERT_EQ(RunLuauChunk(L, "VRCompanion:loadMap('again')", "=loadMap"), 0);
+    NextFrame(&headset);
+
+    EXPECT_EQ(EvalLua(L, "VRCompanion.virtualGamepadDpad"), "left");
+    Hold(kLeft, Stick(0.0f, 0.0f, true));
+    Hold(kLeft, Stick(1.0f, 0.0f, true));
+    EXPECT_EQ(Read().Gamepad.wButtons, XINPUT_GAMEPAD_DPAD_RIGHT);
+}
+
+TEST_F(VirtualGamepadChordTest, AMapUnloadSendsTheChordStickAgainOnTheNextMap) {
+    ASSERT_NO_FATAL_FAILURE(StartMod());
+    TurnOn();
+    Command("'vrVirtualGamepadDpad', 'left'");
+    NextFrame(&headset);
+
+    ASSERT_EQ(RunLuauChunk(L, "VRCompanion:deleteMap(); VRBridge.setVirtualGamepadOptions()", "=unload"), 0);
+    ASSERT_EQ(RunLuauChunk(L, "VRCompanion:loadMap('again')", "=loadMap"), 0);
+    NextFrame(&headset);
+
+    Hold(kLeft, Stick(0.0f, 0.0f, true));
+    Hold(kLeft, Stick(0.0f, -1.0f, true));
+    EXPECT_EQ(Read().Gamepad.wButtons, XINPUT_GAMEPAD_DPAD_DOWN);
+}

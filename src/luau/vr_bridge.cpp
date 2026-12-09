@@ -507,11 +507,12 @@ static const char* const kHandStateFields[] = {
     "x", "y", "z", "pitch", "yaw", "roll", "qx", "qy", "qz", "qw",
     "isValid", "isPositionTracked", "isOrientationTracked",
     "trigger", "grip", "thumbX", "thumbY", "thumbClick", "buttonLower", "buttonUpper", "menu",
+    "trackpadTouch", "trackpadX", "trackpadY", "trackpadPress",
     "gripPoseTracked",
     "gripPoseX", "gripPoseY", "gripPoseZ", "gripPosePitch", "gripPoseYaw", "gripPoseRoll",
     "gripPoseQx", "gripPoseQy", "gripPoseQz", "gripPoseQw"
 };
-static constexpr size_t kHandStateFieldCount = 33;
+static constexpr size_t kHandStateFieldCount = 37;
 
 static constexpr uint32_t kInvalidHand = 0xFFFFFFFFu;
 
@@ -605,6 +606,10 @@ void VRBridge::FillHandStateTable(lua_State* L, int tableIndex, const HandState&
     lua_pushboolean(L, hand.buttonLower ? 1 : 0); lua_setfield(L, -2, "buttonLower");
     lua_pushboolean(L, hand.buttonUpper ? 1 : 0); lua_setfield(L, -2, "buttonUpper");
     lua_pushboolean(L, hand.menu ? 1 : 0); lua_setfield(L, -2, "menu");
+    lua_pushboolean(L, hand.trackpadTouch ? 1 : 0); lua_setfield(L, -2, "trackpadTouch");
+    lua_pushnumber(L, hand.trackpadX); lua_setfield(L, -2, "trackpadX");
+    lua_pushnumber(L, hand.trackpadY); lua_setfield(L, -2, "trackpadY");
+    lua_pushboolean(L, hand.trackpadPress ? 1 : 0); lua_setfield(L, -2, "trackpadPress");
 
     const HeadPose& grip = hand.gripPose;
     const EulerAngles gripRotation = grip.Rotation();
@@ -665,6 +670,22 @@ int VRBridge::Lua_SetVirtualGamepad(lua_State* L) {
     return 0;
 }
 
+int VRBridge::Lua_SetVirtualGamepadOptions(lua_State* L) {
+    VRBridge* self = &FromUpvalue(L);
+
+    FS25VR_TRACE_THREAD("VRBridge.setVirtualGamepadOptions");
+    VirtualGamepad::Options options;
+    if (lua_isnumber(L, 1)) options.rumbleScale = static_cast<float>(lua_tonumber(L, 1));
+    if (lua_isboolean(L, 3)) options.indexTrackpadStartBack = lua_toboolean(L, 3) != 0;
+    if (lua_type(L, 2) == LUA_TSTRING) {
+        const std::string_view stick = lua_tostring(L, 2);
+        if (stick == "left") options.dpadStick = VirtualGamepad::Options::DpadStick::Left;
+        else if (stick == "off") options.dpadStick = VirtualGamepad::Options::DpadStick::Off;
+    }
+    self->m_virtualGamepad.SetOptions(options);
+    return 0;
+}
+
 int VRBridge::Lua_GetVirtualGamepad(lua_State* L) {
     VRBridge* self = &FromUpvalue(L);
 
@@ -684,7 +705,7 @@ int VRBridge::Lua_GetVirtualGamepad(lua_State* L) {
 
 // VRBridge.setVirtualGamepadUse(leftInputs, rightInputs): which inputs of each hand the Companion Mod is using itself
 // right now (bit set: 1 trigger, 2 grip, 4 thumbstick, 8 thumbstick click, 16 lower face button, 32 upper face button,
-// 64 menu button). Those inputs read as released or centred on the Virtual Gamepad. Sent each update; a missing mask is 0.
+// 64 menu button, 128 trackpad press). Those inputs read as released or centred on the Virtual Gamepad. Sent each update; a missing mask is 0.
 int VRBridge::Lua_SetVirtualGamepadUse(lua_State* L) {
     VRBridge* self = &FromUpvalue(L);
 

@@ -3,6 +3,7 @@
 #include "core/detour.h"
 #include "core/injector_version.h"
 #include "core/logger.h"
+#include "core/vr_state.h"
 #include "injector_binary.h"
 #include "proxy/dxgi_proxy.h"
 #include "proxy/mirror_window_controller.h"
@@ -10,6 +11,7 @@
 #include <windows.h>
 #include <dxgi.h>
 #include <intrin.h>
+#include <openxr/openxr.h>
 #include <minidumpapiset.h>
 #include <psapi.h>
 #include <algorithm>
@@ -305,7 +307,23 @@ struct ChildSetup {
     bool unloadsAModule = false;
     size_t stackToLeave = 0;
     bool trackVersionLoadsDuringCrash = false;
+    std::optional<VrState> publishedVrState;
 };
+
+ChildSetup WithVrState(OpenXrState lifecycle, std::int32_t sessionState, ChildSetup setup = {}) {
+    setup.publishedVrState = VrState{lifecycle, sessionState};
+    return setup;
+}
+
+void PublishVrStateInTheInjector(const VrState& state) {
+    using PublishFn = void(WINAPI*)(std::int32_t lifecycle, std::int32_t sessionState);
+    auto publish = reinterpret_cast<PublishFn>(GetProcAddress(g_injector, "Fs25Vr_PublishVrState"));
+    if (!publish) {
+        std::fprintf(stderr, "the Injector exports no Fs25Vr_PublishVrState\n");
+        ExitProcess(1);
+    }
+    publish(static_cast<std::int32_t>(state.lifecycle), state.sessionState);
+}
 
 ChildSetup AfterTheFirstFactory(DumpWriter writer = DumpWriter::TheSystems) {
     ChildSetup setup;
@@ -399,6 +417,7 @@ void CrashLikeTheGame(Fault fault = Fault::WriteThroughANullPointer, FirstCall f
     if (fault == Fault::WriteThroughANullPointerWithMemoryOnItsStack) {
         WaitForSingleObject(CreateThread(nullptr, 0, &PutTextInARegionOnNoStack, nullptr, 0, nullptr), INFINITE);
     }
+    if (setup.publishedVrState) PublishVrStateInTheInjector(*setup.publishedVrState);
     std::fprintf(stderr, "threads: main=%lu guard=%lu\n", GetCurrentThreadId(), guardThreadId);
     g_modulesBeforeTheFault = LoadedModules();
     const bool smallStack = fault == Fault::OverflowTheStackWithGivenStackLeft;
@@ -720,6 +739,34 @@ TEST_F(CrashReporterTest, TheCrashLineNamesTheDumpFile) {
     EXPECT_TRUE(LastLogLineHas("Injector: Crash:"));
     EXPECT_TRUE(LastLogLineHas("fs25_vr_crash.dmp"));
     EXPECT_FALSE(LastLogLineHas("no dump written"));
+}
+
+TEST_F(CrashReporterTest, TheCrashLineNamesTheLifecycleAndSessionStateTheInjectorPublished) {
+    RunCrash(Fault::WriteThroughANullPointer, FirstCall::EndsTheProcess,
+             WithVrState(OpenXrState::Active, XR_SESSION_STATE_FOCUSED, AfterTheFirstFactory()));
+
+    EXPECT_TRUE(LastLogLineHas("VR state Active/Focused"));
+    EXPECT_TRUE(LastLogLineHas("fs25_vr_crash.dmp"));
+}
+
+TEST_F(CrashReporterTest, TheCrashLineNamesAPassThroughStateWithNoSession) {
+    RunCrash(Fault::WriteThroughANullPointer, FirstCall::EndsTheProcess,
+             WithVrState(OpenXrState::PassThrough, XR_SESSION_STATE_UNKNOWN));
+
+    EXPECT_TRUE(LastLogLineHas("VR state PassThrough/Unknown"));
+}
+
+TEST_F(CrashReporterTest, TheCrashLineNamesTheStateOfAStoppingSession) {
+    RunCrash(Fault::WriteThroughANullPointer, FirstCall::EndsTheProcess,
+             WithVrState(OpenXrState::Active, XR_SESSION_STATE_STOPPING));
+
+    EXPECT_TRUE(LastLogLineHas("VR state Active/Stopping"));
+}
+
+TEST_F(CrashReporterTest, ACrashBeforeAnyVrStateWasPublishedShowsTheUninitializedState) {
+    RunCrash();
+
+    EXPECT_TRUE(LastLogLineHas("VR state Uninitialized/Unknown"));
 }
 
 TEST_F(CrashReporterTest, ACrashBeforeAnyFactoryCallLeavesTheCrashLineWithTheReasonAndNoDump) {

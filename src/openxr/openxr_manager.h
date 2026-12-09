@@ -8,6 +8,7 @@
 #include "openxr_types.h"
 #include "core/math_utils.h"
 #include "core/raii_utils.h"
+#include "core/vr_state.h"
 #include <atomic>
 #include <cmath>
 #include <functional>
@@ -20,12 +21,6 @@
 
 namespace fs25vr {
 
-enum class OpenXrState {
-    Uninitialized,
-    PassThrough,
-    Active
-};
-
 struct OpenXrRuntimeInfo {
     std::string runtimeName;
     uint32_t runtimeVersionMajor = 0;
@@ -35,6 +30,7 @@ struct OpenXrRuntimeInfo {
     std::string systemName;
     bool d3d12ExtensionSupported = false;
     bool win32TimeConversionEnabled = false;
+    bool hpMixedRealityControllerEnabled = false;
 
     uint32_t recommendedEyeWidth = 0;
     uint32_t recommendedEyeHeight = 0;
@@ -262,6 +258,7 @@ private:
     float m_ipd = 0.064f;
     float m_lastLoggedIpd = 0.0f;
     bool m_loggedEyeCopySizeMismatch = false;
+    bool m_loggedLayerLimit = false;
     bool m_loggedMissingEyeProjection = false;
     uint32_t m_headPoseLocateFailures = 0;
     uint64_t m_submittedFramePairCount = 0;
@@ -278,6 +275,7 @@ private:
     std::mutex m_frameBeginObserversMutex;
     std::shared_ptr<const FrameBeginObserverList> m_frameBeginObservers = std::make_shared<const FrameBeginObserverList>();
     bool m_win32TimeConversionAvailable = false;
+    bool m_hpMixedRealityControllerAvailable = false;
     PerformanceCounterSample ReadPerformanceCounter() const;
     XrTime m_lastPolledTime = 0;
     XrTime m_lastLocatedViewsTime = 0;
@@ -321,6 +319,8 @@ private:
 
     std::vector<XrViewConfigurationView> m_viewConfigViews;
 
+    void SetState(OpenXrState state);
+    void SetSessionState(XrSessionState state);
     void HandleSessionStateChanged(XrSessionState state);
     void BeginRunningSession();
     void EndRunningSession();

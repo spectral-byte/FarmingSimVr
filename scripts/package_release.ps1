@@ -1,3 +1,6 @@
+param(
+    [string]$ReleaseVersion = ""
+)
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -38,7 +41,17 @@ if ([string]::IsNullOrWhiteSpace($version)) {
     Write-Error "No <version> element found in $modDescPath."
 }
 $publishedVersion = $version -replace '\.0$', ''
-$bundleName = "FS25_VR_v$version"
+if ($ReleaseVersion -ne "") {
+    if ($ReleaseVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[a-z0-9]+(\.[a-z0-9]+)*)?$') {
+        Write-Error "The release version '$ReleaseVersion' is not a version. Expected MAJOR.MINOR.PATCH, optionally followed by a pre-release suffix (1.2.0, 1.2.0-pre.1), without the leading v."
+    }
+    if (($ReleaseVersion -replace '-.*$', '') -ne $publishedVersion) {
+        Write-Error "The release version '$ReleaseVersion' is not the Companion Mod's version $version (in $modDescPath), which is released as $publishedVersion."
+    }
+    $publishedVersion = $ReleaseVersion
+}
+$assetVersion = if ($ReleaseVersion -ne "") { $ReleaseVersion } else { $version }
+$bundleName = "FS25_VR_v$assetVersion"
 $bundleDir = Join-Path $releaseDir $bundleName
 
 if (Test-Path $releaseDir) {
@@ -235,7 +248,13 @@ PERFORMANCE & SETTINGS
                                           Set VR Seat Position sets it from where your head is, Reset VR Seat Position clears it)
   * vrMotionControllers <on|off>         (use the Motion Controllers; on by default)
   * vrVirtualGamepad <on|off>            (the Motion Controllers as an Xbox pad you bind in the Controls screen; on by default)
-  * vrWheelGrab <on|off>                 (steer by gripping the Steering Wheel with a Virtual Hand; on by default)
+  * vrVirtualGamepadRumble [0.0-1.0]     (how strongly the game's rumble plays on the Motion Controllers through the Virtual
+                                          Gamepad, 0.0 is off; 0.5 by default)
+  * vrVirtualGamepadDpad [right|left|off] (which thumbstick click makes the Virtual Gamepad's D-pad: hold the click and push
+                                          the stick; right by default, left for left-handers, off for none)
+  * vrVirtualGamepadTrackpad <on|off>   (Valve Index: the left trackpad press is Start and the right one is Back on the
+                                          Virtual Gamepad; off by default)
+  * vrWheelGrab <on|off>                (steer by gripping the Steering Wheel with a Virtual Hand; on by default)
   * vrWheelGrabGain [<gain>|reset]       (how far the Steering Wheel turns for each turn of your hands in Wheel Grab,
                                           0.5 to 3.0; 1.0 turns it exactly as far as your hands, the default)
   * vrCabControls <on|off>              (move a loader or crane with a joystick in the cab by gripping it with a Virtual Hand; off by default.
@@ -387,7 +406,7 @@ $iscc = @(
 if (-not $iscc) {
     Write-Error "Inno Setup compiler (ISCC.exe) not found. Install Inno Setup 6 (choco install innosetup)."
 }
-& $iscc "/DAppVersion=$version" "/DStageDir=$bundleDir" "/DOutputDir=$releaseDir" (Join-Path $repoRoot "installer\fs25_vr.iss")
+& $iscc "/DAppVersion=$version" "/DAssetVersion=$assetVersion" "/DStageDir=$bundleDir" "/DOutputDir=$releaseDir" (Join-Path $repoRoot "installer\fs25_vr.iss")
 if ($LASTEXITCODE -ne 0) {
     Write-Error "Inno Setup failed to build the Installer (exit code $LASTEXITCODE)."
 }

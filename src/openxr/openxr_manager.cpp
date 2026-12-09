@@ -13,6 +13,21 @@ namespace fs25vr {
 
 namespace {
 constexpr float kMinRenderedFovRadians = 0.02f;
+
+static_assert(XR_SESSION_STATE_UNKNOWN == 0 && XR_SESSION_STATE_IDLE == 1 && XR_SESSION_STATE_READY == 2 &&
+                  XR_SESSION_STATE_SYNCHRONIZED == 3 && XR_SESSION_STATE_VISIBLE == 4 && XR_SESSION_STATE_FOCUSED == 5 &&
+                  XR_SESSION_STATE_STOPPING == 6 && XR_SESSION_STATE_LOSS_PENDING == 7 && XR_SESSION_STATE_EXITING == 8,
+              "VrSessionStateName names the XrSessionState values by number.");
+}
+
+void OpenXrManager::SetState(OpenXrState state) {
+    m_state.store(state);
+    PublishVrLifecycle(state);
+}
+
+void OpenXrManager::SetSessionState(XrSessionState state) {
+    m_sessionState = state;
+    PublishVrSessionState(state);
 }
 
 void OpenXrManager::SetPerformanceCounterSource(PerformanceCounterSource source) {
@@ -103,6 +118,8 @@ bool OpenXrManager::CheckD3D12ExtensionSupport() {
             d3d12Found = true;
         } else if (strcmp(ext.extensionName, XR_KHR_WIN32_CONVERT_PERFORMANCE_COUNTER_TIME_EXTENSION_NAME) == 0) {
             m_win32TimeConversionAvailable = true;
+        } else if (strcmp(ext.extensionName, XR_EXT_HP_MIXED_REALITY_CONTROLLER_EXTENSION_NAME) == 0) {
+            m_hpMixedRealityControllerAvailable = true;
         }
     }
 
@@ -117,13 +134,16 @@ bool OpenXrManager::Initialize() {
 
     if (!CheckD3D12ExtensionSupport()) {
         LogInfo("Required OpenXR D3D12 extension unavailable. Entering Pass-Through Mode.");
-        m_state.store(OpenXrState::PassThrough);
+        SetState(OpenXrState::PassThrough);
         return true;
     }
 
     std::vector<const char*> enabledExtensions = { XR_KHR_D3D12_ENABLE_EXTENSION_NAME };
     if (m_win32TimeConversionAvailable) {
         enabledExtensions.push_back(XR_KHR_WIN32_CONVERT_PERFORMANCE_COUNTER_TIME_EXTENSION_NAME);
+    }
+    if (m_hpMixedRealityControllerAvailable) {
+        enabledExtensions.push_back(XR_EXT_HP_MIXED_REALITY_CONTROLLER_EXTENSION_NAME);
     }
 
     XrInstanceCreateInfo createInfo{XR_TYPE_INSTANCE_CREATE_INFO};
@@ -142,10 +162,11 @@ bool OpenXrManager::Initialize() {
         std::stringstream ss;
         ss << "xrCreateInstance failed (result " << res << "). Silently entering Pass-Through Mode.";
         LogInfo(ss.str());
-        m_state.store(OpenXrState::PassThrough);
+        SetState(OpenXrState::PassThrough);
         return true;
     }
     m_runtimeInfo.win32TimeConversionEnabled = m_win32TimeConversionAvailable;
+    m_runtimeInfo.hpMixedRealityControllerEnabled = m_hpMixedRealityControllerAvailable;
 
     XrInstanceProperties instanceProps{XR_TYPE_INSTANCE_PROPERTIES};
     if ((XR_SUCCEEDED(m_dispatch->GetInstanceProperties(m_instance, &instanceProps)))) {
@@ -175,7 +196,7 @@ bool OpenXrManager::Initialize() {
 
         m_dispatch->DestroyInstance(m_instance);
         m_instance = XR_NULL_HANDLE;
-        m_state.store(OpenXrState::PassThrough);
+        SetState(OpenXrState::PassThrough);
         return true;
     }
 
@@ -231,7 +252,7 @@ bool OpenXrManager::Initialize() {
 
         m_dispatch->DestroyInstance(m_instance);
         m_instance = XR_NULL_HANDLE;
-        m_state.store(OpenXrState::PassThrough);
+        SetState(OpenXrState::PassThrough);
         return true;
     }
 
@@ -243,7 +264,7 @@ bool OpenXrManager::Initialize() {
        << std::hex << m_runtimeInfo.minFeatureLevel << std::dec << ").";
     LogInfo(ss.str());
 
-    m_state.store(OpenXrState::Active);
+    SetState(OpenXrState::Active);
     LogInfo("OpenXR lifecycle successfully established in Active VR Mode.");
     return true;
 }
@@ -278,16 +299,17 @@ void OpenXrManager::Shutdown() {
         m_dispatch->DestroyInstance(m_instance);
         m_instance = XR_NULL_HANDLE;
     }
-    m_state.store(OpenXrState::Uninitialized);
+    SetState(OpenXrState::Uninitialized);
     m_runtimeInfo = {};
     m_sessionRunning = false;
-    m_sessionState = XR_SESSION_STATE_UNKNOWN;
+    SetSessionState(XR_SESSION_STATE_UNKNOWN);
     m_beginSessionFailures = 0;
     m_frameBegun = false;
     m_frameState = {XR_TYPE_FRAME_STATE};
     m_lastPredictedDisplayTime = 0;
     m_lastPredictedQpc = 0;
     m_win32TimeConversionAvailable = false;
+    m_hpMixedRealityControllerAvailable = false;
     m_focusedSinceBegin = false;
     m_submittedFramePairCount = 0;
     m_frameSerial = 0;
@@ -303,6 +325,7 @@ void OpenXrManager::Shutdown() {
     m_loggedRenderedFovValid = false;
     m_fovOverscan = m_fovOverscanSuspended.load() ? 0.0f : m_requestedFovOverscan.load();
     m_loggedEyeCopySizeMismatch = false;
+    m_loggedLayerLimit = false;
     m_loggedMissingEyeProjection = false;
     m_headPoseLocateFailures = 0;
     m_menuQuad.ClearCustomSize();
@@ -344,10 +367,10 @@ bool OpenXrManager::CreateSession(ID3D12Device* device, ID3D12CommandQueue* queu
         return false;
     }
     m_session.store(createdSession);
-    m_sessionState = XR_SESSION_STATE_IDLE;
+    SetSessionState(XR_SESSION_STATE_IDLE);
     LogInfo("OpenXrManager: Session created successfully; waiting for the runtime to report READY.");
 
-    m_input.Create(*m_dispatch, m_instance, createdSession);
+    m_input.Create(*m_dispatch, m_instance, createdSession, m_runtimeInfo.hpMixedRealityControllerEnabled);
     return true;
 }
 
@@ -418,7 +441,7 @@ bool OpenXrManager::EnterPassThroughIfLost(XrResult res) {
 
 void OpenXrManager::HandleSessionStateChanged(XrSessionState state) {
     LogInfo("OpenXrManager: Session state " + std::to_string(m_sessionState) + " -> " + std::to_string(state));
-    m_sessionState = state;
+    SetSessionState(state);
 
     switch (state) {
     case XR_SESSION_STATE_READY:
@@ -490,7 +513,7 @@ void OpenXrManager::ReleaseAndEnterPassThrough(const char* reason) {
     m_frameBegun = false;
     m_sessionRunning = false;
     Shutdown();
-    m_state.store(OpenXrState::PassThrough);
+    SetState(OpenXrState::PassThrough);
 }
 
 bool OpenXrManager::CreateTrackingSpaces() {
@@ -1029,11 +1052,27 @@ bool OpenXrManager::CreateEyeSwapchains(uint32_t width, uint32_t height, DXGI_FO
         LogWarn("OpenXrManager: The OpenXR runtime offers no sRGB eye swapchain format; the headset image may look washed out and too bright.");
     }
 
+    uint32_t eyeWidths[2];
+    uint32_t eyeHeights[2];
     for (uint32_t i = 0; i < 2; ++i) {
-        uint32_t eyeWidth = (width != 0) ? width : GetRecommendedEyeWidth(i);
-        uint32_t eyeHeight = (height != 0) ? height : GetRecommendedEyeHeight(i);
-        if (eyeWidth == 0) eyeWidth = 1920;
-        if (eyeHeight == 0) eyeHeight = 1080;
+        eyeWidths[i] = (width != 0) ? width : GetRecommendedEyeWidth(i);
+        eyeHeights[i] = (height != 0) ? height : GetRecommendedEyeHeight(i);
+        if (eyeWidths[i] == 0) eyeWidths[i] = 1920;
+        if (eyeHeights[i] == 0) eyeHeights[i] = 1080;
+        const uint32_t maxWidth = m_runtimeInfo.maxSwapchainImageWidth;
+        const uint32_t maxHeight = m_runtimeInfo.maxSwapchainImageHeight;
+        if ((maxWidth != 0 && eyeWidths[i] > maxWidth) || (maxHeight != 0 && eyeHeights[i] > maxHeight)) {
+            LogWarn("OpenXrManager: The eye swapchain would be " + std::to_string(eyeWidths[i]) + "x" + std::to_string(eyeHeights[i]) +
+                    " but the OpenXR runtime allows at most " + std::to_string(maxWidth) + "x" + std::to_string(maxHeight) +
+                    ". No headset image is created; lower the game's render resolution.");
+            ReleaseAndEnterPassThrough("eye swapchain larger than the runtime's limit");
+            return false;
+        }
+    }
+
+    for (uint32_t i = 0; i < 2; ++i) {
+        const uint32_t eyeWidth = eyeWidths[i];
+        const uint32_t eyeHeight = eyeHeights[i];
 
         XrSwapchainCreateInfo createInfo{XR_TYPE_SWAPCHAIN_CREATE_INFO};
         createInfo.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
@@ -1525,11 +1564,19 @@ bool OpenXrManager::SubmitMenuQuad(const XrPosef* customPose, const XrExtent2Df*
     m_lastSubmittedQuadLayer = quadLayer;
 
     XrCompositionLayerQuad cursorQuadLayer{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    bool showCursor = m_cursorOverlay.PrepareCompositionLayer(
-        quadLayer, m_menuCursorState, m_localSpace, cursorQuadLayer,
-        m_device, m_queue, m_dispatch);
-    if (EnterPassThroughIfLost(m_cursorOverlay.GetLastXrResult())) {
-        return false;
+    bool showCursor = false;
+    if (m_runtimeInfo.maxLayerCount == 1) {
+        if (!m_loggedLayerLimit) {
+            m_loggedLayerLimit = true;
+            LogWarn("OpenXrManager: The OpenXR runtime reports maxLayerCount 1; the menu is shown without the cursor quad. Use the Pointer Ray to aim.");
+        }
+    } else {
+        showCursor = m_cursorOverlay.PrepareCompositionLayer(
+            quadLayer, m_menuCursorState, m_localSpace, cursorQuadLayer,
+            m_device, m_queue, m_dispatch);
+        if (EnterPassThroughIfLost(m_cursorOverlay.GetLastXrResult())) {
+            return false;
+        }
     }
 
     const XrCompositionLayerBaseHeader* layers[2] = {

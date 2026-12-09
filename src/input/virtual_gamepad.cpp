@@ -73,6 +73,11 @@ Fn RealFunction(const FunctionDetour& detour, const std::atomic<Fn>& kept, Fn un
     return detour.IsInstalled() ? nullptr : unhookedTarget;
 }
 
+HMODULE LoadXInputLibrary(const wchar_t* name) {
+    HMODULE module = GetModuleHandleW(name);
+    return module ? module : LoadLibraryW(name);
+}
+
 }
 
 VirtualGamepad::VirtualGamepad(std::shared_ptr<OpenXrManager> openXrManager)
@@ -118,14 +123,24 @@ void VirtualGamepad::Configure(bool enabled, bool live) {
     if (needSnapshot) RefreshSnapshot();
 }
 
+void VirtualGamepad::SetOptions(const Options& options) {
+    Options sanitized = options;
+    sanitized.rumbleScale = std::isfinite(sanitized.rumbleScale)
+        ? std::clamp(sanitized.rumbleScale, 0.0f, 1.0f)
+        : kDefaultRumbleScale;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (sanitized.dpadStick != m_options.dpadStick) ResetStickChordsLocked();
+    m_options = sanitized;
+}
+
 void VirtualGamepad::SetInputsInUse(uint32_t hand, uint32_t inputs) {
     if (hand >= m_inUse.size()) return;
     bool needSnapshot = false;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_inUse[hand] = inputs;
-        if (hand == OpenXrInput::kRight && (inputs & kInputStickClick)) {
-            m_rsPulseUntilMs = 0.0;
+        if (inputs & kInputStickClick) {
+            m_chord[hand].pulseUntilMs = 0.0;
         }
         needSnapshot = !m_snapshotTaken;
     }
@@ -179,6 +194,11 @@ double VirtualGamepad::NowMs() const {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+void VirtualGamepad::SetLibraryLoaderForTesting(LibraryLoader loader) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_libraryLoader = std::move(loader);
+}
+
 void VirtualGamepad::SetRealPadProbeForTesting(RealPadProbe probe) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_realPadProbe = std::move(probe);
@@ -223,7 +243,7 @@ VirtualGamepad::Status VirtualGamepad::Evaluate(std::unique_lock<std::mutex>& lo
         LogInfo("VirtualGamepad: removed from XInput slot " + std::to_string(m_slot) + " (" + why + ")");
         m_slot = kNoSlot;
         m_motorSpeed.fill(0);
-        ResetRightStickChordLocked();
+        ResetStickChordsLocked();
     };
     const auto buildStatus = [this](const char* reason) {
         m_reason = (m_slot != kNoSlot) ? kReasonPresent : reason;
@@ -320,13 +340,13 @@ bool VirtualGamepad::IsPadSlot(std::unique_lock<std::mutex>& lock, DWORD userInd
 XINPUT_GAMEPAD VirtualGamepad::BuildGamepadLocked() {
     XINPUT_GAMEPAD pad{};
     if (!m_live) {
-        ResetRightStickChordLocked();
+        ResetStickChordsLocked();
         return pad;
     }
     for (uint32_t hand = OpenXrInput::kLeft; hand <= OpenXrInput::kRight; ++hand) {
         HandState state = m_snapshot[hand];
         if (!state.tracked) {
-            if (hand == OpenXrInput::kRight) ResetRightStickChordLocked();
+            ResetStickChordLocked(hand);
             continue;
         }
         const bool left = (hand == OpenXrInput::kLeft);
@@ -338,6 +358,7 @@ XINPUT_GAMEPAD VirtualGamepad::BuildGamepadLocked() {
         if (used & kInputLowerButton) state.buttonLower = false;
         if (used & kInputUpperButton) state.buttonUpper = false;
         if (used & kInputMenuButton) state.menu = false;
+        if (used & kInputTrackpadPress) state.trackpadPress = false;
 
         (left ? pad.bLeftTrigger : pad.bRightTrigger) = ToTrigger(state.trigger);
         (left ? pad.sThumbLX : pad.sThumbRX) = ToAxis(state.thumbX);
@@ -347,62 +368,81 @@ XINPUT_GAMEPAD VirtualGamepad::BuildGamepadLocked() {
         if (state.buttonLower) pad.wButtons |= left ? XINPUT_GAMEPAD_X : XINPUT_GAMEPAD_A;
         if (state.buttonUpper) pad.wButtons |= left ? XINPUT_GAMEPAD_Y : XINPUT_GAMEPAD_B;
         if (left && state.menu) pad.wButtons |= XINPUT_GAMEPAD_START;
-        if (!left) ApplyRightStickChordLocked(state, pad, (used & kInputStickClick) != 0);
+        if (m_options.indexTrackpadStartBack && state.trackpadPress) pad.wButtons |= left ? XINPUT_GAMEPAD_START : XINPUT_GAMEPAD_BACK;
+        if (HoldsChordLocked(hand)) {
+            ApplyStickChordLocked(hand, state, pad, (used & kInputStickClick) != 0);
+        } else {
+            ResetStickChordLocked(hand);
+        }
     }
     return pad;
 }
 
-void VirtualGamepad::ResetRightStickChordLocked() {
-    m_rightClickDown = false;
-    m_rightPush = Push::None;
-    m_rightClickPushed = false;
-    m_rsPulseUntilMs = 0.0;
+bool VirtualGamepad::HoldsChordLocked(uint32_t hand) const {
+    switch (m_options.dpadStick) {
+        case Options::DpadStick::Right: return hand == OpenXrInput::kRight;
+        case Options::DpadStick::Left: return hand == OpenXrInput::kLeft;
+        case Options::DpadStick::Off: break;
+    }
+    return false;
 }
 
-void VirtualGamepad::ApplyRightStickChordLocked(const HandState& right, XINPUT_GAMEPAD& pad, bool stickClickSuppressed) {
+void VirtualGamepad::ResetStickChordLocked(uint32_t hand) {
+    m_chord[hand] = StickChord{};
+}
+
+void VirtualGamepad::ResetStickChordsLocked() {
+    ResetStickChordLocked(OpenXrInput::kLeft);
+    ResetStickChordLocked(OpenXrInput::kRight);
+}
+
+void VirtualGamepad::ApplyStickChordLocked(uint32_t hand, const HandState& state, XINPUT_GAMEPAD& pad, bool stickClickSuppressed) {
+    StickChord& chord = m_chord[hand];
+    const bool left = (hand == OpenXrInput::kLeft);
+    const WORD thumbButton = left ? XINPUT_GAMEPAD_LEFT_THUMB : XINPUT_GAMEPAD_RIGHT_THUMB;
     if (stickClickSuppressed) {
-        ResetRightStickChordLocked();
+        ResetStickChordLocked(hand);
         return;
     }
-    const bool clickDown = right.thumbClick;
+    const bool clickDown = state.thumbClick;
     if (!clickDown) {
-        if (m_rightClickDown && !m_rightClickPushed) m_rsPulseUntilMs = NowMs() + kRsReleasePulseMs;
-        m_rightClickDown = false;
-        m_rightPush = Push::None;
-        m_rightClickPushed = false;
-        if (NowMs() < m_rsPulseUntilMs) pad.wButtons |= XINPUT_GAMEPAD_RIGHT_THUMB;
+        if (chord.clickDown && !chord.clickPushed) chord.pulseUntilMs = NowMs() + kStickReleasePulseMs;
+        chord.clickDown = false;
+        chord.push = Push::None;
+        chord.clickPushed = false;
+        if (NowMs() < chord.pulseUntilMs) pad.wButtons |= thumbButton;
         return;
     }
-    if (!m_rightClickDown) {
-        m_rightClickPushed = false;
-        m_rsPulseUntilMs = 0.0;
+    if (!chord.clickDown) {
+        chord.clickPushed = false;
+        chord.pulseUntilMs = 0.0;
     }
-    m_rightClickDown = true;
+    chord.clickDown = true;
 
-    const float x = right.thumbX;
-    const float y = right.thumbY;
+    const float x = state.thumbX;
+    const float y = state.thumbY;
     if (Engaged(x, y, kStickEngage)) {
-        m_rightPush = x > 0.0f ? Push::Right : Push::Left;
+        chord.push = x > 0.0f ? Push::Right : Push::Left;
     } else if (Engaged(y, x, kStickEngage)) {
-        m_rightPush = y > 0.0f ? Push::Up : Push::Down;
-    } else if (m_rightPush != Push::None) {
-        const bool horizontal = (m_rightPush == Push::Left || m_rightPush == Push::Right);
+        chord.push = y > 0.0f ? Push::Up : Push::Down;
+    } else if (chord.push != Push::None) {
+        const bool horizontal = (chord.push == Push::Left || chord.push == Push::Right);
         const float along = horizontal ? x : y;
-        const bool positive = (m_rightPush == Push::Right || m_rightPush == Push::Up);
-        if (std::fabs(along) < kStickRelease || (along > 0.0f) != positive) m_rightPush = Push::None;
+        const bool positive = (chord.push == Push::Right || chord.push == Push::Up);
+        if (std::fabs(along) < kStickRelease || (along > 0.0f) != positive) chord.push = Push::None;
     }
 
-    switch (m_rightPush) {
+    switch (chord.push) {
         case Push::Up: pad.wButtons |= XINPUT_GAMEPAD_DPAD_UP; break;
         case Push::Down: pad.wButtons |= XINPUT_GAMEPAD_DPAD_DOWN; break;
         case Push::Left: pad.wButtons |= XINPUT_GAMEPAD_DPAD_LEFT; break;
         case Push::Right: pad.wButtons |= XINPUT_GAMEPAD_DPAD_RIGHT; break;
         case Push::None: break;
     }
-    if (m_rightPush != Push::None) m_rightClickPushed = true;
-    pad.sThumbRX = 0;
-    pad.sThumbRY = 0;
-    pad.wButtons &= static_cast<WORD>(~XINPUT_GAMEPAD_RIGHT_THUMB);
+    if (chord.push != Push::None) chord.clickPushed = true;
+    (left ? pad.sThumbLX : pad.sThumbRX) = 0;
+    (left ? pad.sThumbLY : pad.sThumbRY) = 0;
+    pad.wButtons &= static_cast<WORD>(~thumbButton);
 }
 
 DWORD VirtualGamepad::GetState(DWORD userIndex, XINPUT_STATE* state) {
@@ -481,7 +521,7 @@ void VirtualGamepad::PlayRumble() {
         const double now = NowMs();
         for (uint32_t hand = OpenXrInput::kLeft; hand <= OpenXrInput::kRight; ++hand) {
             if (m_motorSpeed[hand] == 0 || now < m_companionPulseUntilMs[hand]) continue;
-            strengths[hand] = kRumbleScale * static_cast<float>(m_motorSpeed[hand]) / 65535.0f;
+            strengths[hand] = m_options.rumbleScale * static_cast<float>(m_motorSpeed[hand]) / 65535.0f;
         }
     }
     if (!m_openXrManager) return;
@@ -494,10 +534,23 @@ void VirtualGamepad::PlayRumble() {
 
 void VirtualGamepad::InstallHooks(std::unique_lock<std::mutex>& lock) {
     if (!m_owned || m_hooksFailed || AllHooksInstalledLocked()) return;
-    HMODULE xinput = GetModuleHandleW(L"xinput1_4.dll");
-    if (!xinput) xinput = LoadLibraryW(L"xinput1_4.dll");
+    static constexpr const char* kCandidates[] = { "xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll" };
+    HMODULE xinput = nullptr;
+    std::string tried;
+    for (const char* candidate : kCandidates) {
+        const std::wstring wide(candidate, candidate + std::strlen(candidate));
+        xinput = m_libraryLoader ? m_libraryLoader(wide.c_str()) : LoadXInputLibrary(wide.c_str());
+        if (!xinput) {
+            tried += tried.empty() ? candidate : std::string(", ") + candidate;
+            continue;
+        }
+        if (!tried.empty()) {
+            LogInfo(std::string("VirtualGamepad: xinput1_4.dll is not available; hooking ") + candidate + " instead.");
+        }
+        break;
+    }
     if (!xinput) {
-        LogWarn("VirtualGamepad: xinput1_4.dll is not available; the Virtual Gamepad cannot answer the game.");
+        LogWarn("VirtualGamepad: " + tried + " are not available; the Virtual Gamepad cannot answer the game.");
         m_hooksFailed = true;
         return;
     }

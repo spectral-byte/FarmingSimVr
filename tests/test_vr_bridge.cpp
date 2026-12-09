@@ -548,11 +548,36 @@ TEST_F(VrBridgeTest, GetHandStateReportsAimPoseAndRawInputsPerHandIntoACallerSup
         assert(VRBridge.getHandState(out, "right") == out, "the table may precede the hand")
         local n = 0
         for k in pairs(out) do n = n + 1 end
-        assert(n == 33, "hand state has 33 fields, got " .. n)
+        assert(n == 37, "hand state has 37 fields, got " .. n)
 
         -- Refilling overwrites: the same table now holds the left hand.
         assert(VRBridge.getHandState(0, out) == out)
         assert(out.trigger == 0 and out.x == 0 and out.tracked == true)
+    )luau"), 0);
+}
+
+TEST_F(VrBridgeTest, GetHandStateReportsTheIndexTrackpadTouchPositionAndPress) {
+    fs25vr::FakeTrackedHeadset headset;
+    headset.runtime->controllers.BindProfile(1, "/interaction_profiles/valve/index_controller");
+    fs25vr::FakeOpenXrControllers::Inputs right;
+    right.trackpadTouch = true;
+    right.trackpadX = 0.25f;
+    right.trackpadY = -0.75f;
+    right.trackpadForce = 0.9f;
+    headset.SetHandInputs(1, right);
+    headset.NextFrame();
+
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_TRUE(bridge.Inject(L));
+
+    ASSERT_EQ(RunLuauString(L, R"luau(
+        local right = VRBridge.getHandState(1)
+        assert(right.trackpadTouch == true and right.trackpadPress == true)
+        assert(math.abs(right.trackpadX - 0.25) < 1e-6 and math.abs(right.trackpadY + 0.75) < 1e-6)
+        local left = VRBridge.getHandState(0)
+        assert(left.trackpadTouch == false and left.trackpadPress == false and left.trackpadX == 0 and left.trackpadY == 0)
+        local out = VRBridge.getHandState(1, VRBridge.getHandState(1))
+        assert(out.trackpadPress == true)
     )luau"), 0);
 }
 
@@ -1746,6 +1771,7 @@ TEST_F(VrBridgeTest, ExposesAllExpectedBridgeKeysAndPreallocatesCapacity) {
         "getHandState",
         "pulseHaptic",
         "setVirtualGamepad",
+        "setVirtualGamepadOptions",
         "getVirtualGamepad",
         "setVirtualGamepadUse",
         "recenter",

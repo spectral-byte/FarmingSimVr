@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "core/logger.h"
 #include "core/perf_trace.h"
 #include "openxr/openxr_manager.h"
 #include "openxr/d3d12_eye_copy.h"
@@ -7,6 +8,9 @@
 #include <dxgi1_4.h>
 #include <wrl/client.h>
 #include <atomic>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <string>
 #include <vector>
@@ -800,7 +804,10 @@ public:
         wrapped.Attach(new EyeCopyMockFence(innerFence, m_returnDeviceRemoved));
         return wrapped->QueryInterface(riid, ppFence);
     }
-    HRESULT STDMETHODCALLTYPE GetDeviceRemovedReason() override { return m_inner->GetDeviceRemovedReason(); }
+    HRESULT STDMETHODCALLTYPE GetDeviceRemovedReason() override {
+        const HRESULT reported = removedReason.load();
+        return FAILED(reported) ? reported : m_inner->GetDeviceRemovedReason();
+    }
     void STDMETHODCALLTYPE GetCopyableFootprints(const D3D12_RESOURCE_DESC* a, UINT b, UINT c, UINT64 d,
                                                  D3D12_PLACED_SUBRESOURCE_FOOTPRINT* e, UINT* f, UINT64* g, UINT64* h) override {
         m_inner->GetCopyableFootprints(a, b, c, d, e, f, g, h);
@@ -818,11 +825,38 @@ public:
     }
     LUID STDMETHODCALLTYPE GetAdapterLuid() override { return m_inner->GetAdapterLuid(); }
 
+    std::atomic<HRESULT> removedReason{ S_OK };
+
 private:
     std::atomic<ULONG> m_refCount{ 1 };
     ComPtr<ID3D12Device> m_inner;
     const std::atomic<bool>* m_returnDeviceRemoved = nullptr;
 };
+
+class EyeCopyLogCapture {
+public:
+    EyeCopyLogCapture() : m_path(std::filesystem::temp_directory_path() / "fs25vr_eye_copy_device_lost_test.log") {
+        Logger::Instance().SetLogFile(m_path);
+    }
+    ~EyeCopyLogCapture() {
+        Logger::Instance().SetLogFile(Logger::DefaultLogPath());
+        std::filesystem::remove(m_path);
+    }
+    std::string Text() const {
+        Logger::Instance().Flush();
+        std::ifstream file(m_path);
+        return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    }
+
+private:
+    std::filesystem::path m_path;
+};
+
+size_t CountOf(const std::string& text, const std::string& needle) {
+    size_t count = 0;
+    for (size_t at = text.find(needle); at != std::string::npos; at = text.find(needle, at + needle.size())) ++count;
+    return count;
+}
 
 }
 
@@ -859,6 +893,81 @@ TEST(OpenXrEyeCopyD3D12Test, ReleaseDetachesGpuObjectsWhenFenceWaitReportsDevice
     returnDeviceRemoved.store(true);
     eyeCopy.Release();
     EXPECT_EQ(deviceRefCount(), refsBeforeRelease);
+}
+
+TEST(OpenXrEyeCopyD3D12Test, ALostFenceLogsTheDevicesRemovedReasonOnceNotOncePerFrame) {
+    WarpDevice gpu;
+    if (!gpu.unavailableReason.empty()) {
+        GTEST_SKIP() << gpu.unavailableReason;
+    }
+    constexpr UINT kWidth = 64;
+    constexpr UINT kHeight = 64;
+    ComPtr<ID3D12Resource> bb = gpu.CreateBackBuffer(kWidth, kHeight);
+    ComPtr<ID3D12Resource> eye = gpu.CreateEyeImage(kWidth, kHeight);
+    ASSERT_TRUE(bb && eye);
+
+    std::atomic<bool> returnDeviceRemoved{ false };
+    ComPtr<EyeCopyMockDevice> mockDevice;
+    mockDevice.Attach(new EyeCopyMockDevice(gpu.device, &returnDeviceRemoved));
+    mockDevice->removedReason.store(DXGI_ERROR_DEVICE_HUNG);
+    QueueHookWrapper queue(gpu.queue.Get());
+    EyeCopyLogCapture capture;
+
+    D3D12EyeCopy eyeCopy;
+    eyeCopy.SetDeviceAndQueue(mockDevice.Get(), &queue);
+    constexpr int kRing = static_cast<int>(D3D12EyeCopy::kRingSize);
+    for (int frame = 0; frame < 2 * kRing; ++frame) {
+        eyeCopy.Copy(bb.Get(), eye.Get(), kWidth, kHeight);
+    }
+    gpu.WaitForQueue();
+    EXPECT_EQ(capture.Text().find("0x887A0006"), std::string::npos) << "a healthy fence logs nothing";
+
+    returnDeviceRemoved.store(true);
+    for (int frame = 0; frame < 3 * kRing; ++frame) {
+        eyeCopy.Copy(bb.Get(), eye.Get(), kWidth, kHeight);
+    }
+
+    const std::string log = capture.Text();
+    EXPECT_EQ(CountOf(log, "0x887A0006"), 1u) << log;
+    EXPECT_EQ(CountOf(log, "removed reason"), 1u) << log;
+}
+
+TEST(OpenXrEyeCopyD3D12Test, ALostFenceIsLoggedAgainAfterTheDeviceHasWorkedInBetween) {
+    WarpDevice gpu;
+    if (!gpu.unavailableReason.empty()) {
+        GTEST_SKIP() << gpu.unavailableReason;
+    }
+    constexpr UINT kWidth = 64;
+    constexpr UINT kHeight = 64;
+    ComPtr<ID3D12Resource> bb = gpu.CreateBackBuffer(kWidth, kHeight);
+    ComPtr<ID3D12Resource> eye = gpu.CreateEyeImage(kWidth, kHeight);
+    ASSERT_TRUE(bb && eye);
+
+    std::atomic<bool> returnDeviceRemoved{ false };
+    ComPtr<EyeCopyMockDevice> mockDevice;
+    mockDevice.Attach(new EyeCopyMockDevice(gpu.device, &returnDeviceRemoved));
+    mockDevice->removedReason.store(DXGI_ERROR_DEVICE_RESET);
+    QueueHookWrapper queue(gpu.queue.Get());
+    EyeCopyLogCapture capture;
+
+    D3D12EyeCopy eyeCopy;
+    eyeCopy.SetDeviceAndQueue(mockDevice.Get(), &queue);
+    constexpr int kRing = static_cast<int>(D3D12EyeCopy::kRingSize);
+    auto frames = [&](int count) {
+        for (int frame = 0; frame < count; ++frame) {
+            eyeCopy.Copy(bb.Get(), eye.Get(), kWidth, kHeight);
+        }
+        gpu.WaitForQueue();
+    };
+    frames(kRing);
+    returnDeviceRemoved.store(true);
+    frames(kRing);
+    returnDeviceRemoved.store(false);
+    frames(kRing);
+    returnDeviceRemoved.store(true);
+    frames(kRing);
+
+    EXPECT_EQ(CountOf(capture.Text(), "0x887A0007"), 2u) << capture.Text();
 }
 
 }

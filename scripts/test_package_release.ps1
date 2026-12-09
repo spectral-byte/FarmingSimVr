@@ -46,7 +46,7 @@ function Invoke-ScratchScript([string]$root, [string]$script, [string[]]$argumen
     }
 }
 
-function Invoke-Packaging([string]$root) { Invoke-ScratchScript $root "package_release" }
+function Invoke-Packaging([string]$root, [string[]]$arguments = @()) { Invoke-ScratchScript $root "package_release" $arguments }
 
 function Invoke-SymbolsCheck([string]$root) { Invoke-ScratchScript $root "check_release_symbols" }
 
@@ -226,6 +226,59 @@ Test-Case "The bundled README.txt names the Setup exe by its published 3-part ve
     Assert-True ($readme.Contains("FS25_VR_v${published}_Setup.exe")) "README.txt should name FS25_VR_v${published}_Setup.exe."
     $named = @([regex]::Matches($readme, 'FS25_VR_v[0-9.]+_Setup\.exe') | ForEach-Object { $_.Value } | Select-Object -Unique)
     Assert-True ($named.Count -eq 1) "README.txt should name only the published Setup exe, it names: $($named -join ', ')"
+}
+
+function Get-ReleaseAssetNames([string]$root) {
+    @(Get-ChildItem (Join-Path $root "build\release") -File -Filter "FS25_VR_v*" -ErrorAction SilentlyContinue | ForEach-Object { $_.Name } | Sort-Object)
+}
+
+Test-Case "A pre-release name gives suffixed asset names and a README.txt naming the suffixed Setup exe" {
+    param($root)
+    $name = "$(Get-PublishedVersion $root)-pre.2"
+    $result = Invoke-Packaging $root @("-ReleaseVersion", $name)
+    Assert-True ($result.ExitCode -eq 0) "Packaging exited with $($result.ExitCode):`n$($result.Output)"
+
+    $expected = @("FS25_VR_v$name.zip", "FS25_VR_v${name}_Setup.exe", "FS25_VR_v${name}_Symbols.zip") | Sort-Object
+    $actual = Get-ReleaseAssetNames $root
+    Assert-True (($actual -join ",") -eq ($expected -join ",")) "The assets should be named $($expected -join ', '), they are: $($actual -join ', ')"
+
+    $readme = Get-ZipEntryText (Join-Path $root "build\release\FS25_VR_v$name.zip") "README.txt"
+    Assert-True ($readme.Contains("FS25_VR_v${name}_Setup.exe")) "README.txt should name FS25_VR_v${name}_Setup.exe."
+    $named = @([regex]::Matches($readme, 'FS25_VR_v[0-9a-z.\-]+_Setup\.exe') | ForEach-Object { $_.Value } | Select-Object -Unique)
+    Assert-True ($named.Count -eq 1) "README.txt should name only the suffixed Setup exe, it names: $($named -join ', ')"
+
+    $check = Invoke-SymbolsCheck $root
+    Assert-True ($check.ExitCode -eq 0) "The symbols check rejected a pre-release packaging:`n$($check.Output)"
+}
+
+Test-Case "A final release name still gives three-part asset names" {
+    param($root)
+    $published = Get-PublishedVersion $root
+    $result = Invoke-Packaging $root @("-ReleaseVersion", $published)
+    Assert-True ($result.ExitCode -eq 0) "Packaging exited with $($result.ExitCode):`n$($result.Output)"
+
+    $expected = @("FS25_VR_v$published.zip", "FS25_VR_v${published}_Setup.exe", "FS25_VR_v${published}_Symbols.zip") | Sort-Object
+    $actual = Get-ReleaseAssetNames $root
+    Assert-True (($actual -join ",") -eq ($expected -join ",")) "The assets should be named $($expected -join ', '), they are: $($actual -join ', ')"
+
+    $readme = Get-ZipEntryText (Join-Path $root "build\release\FS25_VR_v$published.zip") "README.txt"
+    Assert-True ($readme.Contains("FS25_VR_v${published}_Setup.exe")) "README.txt should name FS25_VR_v${published}_Setup.exe."
+}
+
+Test-Case "A release name for another version than modDesc's is refused, says so, and produces no release files" {
+    param($root)
+    $result = Invoke-Packaging $root @("-ReleaseVersion", "9.9.9-pre.1")
+    Assert-True ($result.ExitCode -ne 0) "Packaging succeeded with a release name for another version:`n$($result.Output)"
+    Assert-True ($result.Output -match "9\.9\.9-pre\.1") "The message should name the release version:`n$($result.Output)"
+    Assert-True ($result.Output -match [regex]::Escape((Get-PublishedVersion $root))) "The message should name modDesc's version:`n$($result.Output)"
+    Assert-True ((Get-ReleaseAssetNames $root).Count -eq 0) "Nothing should be packaged."
+}
+
+Test-Case "A release name that is not a version is refused" {
+    param($root)
+    $result = Invoke-Packaging $root @("-ReleaseVersion", "v1.2.0")
+    Assert-True ($result.ExitCode -ne 0) "Packaging succeeded with the release name v1.2.0:`n$($result.Output)"
+    Assert-True ((Get-ReleaseAssetNames $root).Count -eq 0) "Nothing should be packaged."
 }
 
 function Get-KeyLabel([string]$keys) {

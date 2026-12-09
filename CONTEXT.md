@@ -21,7 +21,7 @@ The setup program a player runs to place the Injector into a chosen game install
 _Avoid_: Injector installer, setup script, launcher
 
 **Crash Line**:
-The line the Injector adds at the end of `fs25_vr.log` when the game process crashes. It names the exception code, the faulting address as module and offset, the crashing thread, the Injector's version, and the Injector Crash Dump's file name or the reason there is none.
+The line the Injector adds at the end of `fs25_vr.log` when the game process crashes. It names the exception code, the faulting address as module and offset, the crashing thread, the Injector's version, the VR state (the Injector's lifecycle phase and the OpenXR session state), and the Injector Crash Dump's file name or the reason there is none.
 _Avoid_: Crash report, stack trace
 
 **Injector Crash Dump**:
@@ -183,6 +183,10 @@ _Avoid_: VR controller, wand, hand controller, controller (in the Interactive Co
 **Virtual Gamepad**:
 The Xbox-style gamepad the game sees in place of the Motion Controllers' triggers, grips, thumbsticks and buttons, so that every one of them is bound in the game's own Controls screen like any gamepad. Each physical control on each hand is its own gamepad input; a binding stays with the physical hand, never with the Pointer Hand. Hand poses never go through it. While the mod itself is using an input (a menu is showing, except the pause menu's Settings page, where the player binds the pad in the Controls screen, and a Stereo Dialog, which is answered with the pad's own menu buttons, so only an input already held when it opens reads as released, until it is let go, because the answer buttons act on release; the Pointer Ray is on a Click Point, a Coupling Point or an Animated Object, the grip of a hand pointing at an object Object Grab can pick up and of a hand carrying a Held Object, a Virtual Hand is holding the Steering Wheel or a Cab Joystick, or its hand is hovering inside a Cab Joystick's grab zone with the grip released, the Tool Hand's trigger while it holds a Hand Tool), that input reads as released on it, except that an input already held when that use begins keeps its binding until it is let go. Out of the box its bindings are VR-comfortable (Snap Turn on the right stick instead of smooth look); the Recenter Action keeps the game's default, the left stick click, because the game does not fire it while it is bound to the right stick click. It is on by default; the player can turn it off, and the Motion Controllers then bind nothing.
 _Avoid_: Emulated controller, fake pad, XInput pad, virtual controller
+
+**D-pad chord**:
+How the Virtual Gamepad gives the game a D-pad: while the click of the chord stick is held, pushing that stick is the D-pad in that direction and the stick reads centred. A click let go without a push is that stick's plain click (RS, or LS on the left), sent on release. The chord stick is the right stick by default; the player can move it to the left stick or turn the chord off, and then both sticks stay analog and both clicks are plain buttons. Back and a second Start do not come from it: they come, when the player turns them on, from the Valve Index trackpad press.
+_Avoid_: D-pad mode, stick D-pad
 
 **Wheel Peripheral**:
 A physical steering wheel connected to the PC as a game input device.

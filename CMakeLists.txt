@@ -67,12 +67,15 @@ set(CORE_SOURCES
     src/core/logger.h
     src/core/crash_reporter.cpp
     src/core/crash_reporter.h
+    src/core/vr_state.cpp
+    src/core/vr_state.h
     src/core/thread_trace.cpp
     src/core/thread_trace.h
     src/core/perf_trace.cpp
     src/core/perf_trace.h
     src/core/math_utils.h
     src/core/raii_utils.h
+    src/core/hresult_text.h
     src/core/camera_records.cpp
     src/core/camera_records.h
     src/core/detour.cpp

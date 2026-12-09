@@ -27,6 +27,15 @@ public:
 
     void Configure(bool enabled, bool live);
 
+    static constexpr float kDefaultRumbleScale = 0.5f;
+    struct Options {
+        enum class DpadStick { Right, Left, Off };
+        float rumbleScale = kDefaultRumbleScale;
+        DpadStick dpadStick = DpadStick::Right;
+        bool indexTrackpadStartBack = false;
+    };
+    void SetOptions(const Options& options);
+
     static constexpr uint32_t kInputTrigger = 1u << 0;
     static constexpr uint32_t kInputGrip = 1u << 1;
     static constexpr uint32_t kInputStick = 1u << 2;        // both axes
@@ -34,6 +43,7 @@ public:
     static constexpr uint32_t kInputLowerButton = 1u << 4;  // A (right) / X (left)
     static constexpr uint32_t kInputUpperButton = 1u << 5;  // B (right) / Y (left)
     static constexpr uint32_t kInputMenuButton = 1u << 6;   // Start (left hand only)
+    static constexpr uint32_t kInputTrackpadPress = 1u << 7;
     void SetInputsInUse(uint32_t hand, uint32_t inputs);
 
     static std::span<const char* const> Reasons();
@@ -58,6 +68,9 @@ public:
     using RealPadProbe = std::function<bool(DWORD slot)>;
     void SetRealPadProbeForTesting(RealPadProbe probe);
 
+    using LibraryLoader = std::function<HMODULE(const wchar_t* name)>;
+    void SetLibraryLoaderForTesting(LibraryLoader loader);
+
     using ClockMs = std::function<double()>;
     void SetClockForTesting(ClockMs clock);
 
@@ -77,13 +90,12 @@ private:
     static constexpr float kGripPress = 0.6f;
     static constexpr float kGripRelease = 0.4f;
 
-    static constexpr float kRumbleScale = 0.5f;
     static constexpr double kRumblePulseMs = 50.0;
 
     static constexpr float kStickEngage = 0.7f;
     static constexpr float kStickRelease = 0.4f;
 
-    static constexpr double kRsReleasePulseMs = 100.0;
+    static constexpr double kStickReleasePulseMs = 100.0;
 
     static constexpr double kSlotRecheckMs = 1000.0;
 
@@ -103,8 +115,10 @@ private:
     bool IsPadSlot(std::unique_lock<std::mutex>& lock, DWORD userIndex);
     static bool ProbeRealPad(const RealPadProbe& probe, GetStateFn realGetState, DWORD slot);
     XINPUT_GAMEPAD BuildGamepadLocked();
-    void ApplyRightStickChordLocked(const HandState& right, XINPUT_GAMEPAD& pad, bool stickClickSuppressed);
-    void ResetRightStickChordLocked();
+    void ApplyStickChordLocked(uint32_t hand, const HandState& state, XINPUT_GAMEPAD& pad, bool stickClickSuppressed);
+    void ResetStickChordLocked(uint32_t hand);
+    void ResetStickChordsLocked();
+    bool HoldsChordLocked(uint32_t hand) const;
 
     void InstallHooks(std::unique_lock<std::mutex>& lock);
     void RollBackHooks(std::unique_lock<std::mutex>& lock);
@@ -117,6 +131,7 @@ private:
     bool m_hooksStopping = false;
     bool m_enabled = true;
     bool m_live = true;
+    Options m_options;
     bool m_owned = false;
     bool m_hooksFailed = false;      // an install was tried and failed: not tried again until the setting or the owner changes
     bool m_snapshotTaken = false;
@@ -133,14 +148,18 @@ private:
     std::array<WORD, 2> m_motorSpeed{};            // per hand: the left motor plays on the left hand, the right on the right
     std::array<double, 2> m_companionPulseUntilMs{}; // per hand, on the pad's clock
 
-    bool m_rightClickDown = false;  // the right stick click was down at the last look
-    Push m_rightPush = Push::None;  // the D-pad direction the chord reports now
-    bool m_rightClickPushed = false;  // this click has pushed: it will never report RS
-    double m_rsPulseUntilMs = 0.0;  // RS is reported pressed until this time (a click let go without a push)
+    struct StickChord {
+        bool clickDown = false;
+        Push push = Push::None;
+        bool clickPushed = false;
+        double pulseUntilMs = 0.0;
+    };
+    std::array<StickChord, 2> m_chord{};
     ClockMs m_clock;
 
     double NowMs() const;
     RealPadProbe m_realPadProbe;
+    LibraryLoader m_libraryLoader;
     FunctionDetour m_detourGetState;
     FunctionDetour m_detourGetCapabilities;
     FunctionDetour m_detourSetState;

@@ -12,6 +12,7 @@ if ($Tag -cnotmatch $tagPattern) {
 }
 $tagVersion = $Matches[1]
 $prerelease = [bool]$Matches[5]
+$releaseVersion = $Tag.Substring(1)
 
 if (-not (Test-Path $ModDescPath)) {
     Write-Error "$ModDescPath not found."
@@ -24,13 +25,13 @@ if ([string]::IsNullOrWhiteSpace($modVersion)) {
 if ($modVersion -notmatch "^$number\.$number\.$number\.0$") {
     Write-Error "The Companion Mod's version is '$modVersion' (in $ModDescPath). A release needs four numbers ending in .0 (for example 1.2.0.0), because its assets are named with the last .0 dropped."
 }
-$releaseVersion = $modVersion.Substring(0, $modVersion.Length - 2)
-if ($tagVersion -ne $releaseVersion) {
-    Write-Error "The tag '$Tag' is version $tagVersion, but the Companion Mod's version is $modVersion (in $ModDescPath), which is released as v$releaseVersion. Fix the tag or the mod version so they agree."
+$coreVersion = $modVersion.Substring(0, $modVersion.Length - 2)
+if ($tagVersion -ne $coreVersion) {
+    Write-Error "The tag '$Tag' is version $tagVersion, but the Companion Mod's version is $modVersion (in $ModDescPath), which is released as v$coreVersion. Fix the tag or the mod version so they agree."
 }
 
 Write-Host "Release tag OK: $Tag is Companion Mod version $modVersion (assets are named FS25_VR_v$releaseVersion*), prerelease=$($prerelease.ToString().ToLower())."
 if ($env:GITHUB_OUTPUT) {
-    "version=$releaseVersion", "mod_version=$modVersion", "prerelease=$($prerelease.ToString().ToLower())" |
+    "release_version=$releaseVersion", "prerelease=$($prerelease.ToString().ToLower())" |
         Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
 }

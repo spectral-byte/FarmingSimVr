@@ -175,12 +175,19 @@ This record holds the non-obvious decisions behind the Motion Controllers as the
                                   or when it can not locate it
       gripPoseX/Y/Z, gripPosePitch/Yaw/Roll, gripPoseQx/Qy/Qz/Qw   the grip pose, same conventions, reference
                                   space and predicted display time as the aim pose above (identity when untracked)
-      trigger, grip      0..1     analog value (Khronos simple controller profile: select/click as trigger)
-      thumbX, thumbY     -1..1    thumbstick (Vive: trackpad); +X right, +Y up
-      thumbClick         boolean  thumbstick (Vive: trackpad) click
-      buttonLower        boolean  lower face button: Touch X (left) / A (right), Index A
-      buttonUpper        boolean  upper face button: Touch Y (left) / B (right), Index B
-      menu               boolean  menu button (Touch: left hand only; Index has none)
+      trigger, grip      0..1     analog value (Khronos simple controller profile: select/click as trigger;
+                                  WMR: trigger value, squeeze click as 0 or 1; Reverb G2: trigger and squeeze values)
+      thumbX, thumbY     -1..1    thumbstick (Vive: trackpad; WMR and Reverb G2: thumbstick); +X right, +Y up
+      thumbClick         boolean  thumbstick (Vive: trackpad; WMR and Reverb G2: thumbstick) click
+      buttonLower        boolean  lower face button: Touch X (left) / A (right), Index A, Reverb G2 X (left) / A (right);
+                                  first-generation WMR has none
+      buttonUpper        boolean  upper face button: Touch Y (left) / B (right), Index B, Reverb G2 Y (left) / B (right);
+                                  first-generation WMR has none
+      menu               boolean  menu button (Touch: left hand only; Index has none; WMR and Reverb G2: both hands)
+      trackpadTouch      boolean  Valve Index trackpad touched; false on every other profile
+      trackpadX, trackpadY  -1..1 Valve Index trackpad position; +X right, +Y up; 0 on every other profile
+      trackpadPress      boolean  Valve Index trackpad pressed: its force past 0.5, held until it falls below 0.3; false on
+                                  every other profile
       An untracked hand reports tracked = false, isValid = false, an identity aim pose and zeroed inputs.
 
     Per-frame cached state (updated once per VRCompanion:update by updateMotionControllers(dt)):
