@@ -127,11 +127,16 @@ bool FidelityFxInterceptor::ApplyMvCorrection(ffxDispatchDescUpscale& desc, uint
             plan.current.farClip = conventions.farClip;
         }
     }
+    mvreproj::RenderRegion region;
+    region.width = desc.renderSize.width;
+    region.height = desc.renderSize.height;
+    if (region.width == 0 || region.height == 0) region.width = region.height = 0;
     MvCorrectionRequest correctionRequest;
     const MvCorrectionRequest* correction = nullptr;
     if (BuildMvCorrectionRequest(plan, conventions.mvScaleX, conventions.mvScaleY,
                                  bridge->GetRenderingMode() == VRRenderingMode::AFR ? mvreproj::kAfrEyeStride : 1.0f,
                                  false, correctionRequest, state)) {
+        correctionRequest.region = region;
         correction = &correctionRequest;
     }
 
@@ -150,6 +155,7 @@ bool FidelityFxInterceptor::ApplyMvCorrection(ffxDispatchDescUpscale& desc, uint
                 checkRequest.current.farClip = conventions.farClip;
             }
             checkRequest.current.infiniteDepth = conventions.depthInfinite;
+            checkRequest.region = region;
             check = &checkRequest;
         } else {
             LogInfo(FormatMvSelfCheckSkipped("FidelityFxInterceptor", "Dispatch", eye, dispatchIndex, skipReason));
@@ -166,9 +172,9 @@ bool FidelityFxInterceptor::ApplyMvCorrection(ffxDispatchDescUpscale& desc, uint
                             : MvProjectionSide{rec.nearClip, rec.farClip, rec.fovY};
             diag.projOffsetX = rec.projOffsetX;
             diag.projOffsetY = rec.projOffsetY;
-            diag.aspect = desc.renderSize.height
-                              ? static_cast<float>(desc.renderSize.width) / static_cast<float>(desc.renderSize.height)
-                              : 1.0f;
+            diag.aspect = region.width ? mvreproj::RegionAspect(region) : 1.0f;
+            diag.hasRegion = true;
+            diag.region = region;
             diag.infinite = conventions.depthInfinite;
             diag.depthSource = "create-flags";
             diag.hasComparison = true;
