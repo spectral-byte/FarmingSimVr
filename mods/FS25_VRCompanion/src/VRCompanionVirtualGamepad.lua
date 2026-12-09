@@ -9,7 +9,12 @@ VRCompanion.virtualGamepadDefaultsWritten = VRCompanion.DEFAULT_VIRTUAL_GAMEPAD_
 VRCompanion.DEFAULT_VIRTUAL_GAMEPAD_RECENTER_MIGRATED = false
 VRCompanion.virtualGamepadRecenterMigrated = VRCompanion.DEFAULT_VIRTUAL_GAMEPAD_RECENTER_MIGRATED
 
+VRCompanion.DEFAULT_VIRTUAL_GAMEPAD_RUMBLE = 0.5
+VRCompanion.virtualGamepadRumble = VRCompanion.DEFAULT_VIRTUAL_GAMEPAD_RUMBLE
+
 local SETTING_KEY_ENABLED = "vrSettings.virtualGamepad"
+local SETTING_KEY_RUMBLE = "vrSettings.virtualGamepadRumble"
+local RUMBLE_USAGE = "Usage: vrVirtualGamepadRumble [0.0-1.0] (saved, 0.5 by default)"
 local SETTING_KEY_DEFAULTS_WRITTEN = "vrSettings.virtualGamepadDefaultsWritten"
 local SETTING_KEY_RECENTER_MIGRATED = "vrSettings.virtualGamepadRecenterMigrated"
 
@@ -45,6 +50,7 @@ local function newState()
     return {
         sentEnabled = nil,
         sentLive = nil,
+        sentRumble = nil,
         seenKey = nil,       -- the last (present, slot, reason) the game log was told about
         update = 0,
         gripUpdate = -1,
@@ -80,6 +86,12 @@ function VRCompanion:updateVirtualGamepad(dt)
     if enabled ~= state.sentEnabled or live ~= state.sentLive then
         b.setVirtualGamepad(enabled, live)
         state.sentEnabled, state.sentLive = enabled, live
+    end
+
+    local rumble = self.virtualGamepadRumble
+    if type(b.setVirtualGamepadOptions) == "function" and rumble ~= state.sentRumble then
+        b.setVirtualGamepadOptions(rumble)
+        state.sentRumble = rumble
     end
 
     if type(b.getVirtualGamepad) ~= "function" then return end
@@ -471,7 +483,16 @@ function VRCompanion:getVirtualGamepadStatus()
     return text
 end
 
+local function parseRumble(value)
+    local number = VRCompanion.parseFiniteNumber(value)
+    if number == nil then return nil end
+    return math.max(0, math.min(1, number))
+end
+
 function VRCompanion:saveVirtualGamepadSetting(xmlFile, xml)
+    if type(xml.setFloat) == "function" then
+        xml.setFloat(xmlFile, SETTING_KEY_RUMBLE, self.virtualGamepadRumble)
+    end
     if type(xml.setBool) == "function" then
         xml.setBool(xmlFile, SETTING_KEY_ENABLED, self.virtualGamepadEnabled == true)
         xml.setBool(xmlFile, SETTING_KEY_DEFAULTS_WRITTEN, self.virtualGamepadDefaultsWritten == true)
@@ -480,6 +501,12 @@ function VRCompanion:saveVirtualGamepadSetting(xmlFile, xml)
 end
 
 function VRCompanion:loadVirtualGamepadSetting(xmlFile, xml)
+    if type(xml.getFloat) == "function" then
+        local rumble = parseRumble(xml.getFloat(xmlFile, SETTING_KEY_RUMBLE))
+        if rumble ~= nil then
+            self.virtualGamepadRumble = rumble
+        end
+    end
     local loaded = nil
     if type(xml.getBool) == "function" then
         loaded = xml.getBool(xmlFile, SETTING_KEY_ENABLED)
@@ -520,6 +547,21 @@ function VRCompanion:consoleCommandSetVirtualGamepad(arg)
     return string.format("Virtual Gamepad set to: %s (Saved): %s", enabled and "on" or "off", self:getVirtualGamepadStatus())
 end
 
+function VRCompanion:consoleCommandSetVirtualGamepadRumble(arg)
+    if arg == nil or arg == "" then
+        return string.format("Virtual Gamepad rumble strength is %g. %s", self.virtualGamepadRumble, RUMBLE_USAGE)
+    end
+    local rumble = parseRumble(arg)
+    if rumble == nil then
+        return RUMBLE_USAGE
+    end
+    self.virtualGamepadRumble = rumble
+    self:updateVirtualGamepad(0)
+    self:saveConfiguration()
+    print(string.format("[FS25_VR] Virtual Gamepad rumble strength set to: %g", rumble))
+    return string.format("Virtual Gamepad rumble strength set to: %g (Saved)", rumble)
+end
+
 function VRCompanion:resetVirtualGamepad()
     local b = bridge()
     if b ~= nil and type(b.setVirtualGamepad) == "function" and state.sentEnabled ~= nil then
@@ -539,8 +581,10 @@ VRCompanion:registerSubsystem("virtualGamepad", {
         self.virtualGamepadEnabled = self.DEFAULT_VIRTUAL_GAMEPAD_ENABLED
         self.virtualGamepadDefaultsWritten = self.DEFAULT_VIRTUAL_GAMEPAD_DEFAULTS_WRITTEN
         self.virtualGamepadRecenterMigrated = self.DEFAULT_VIRTUAL_GAMEPAD_RECENTER_MIGRATED
+        self.virtualGamepadRumble = self.DEFAULT_VIRTUAL_GAMEPAD_RUMBLE
     end,
     consoleCommands = {
         { name = "vrVirtualGamepad", description = "Turn the Virtual Gamepad (the Motion Controllers as an Xbox pad bound in the Controls screen) on or off (saved): vrVirtualGamepad [on|off]", method = "consoleCommandSetVirtualGamepad" },
+        { name = "vrVirtualGamepadRumble", description = "How strongly the game's rumble plays on the Motion Controllers through the Virtual Gamepad, from 0.0 (off) to 1.0 (saved; 0.5 by default): vrVirtualGamepadRumble [0.0-1.0]", method = "consoleCommandSetVirtualGamepadRumble" },
     },
 })

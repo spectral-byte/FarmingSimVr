@@ -3,6 +3,7 @@
 #include "core/dll_lifecycle.h"
 #include "core/logger.h"
 #include "core/perf_trace.h"
+#include "core/vr_state.h"
 #include "fake_openxr_tracking.h"
 #include "luau/vr_bridge.h"
 #include "fake_openxr_events.h"
@@ -130,6 +131,10 @@ public:
         return XR_ERROR_FORM_FACTOR_UNAVAILABLE;
     }
 
+    uint32_t mockMaxSwapchainImageWidth = 4096;
+    uint32_t mockMaxSwapchainImageHeight = 4096;
+    uint32_t mockMaxLayerCount = 16;
+
     XrResult getD3D12RequirementsResult = XR_SUCCESS;
     D3D_FEATURE_LEVEL mockMinFeatureLevel = D3D_FEATURE_LEVEL_12_0;
 
@@ -143,9 +148,9 @@ public:
         if (properties) {
             strncpy_s(properties->systemName, mockSystemName.c_str(), XR_MAX_SYSTEM_NAME_SIZE - 1);
             properties->systemId = mockSystemId;
-            properties->graphicsProperties.maxSwapchainImageWidth = 4096;
-            properties->graphicsProperties.maxSwapchainImageHeight = 4096;
-            properties->graphicsProperties.maxLayerCount = 16;
+            properties->graphicsProperties.maxSwapchainImageWidth = mockMaxSwapchainImageWidth;
+            properties->graphicsProperties.maxSwapchainImageHeight = mockMaxSwapchainImageHeight;
+            properties->graphicsProperties.maxLayerCount = mockMaxLayerCount;
             properties->trackingProperties.orientationTracking = XR_TRUE;
             properties->trackingProperties.positionTracking = XR_TRUE;
         }
@@ -1609,6 +1614,71 @@ TEST(OpenXrManagerTest, SuppressesSwapchainAcquisitionWhenShouldRenderIsFalse) {
     EXPECT_EQ(mockDispatch->callOrderErrors, 0u);
 }
 
+TEST(OpenXrManagerTest, PublishesThePassThroughLifecycleWhenTheRuntimeIsUnavailable) {
+    auto mockDispatch = std::make_shared<MockOpenXrDispatch>();
+    mockDispatch->createInstanceResult = XR_ERROR_RUNTIME_UNAVAILABLE;
+
+    OpenXrManager manager(mockDispatch);
+    ASSERT_TRUE(manager.Initialize());
+
+    EXPECT_EQ(PublishedVrState().lifecycle, OpenXrState::PassThrough);
+}
+
+TEST(OpenXrManagerTest, PublishesTheActiveLifecycleOnceTheInstanceIsUp) {
+    auto mockDispatch = std::make_shared<MockOpenXrDispatch>();
+    mockDispatch->availableExtensions = { XR_KHR_D3D12_ENABLE_EXTENSION_NAME };
+
+    OpenXrManager manager(mockDispatch);
+    ASSERT_TRUE(manager.Initialize());
+
+    EXPECT_EQ(PublishedVrState().lifecycle, OpenXrState::Active);
+}
+
+TEST(OpenXrManagerTest, PublishesEverySessionStateChangeWithTheLifecycle) {
+    auto mockDispatch = std::make_shared<MockOpenXrDispatch>();
+    mockDispatch->availableExtensions = { XR_KHR_D3D12_ENABLE_EXTENSION_NAME };
+    mockDispatch->autoReadyOnCreateSession = false;
+    OpenXrManager manager(mockDispatch);
+    ASSERT_TRUE(manager.Initialize());
+    ASSERT_TRUE(manager.CreateSession());
+    EXPECT_EQ(PublishedVrState().sessionState, XR_SESSION_STATE_IDLE);
+
+    const XrSessionState states[] = { XR_SESSION_STATE_READY, XR_SESSION_STATE_SYNCHRONIZED, XR_SESSION_STATE_VISIBLE,
+                                      XR_SESSION_STATE_FOCUSED, XR_SESSION_STATE_VISIBLE, XR_SESSION_STATE_STOPPING };
+    for (XrSessionState state : states) {
+        mockDispatch->events.PushSessionState(state);
+        manager.PollEvents();
+        EXPECT_EQ(PublishedVrState().sessionState, state);
+        EXPECT_EQ(PublishedVrState().lifecycle, OpenXrState::Active);
+    }
+}
+
+TEST(OpenXrManagerTest, PublishesTheUninitializedLifecycleAndNoSessionAfterShutdown) {
+    auto mockDispatch = std::make_shared<MockOpenXrDispatch>();
+    mockDispatch->availableExtensions = { XR_KHR_D3D12_ENABLE_EXTENSION_NAME };
+    OpenXrManager manager(mockDispatch);
+    ASSERT_TRUE(manager.Initialize());
+    ASSERT_TRUE(manager.CreateSession());
+
+    manager.Shutdown();
+
+    EXPECT_EQ(PublishedVrState().lifecycle, OpenXrState::Uninitialized);
+    EXPECT_EQ(PublishedVrState().sessionState, XR_SESSION_STATE_UNKNOWN);
+}
+
+TEST(OpenXrManagerTest, PublishesPassThroughWithNoSessionWhenTheRuntimeRefusesTheSession) {
+    auto mockDispatch = std::make_shared<MockOpenXrDispatch>();
+    mockDispatch->availableExtensions = { XR_KHR_D3D12_ENABLE_EXTENSION_NAME };
+    mockDispatch->createSessionResult = XR_ERROR_RUNTIME_FAILURE;
+    OpenXrManager manager(mockDispatch);
+    ASSERT_TRUE(manager.Initialize());
+
+    EXPECT_FALSE(manager.CreateSession());
+
+    EXPECT_EQ(PublishedVrState().lifecycle, OpenXrState::PassThrough);
+    EXPECT_EQ(PublishedVrState().sessionState, XR_SESSION_STATE_UNKNOWN);
+}
+
 TEST(OpenXrManagerTest, CreateSessionDoesNotBeginUntilRuntimeReportsReady) {
     auto mockDispatch = std::make_shared<MockOpenXrDispatch>();
     mockDispatch->availableExtensions = { XR_KHR_D3D12_ENABLE_EXTENSION_NAME };
@@ -2900,6 +2970,93 @@ TEST(OpenXrManagerTest, TwoManagersInOneProcessEachLogTheirFirstIpdCalibration) 
     ASSERT_TRUE(second.Start());
     ASSERT_TRUE(second.manager.LocateActiveViews());
     EXPECT_EQ(capture.Count(calibrated), 2u);
+}
+
+namespace {
+struct MenuFrameRig {
+    IpdRig rig;
+    bool Ready() {
+        return rig.Start() && rig.manager.CreateEyeSwapchains(1920, 1080) && rig.manager.CreateCursorSwapchain();
+    }
+    bool SubmitFrame() {
+        rig.manager.SetMenuCursorState({ true, 0.25f, 0.75f, MenuCursorState::kDefaultCursorSize });
+        return rig.manager.CopyBackBufferToEye(0, nullptr) && rig.manager.SubmitMenuQuad();
+    }
+};
+}
+
+TEST(OpenXrManagerTest, RuntimeLimitedToOneLayerGetsTheMenuPanelWithoutTheCursorAndOneWarningPerSession) {
+    OpenXrLogCapture capture("fs25vr_openxr_layer_limit_log_test.log");
+    const std::string warning = "maxLayerCount 1";
+
+    MenuFrameRig menu;
+    menu.rig.dispatch->mockMaxLayerCount = 1;
+    ASSERT_TRUE(menu.Ready());
+    ASSERT_TRUE(menu.SubmitFrame());
+    EXPECT_EQ(menu.rig.dispatch->lastFrameEndInfo.layerCount, 1u);
+    ASSERT_EQ(menu.rig.dispatch->lastSubmittedQuadLayers.size(), 1u);
+    EXPECT_EQ(menu.rig.dispatch->lastSubmittedQuadLayers[0].subImage.swapchain, menu.rig.manager.GetEyeSwapchain(0).handle);
+    ASSERT_TRUE(menu.SubmitFrame());
+    EXPECT_EQ(menu.rig.dispatch->lastFrameEndInfo.layerCount, 1u);
+    EXPECT_EQ(capture.Count(warning), 1u);
+
+    menu.rig.manager.Shutdown();
+    ASSERT_TRUE(menu.Ready());
+    ASSERT_TRUE(menu.SubmitFrame());
+    EXPECT_EQ(capture.Count(warning), 2u);
+}
+
+TEST(OpenXrManagerTest, RuntimeWithTwoOrMoreLayersOrAnUnknownLimitStillGetsTheCursor) {
+    OpenXrLogCapture capture("fs25vr_openxr_layer_limit_ok_log_test.log");
+    for (uint32_t limit : { 2u, 16u, 0u }) {
+        MenuFrameRig menu;
+        menu.rig.dispatch->mockMaxLayerCount = limit;
+        ASSERT_TRUE(menu.Ready()) << limit;
+        ASSERT_TRUE(menu.SubmitFrame()) << limit;
+        EXPECT_EQ(menu.rig.dispatch->lastFrameEndInfo.layerCount, 2u) << limit;
+        EXPECT_EQ(menu.rig.dispatch->lastSubmittedQuadLayers.size(), 2u) << limit;
+    }
+    EXPECT_EQ(capture.Count("maxLayerCount"), 0u);
+}
+
+TEST(OpenXrManagerTest, BackBufferLargerThanTheRuntimesSwapchainLimitCreatesNoSwapchainWarnsOnceAndEntersPassThrough) {
+    OpenXrLogCapture capture("fs25vr_openxr_swapchain_limit_log_test.log");
+
+    IpdRig rig;
+    rig.dispatch->mockMaxSwapchainImageWidth = 3840;
+    rig.dispatch->mockMaxSwapchainImageHeight = 2160;
+    ASSERT_TRUE(rig.Start());
+    EXPECT_FALSE(rig.manager.CreateEyeSwapchains(5120, 1440));
+    EXPECT_EQ(rig.dispatch->createSwapchainCalls, 0u);
+    EXPECT_FALSE(rig.manager.HasEyeSwapchains());
+    EXPECT_TRUE(rig.manager.IsPassThrough());
+    EXPECT_FALSE(rig.manager.CreateEyeSwapchains(5120, 1440));
+    EXPECT_EQ(capture.Count("would be 5120x1440"), 1u);
+    EXPECT_EQ(capture.Count("allows at most 3840x2160"), 1u);
+    EXPECT_EQ(capture.Count("render resolution"), 1u);
+}
+
+TEST(OpenXrManagerTest, EitherSideOverTheRuntimesSwapchainLimitIsEnoughToRefuseTheSwapchain) {
+    IpdRig tooHigh;
+    tooHigh.dispatch->mockMaxSwapchainImageWidth = 4096;
+    tooHigh.dispatch->mockMaxSwapchainImageHeight = 1080;
+    ASSERT_TRUE(tooHigh.Start());
+    EXPECT_FALSE(tooHigh.manager.CreateEyeSwapchains(1920, 1081));
+    EXPECT_EQ(tooHigh.dispatch->createSwapchainCalls, 0u);
+    EXPECT_TRUE(tooHigh.manager.IsPassThrough());
+}
+
+TEST(OpenXrManagerTest, BackBufferWithinOrAtTheRuntimesSwapchainLimitOrAnUnknownLimitCreatesTheSwapchains) {
+    struct Case { uint32_t maxWidth; uint32_t maxHeight; };
+    for (const Case& c : { Case{ 1920, 1080 }, Case{ 0, 0 }, Case{ 0, 1080 }, Case{ 1920, 0 } }) {
+        IpdRig rig;
+        rig.dispatch->mockMaxSwapchainImageWidth = c.maxWidth;
+        rig.dispatch->mockMaxSwapchainImageHeight = c.maxHeight;
+        ASSERT_TRUE(rig.Start());
+        EXPECT_TRUE(rig.manager.CreateEyeSwapchains(1920, 1080)) << c.maxWidth << "x" << c.maxHeight;
+        EXPECT_EQ(rig.dispatch->createSwapchainCalls, 2u);
+        EXPECT_FALSE(rig.manager.IsPassThrough());
+    }
 }
 
 TEST(OpenXrManagerTest, PairWithoutAnEyeProjectionIsNotSubmittedAndTheLogSaysSoOncePerSession) {

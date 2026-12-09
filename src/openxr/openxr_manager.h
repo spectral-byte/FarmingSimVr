@@ -8,6 +8,7 @@
 #include "openxr_types.h"
 #include "core/math_utils.h"
 #include "core/raii_utils.h"
+#include "core/vr_state.h"
 #include <atomic>
 #include <cmath>
 #include <functional>
@@ -19,12 +20,6 @@
 #include <vector>
 
 namespace fs25vr {
-
-enum class OpenXrState {
-    Uninitialized,
-    PassThrough,
-    Active
-};
 
 struct OpenXrRuntimeInfo {
     std::string runtimeName;
@@ -263,6 +258,7 @@ private:
     float m_ipd = 0.064f;
     float m_lastLoggedIpd = 0.0f;
     bool m_loggedEyeCopySizeMismatch = false;
+    bool m_loggedLayerLimit = false;
     bool m_loggedMissingEyeProjection = false;
     uint32_t m_headPoseLocateFailures = 0;
     uint64_t m_submittedFramePairCount = 0;
@@ -323,6 +319,8 @@ private:
 
     std::vector<XrViewConfigurationView> m_viewConfigViews;
 
+    void SetState(OpenXrState state);
+    void SetSessionState(XrSessionState state);
     void HandleSessionStateChanged(XrSessionState state);
     void BeginRunningSession();
     void EndRunningSession();

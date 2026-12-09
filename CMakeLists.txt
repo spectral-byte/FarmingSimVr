@@ -67,6 +67,8 @@ set(CORE_SOURCES
     src/core/logger.h
     src/core/crash_reporter.cpp
     src/core/crash_reporter.h
+    src/core/vr_state.cpp
+    src/core/vr_state.h
     src/core/thread_trace.cpp
     src/core/thread_trace.h
     src/core/perf_trace.cpp

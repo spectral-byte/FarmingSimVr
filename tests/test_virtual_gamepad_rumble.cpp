@@ -236,6 +236,121 @@ TEST_F(VirtualGamepadRumbleTest, VibrationWithoutTheVirtualGamepadReachesNoHand)
     EXPECT_TRUE(headset.HapticPulses().empty()) << "the game has not asked for any rumble from the new pad";
 }
 
+TEST_F(VirtualGamepadRumbleTest, TheRumbleStrengthSetThroughVRBridgeScalesEveryPulseAndAFreshBridgePlaysHalf) {
+    TurnPadOn();
+    ASSERT_EQ(GameRumbles(kFull, 0), static_cast<DWORD>(ERROR_SUCCESS));
+    NextFrame(&headset);
+    ASSERT_FALSE(PulsesTo(kLeft).empty());
+    EXPECT_NEAR(PulsesTo(kLeft).back().amplitude, 0.5f, 0.001f) << "nothing sent: today's fixed scale";
+
+    EvalLua(L, "VRBridge.setVirtualGamepadOptions(1.0)");
+    NextFrame(&headset);
+    EXPECT_NEAR(PulsesTo(kLeft).back().amplitude, 1.0f, 0.001f);
+
+    EvalLua(L, "VRBridge.setVirtualGamepadOptions(0.25)");
+    NextFrame(&headset);
+    EXPECT_NEAR(PulsesTo(kLeft).back().amplitude, 0.25f, 0.001f);
+}
+
+TEST_F(VirtualGamepadRumbleTest, ARumbleStrengthOutsideZeroToOneIsClampedAndNoNumberLeavesTheDefault) {
+    TurnPadOn();
+    ASSERT_EQ(GameRumbles(kFull, 0), static_cast<DWORD>(ERROR_SUCCESS));
+
+    EvalLua(L, "VRBridge.setVirtualGamepadOptions(7)");
+    NextFrame(&headset);
+    EXPECT_NEAR(PulsesTo(kLeft).back().amplitude, 1.0f, 0.001f);
+
+    EvalLua(L, "VRBridge.setVirtualGamepadOptions(0.8)");
+    NextFrame(&headset);
+    EvalLua(L, "VRBridge.setVirtualGamepadOptions(nil)");
+    NextFrame(&headset);
+    EXPECT_NEAR(PulsesTo(kLeft).back().amplitude, 0.5f, 0.001f);
+
+    EvalLua(L, "VRBridge.setVirtualGamepadOptions(0.8)");
+    EvalLua(L, "VRBridge.setVirtualGamepadOptions(0/0)");
+    NextFrame(&headset);
+    EXPECT_NEAR(PulsesTo(kLeft).back().amplitude, 0.5f, 0.001f);
+
+    EvalLua(L, "VRBridge.setVirtualGamepadOptions(-3)");
+    headset.runtime->controllers.hapticPulses.clear();
+    NextFrame(&headset);
+    EXPECT_TRUE(headset.HapticPulses().empty());
+}
+
+TEST_F(VirtualGamepadRumbleTest, AtZeroTheGamesRumblePlaysNoPulseAndTheCompanionModsOwnPulsesStillPlay) {
+    TurnPadOn();
+    EvalLua(L, "VRBridge.setVirtualGamepadOptions(0)");
+    ASSERT_EQ(GameRumbles(kFull, kFull), static_cast<DWORD>(ERROR_SUCCESS));
+    headset.runtime->controllers.hapticPulses.clear();
+    for (int i = 0; i < 4; ++i) Frame();
+    EXPECT_TRUE(headset.HapticPulses().empty());
+
+    EvalLua(L, "VRBridge.pulseHaptic(1, 25, 0.25)");
+    ASSERT_FALSE(PulsesTo(kRight).empty()) << "a Companion Mod pulse is not scaled by the setting";
+    EXPECT_NEAR(PulsesTo(kRight).back().amplitude, 0.25f, 0.001f);
+
+    EvalLua(L, "VRBridge.setVirtualGamepadOptions(0.5)");
+    for (int i = 0; i < 6; ++i) Frame();
+    EXPECT_NEAR(PulsesTo(kLeft).back().amplitude, 0.5f, 0.001f) << "turned up again, the rumble plays again";
+}
+
+TEST_F(VirtualGamepadRumbleTest, TheRumbleCommandWithoutAnArgumentPrintsTheValueAndChangesNothing) {
+    const std::string fresh = EvalLua(L, "runCommand('vrVirtualGamepadRumble')");
+    EXPECT_NE(fresh.find("Virtual Gamepad rumble strength is 0.5"), std::string::npos) << fresh;
+    EXPECT_NE(fresh.find("Usage: vrVirtualGamepadRumble [0.0-1.0] (saved, 0.5 by default)"), std::string::npos) << fresh;
+
+    EvalLua(L, "runCommand('vrVirtualGamepadRumble', '0.2')");
+    EXPECT_NE(EvalLua(L, "runCommand('vrVirtualGamepadRumble')").find("is 0.2"), std::string::npos);
+    EXPECT_EQ(EvalLua(L, "tostring(savedXml['vrSettings.virtualGamepadRumble'])"), "0.2");
+}
+
+TEST_F(VirtualGamepadRumbleTest, TheRumbleCommandAppliesTheStrengthAtOnceAndAFreshProfilePlaysHalf) {
+    TurnPadOn();
+    ASSERT_EQ(GameRumbles(kFull, 0), static_cast<DWORD>(ERROR_SUCCESS));
+    Frame();
+    EXPECT_NEAR(PulsesTo(kLeft).back().amplitude, 0.5f, 0.001f) << "a fresh profile plays today's strength";
+
+    const std::string reply = EvalLua(L, "runCommand('vrVirtualGamepadRumble', '0.8')");
+    EXPECT_NE(reply.find("Virtual Gamepad rumble strength set to: 0.8 (Saved)"), std::string::npos) << reply;
+    NextFrame(&headset);
+    EXPECT_NEAR(PulsesTo(kLeft).back().amplitude, 0.8f, 0.001f) << "the next frame plays it";
+
+    EvalLua(L, "runCommand('vrVirtualGamepadRumble', '0')");
+    headset.runtime->controllers.hapticPulses.clear();
+    NextFrame(&headset);
+    NextFrame(&headset);
+    EXPECT_TRUE(headset.HapticPulses().empty());
+}
+
+TEST_F(VirtualGamepadRumbleTest, TheRumbleCommandClampsToZeroToOneAndRefusesWhatIsNotANumber) {
+    EvalLua(L, "runCommand('vrVirtualGamepadRumble', '7')");
+    EXPECT_EQ(EvalLua(L, "tostring(savedXml['vrSettings.virtualGamepadRumble'])"), "1");
+    EvalLua(L, "runCommand('vrVirtualGamepadRumble', '-2')");
+    EXPECT_EQ(EvalLua(L, "tostring(savedXml['vrSettings.virtualGamepadRumble'])"), "0");
+
+    EvalLua(L, "runCommand('vrVirtualGamepadRumble', '0.4')");
+    for (const char* bad : { "loud", "nan", "inf", "0.4x", "on" }) {
+        const std::string reply = EvalLua(L, std::string("runCommand('vrVirtualGamepadRumble', '") + bad + "')");
+        EXPECT_NE(reply.find("Usage: vrVirtualGamepadRumble [0.0-1.0]"), std::string::npos) << bad << ": " << reply;
+        EXPECT_EQ(EvalLua(L, "tostring(savedXml['vrSettings.virtualGamepadRumble'])"), "0.4") << bad;
+    }
+}
+
+TEST_F(VirtualGamepadRumbleTest, TheSavedStrengthSurvivesARestartAndReachesTheInjectorOnTheNextMap) {
+    EvalLua(L, "runCommand('vrVirtualGamepadRumble', '0.2')");
+    ASSERT_EQ(RunLuauChunk(L, "VRCompanion:deleteMap(); VRCompanion = nil; VRBridge.setVirtualGamepadOptions()", "=endSession"), 0);
+    ASSERT_EQ(RunLuauChunk(L, kConsoleStubs, "=consoleStubs"), 0);
+    ASSERT_EQ(LoadCompanionModChecked(L), 0);
+    EXPECT_NE(EvalLua(L, "VRCompanion.virtualGamepadRumble"), "0.2") << "a fresh Companion Mod starts from the default";
+    ASSERT_EQ(RunLuauChunk(L, "VRCompanion:loadMap('again')", "=loadMap"), 0);
+
+    TurnPadOn();
+    ASSERT_EQ(GameRumbles(kFull, 0), static_cast<DWORD>(ERROR_SUCCESS));
+    Frame();
+    Frame();
+    EXPECT_NEAR(PulsesTo(kLeft).back().amplitude, 0.2f, 0.001f);
+}
+
 TEST_F(VirtualGamepadRumbleTest, VibrationSetForAnotherSlotReachesNoHandAndGoesToTheRealDevices) {
     TurnPadOn();
     EXPECT_EQ(GameRumbles(kFull, kFull, 0), static_cast<DWORD>(ERROR_DEVICE_NOT_CONNECTED))
