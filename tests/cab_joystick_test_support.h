@@ -7,7 +7,9 @@
 namespace cab_joystick_test {
 
 using fs25vr::FakeTrackedHeadset;
+using wheel_grab_test::Contains;
 using wheel_grab_test::CountLogLines;
+using wheel_grab_test::Distance;
 using wheel_grab_test::Grip;
 using wheel_grab_test::HandAt;
 using wheel_grab_test::HandAtWorld;
@@ -16,26 +18,13 @@ using wheel_grab_test::kPi;
 using wheel_grab_test::kRight;
 using wheel_grab_test::Number;
 using wheel_grab_test::Point;
+using wheel_grab_test::PulsesTo;
 
 constexpr double kStickReach = 0.12;
 
 constexpr int kArm = 1;
 constexpr int kBucket = 2;
 constexpr int kTool = 2;
-
-inline bool Contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
-
-inline double Distance(const Point& a, const Point& b) {
-    return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
-}
-
-inline size_t PulsesTo(const FakeTrackedHeadset& headset, int hand) {
-    size_t count = 0;
-    for (const auto& pulse : headset.HapticPulses()) {
-        if (pulse.hand == hand) ++count;
-    }
-    return count;
-}
 
 inline void FreshState(lua_State*& L) {
     s_capturedLogs.clear();

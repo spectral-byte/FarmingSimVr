@@ -16,13 +16,6 @@ namespace aim {
 
 constexpr float kReachBehind = 0.6f;
 
-#define OBJECT_GRAB_START() \
-    FakeTrackedHeadset headset; \
-    headset.SetHeadPose(HandAt(0.0f, 0.0f, 0.0f)); \
-    fs25vr::VRBridge bridge(headset.manager, nullptr); \
-    ASSERT_NO_FATAL_FAILURE(StartObjectGrabMod(L, bridge, StartOptions())); \
-    SetGameTime(10000)
-
 TEST_F(CompanionModTest, WithEmptyHandsAndThePointerHandInUseTheTargeterCastsThePointerRaysRay) {
     OBJECT_GRAB_START();
     FRAMES(2);
@@ -319,7 +312,6 @@ TEST_F(CompanionModTest, AWallBehindTheFingertipDoesNotOccludeAnObjectInFrontOfI
 }
 
 }
-#undef OBJECT_GRAB_START
 
 namespace feedback {
 
@@ -346,13 +338,6 @@ float StrongestTo(const FakeTrackedHeadset& headset, int hand) {
     }
     return strongest;
 }
-
-#define OBJECT_GRAB_START() \
-    FakeTrackedHeadset headset; \
-    headset.SetHeadPose(HandAt(0.0f, 0.0f, 0.0f)); \
-    fs25vr::VRBridge bridge(headset.manager, nullptr); \
-    ASSERT_NO_FATAL_FAILURE(StartObjectGrabMod(L, bridge, StartOptions())); \
-    SetGameTime(10000)
 
 TEST_F(CompanionModTest, ThePointerRayShowsOnAnObjectTheGameCanPickUpWhereTheTargeterHitIt) {
     OBJECT_GRAB_START();
@@ -558,7 +543,6 @@ TEST_F(VirtualGamepadObjectGrabTest, WhenAClickPointSuppressesObjectGrabMovingBa
 }
 
 }
-#undef OBJECT_GRAB_START
 
 namespace grip {
 

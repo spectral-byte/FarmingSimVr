@@ -184,7 +184,7 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
 - **`S.install`, `S.setActionEventText`**: g_inputBinding:setActionEventText: raises for an event that is not registered
 - **`_G.raycastClosest`, `if S.castSeesLooseObjects and StubHandTool and StubHandTool.castAtLooseObject...`**: the loose objects of the hands stubs are rigid bodies too, and the engine's cast reports them (a pallet in front of a door hides the door from it) unless a test turns that off to leave the choice to the nearer-wins rule alone
 - **`S.door`, `if options.noSaveId then object.saveId = nil end`**: a building's door has none, only the nodes of its i3d
-- **`_G.animatedCasts`**: The raycastClosest calls the Animated Objects support itself made (those of the Pointer Ray's length plus Object Grab's reach behind the fingertip), out of StubAnimatedObject.casts, for the tests that ask what it cast and with which mask. It was a chunk of its own once (animated_object_helpers.luau).
+- **`_G.animatedCasts`**: The raycastClosest calls the Animated Objects support itself made (those of the Pointer Ray's length plus Object Grab's reach behind the fingertip), out of StubAnimatedObject.casts, for the tests that ask what it cast and with which mask.
 
 ### `tests/stubs/console.luau`
 

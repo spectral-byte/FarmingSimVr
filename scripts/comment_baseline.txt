@@ -76,10 +76,6 @@
 6 tests/test_fidelityfx_interceptor.cpp
 14 tests/test_fov_coverage.cpp
 4 tests/test_fov_overscan.cpp
-3 tests/test_hand_tools.cpp
-4 tests/test_hand_tools_fishing_rod.cpp
-16 tests/test_hand_tools_flashlight_chainsaw.cpp
-2 tests/test_hand_tools_spray_can_horse_brush.cpp
 5 tests/test_haptics.cpp
 2 tests/test_head_rotation.luau
 3 tests/test_hud_convergence.luau

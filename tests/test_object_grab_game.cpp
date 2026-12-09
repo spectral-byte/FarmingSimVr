@@ -789,13 +789,6 @@ TEST_F(VirtualGamepadObjectGrabOffHandTest, AWallBehindTheOffHandsFingertipDoesN
 
 namespace wraps {
 
-#define OBJECT_GRAB_START_WITH(startOptions, handsVariant) \
-    FakeTrackedHeadset headset; \
-    headset.SetHeadPose(HandAt(0.0f, 0.0f, 0.0f)); \
-    fs25vr::VRBridge bridge(headset.manager, nullptr); \
-    ASSERT_NO_FATAL_FAILURE(StartObjectGrabMod(L, bridge, (startOptions), (handsVariant))); \
-    SetGameTime(10000)
-
 TEST_F(CompanionModTest, AHandsToolFunctionThatIsMissingOrReshapedTurnsObjectGrabOffWithOneWarningAndTheGamesDrawComesBack) {
     for (const char* variant : { "drawMissing", "drawReshaped", "canPickUpReshaped" }) {
         SCOPED_TRACE(variant);
@@ -917,6 +910,5 @@ TEST_F(CompanionModTest, VrObjectGrabIsSavedAcrossSessions) {
 }
 
 }
-#undef OBJECT_GRAB_START_WITH
 
 }

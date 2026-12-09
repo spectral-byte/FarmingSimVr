@@ -1120,18 +1120,6 @@ Point HandDrawnAt(lua_State* L, const char* which) {
              Number(L, "select(3, handPosition(" + name + "))") };
 }
 
-double Distance(const Point& a, const Point& b) {
-    return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
-}
-
-size_t PulsesTo(const FakeTrackedHeadset& headset, int hand) {
-    size_t count = 0;
-    for (const auto& pulse : headset.HapticPulses()) {
-        if (pulse.hand == hand) ++count;
-    }
-    return count;
-}
-
 TEST_F(CompanionModTest, AHoldingVirtualHandStaysOnTheRimWhereItGrabbedAndFollowsTheSteeringWheelNotTheHand) {
     FakeTrackedHeadset headset;
     fs25vr::VRBridge bridge(headset.manager, nullptr);

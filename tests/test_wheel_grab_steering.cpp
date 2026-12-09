@@ -1079,8 +1079,6 @@ std::string GainCommand(lua_State* L, const std::string& argument) {
     return EvalLua(L, call);
 }
 
-bool Contains(const std::string& text, const char* part) { return text.find(part) != std::string::npos; }
-
 void StartInANewSession(lua_State*& L, fs25vr::VRBridge& bridge, const std::string& savedValue) {
     lua_close(L);
     L = luaL_newstate();
@@ -1211,10 +1209,6 @@ void StartMod(lua_State* L, fs25vr::VRBridge& bridge, const std::string& gain, c
 Point HandDrawnAt(lua_State* L) {
     return { Number(L, "select(1, handPosition('right'))"), Number(L, "select(2, handPosition('right'))"),
              Number(L, "select(3, handPosition('right'))") };
-}
-
-double Distance(const Point& a, const Point& b) {
-    return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
 }
 
 bool Holding(lua_State* L) { return EvalLua(L, "tostring(VRCompanion:isHandHoldingSteeringWheel(1))") == "true"; }

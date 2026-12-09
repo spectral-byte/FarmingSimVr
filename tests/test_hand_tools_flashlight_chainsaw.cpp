@@ -36,10 +36,25 @@ constexpr const char* kFlashlightHelpers = R"luau(
     function _G.rayText(r) return r[1] and string.format("(%.3f %.3f %.3f) -> (%.3f %.3f %.3f)", table.unpack(r)) or "none" end
 )luau";
 
-class VirtualGamepadHandToolsFlashlightTest : public CompanionModTest {
+class HandToolsRigTest : public CompanionModTest {
 protected:
     FakeTrackedHeadset headset;
     fs25vr::VRBridge bridge{ headset.manager, nullptr };
+
+    XINPUT_GAMEPAD Pad() {
+        XINPUT_STATE state{};
+        EXPECT_EQ(bridge.GetVirtualGamepad().GetState(3, &state), static_cast<DWORD>(ERROR_SUCCESS));
+        return state.Gamepad;
+    }
+
+    void AimHand(uint32_t hand, float x, float y, float z, float pitch, float yaw) {
+        headset.SetHandPose(hand, HandAt(x, y, z, pitch, yaw));
+        headset.SetHandGripPose(hand, HandAt(x, y, z, pitch, yaw));
+    }
+};
+
+class VirtualGamepadHandToolsFlashlightTest : public HandToolsRigTest {
+protected:
     std::string gameStubs;
 
     void Start(const char* variant = "ok") {
@@ -61,12 +76,6 @@ protected:
         ASSERT_EQ(EvalLua(L, "isInTheHand(flashlight, 'right')"), "true") << EvalLua(L, "VRCompanion:getHandToolsDiagnostics()");
     }
 
-    XINPUT_GAMEPAD Pad() {
-        XINPUT_STATE state{};
-        EXPECT_EQ(bridge.GetVirtualGamepad().GetState(3, &state), static_cast<DWORD>(ERROR_SUCCESS));
-        return state.Gamepad;
-    }
-
     int Switches() { return static_cast<int>(Number(L, "#StubHandTool.flashlightCalls")); }
     bool On() { return EvalLua(L, "flashlight.spec_flashlight.isActive") == "true"; }
     bool PlayerThinksItIsOn() { return EvalLua(L, "foot.player.isFlashlightActive") == "true"; }
@@ -75,11 +84,6 @@ protected:
     bool BeamFromTheLens() { return EvalLua(L, "sameRay(beam(), lens())") == "true"; }
     bool BeamFromTheCamera() { return EvalLua(L, "sameRay(beam(), headRay())") == "true"; }
     std::string BeamAndLens() { return "the beam is " + EvalLua(L, "rayText(beam())") + ", the lens is " + EvalLua(L, "rayText(lens())"); }
-
-    void AimHand(uint32_t hand, float x, float y, float z, float pitch, float yaw) {
-        headset.SetHandPose(hand, HandAt(x, y, z, pitch, yaw));
-        headset.SetHandGripPose(hand, HandAt(x, y, z, pitch, yaw));
-    }
 
     void ExpectTheGameHasItsWayWhen(const char* variant) {
         ASSERT_NO_FATAL_FAILURE(Start(variant));
@@ -585,17 +589,12 @@ constexpr const char* kChainsawHelpers = R"luau(
     end
 )luau";
 
-// With the controller upright the fingers of the grip frame, and the bar along them, point down; pitched a quarter turn the bar
-// points along the ground. A little less than that leaves it slightly off level.
 constexpr float kBarForward = 1.4f;
 
 constexpr const char* kGameMinimum = "HandToolChainsaw.MINIMUM_CUT_DISTANCE = 0.7";
 
-// How far along the bar (horizontally, from its base) the surface of the trunk the tests plant for it is: mid-bar.
 constexpr double kBarTreeDistance = 0.2;
 
-// Where the tests hold the Tool Hand, and the way its bar then points (kBarForward, kBarYaw). Backing the hand away along the
-// bar's heading is a step of (kBackX, kBackZ) a metre on the ground.
 constexpr float kHandX = 0.25f;
 constexpr float kHandY = -0.35f;
 constexpr float kHandZ = -0.30f;
@@ -603,10 +602,8 @@ constexpr float kBarYaw = 0.9f;
 constexpr float kBackX = 0.7833269f;
 constexpr float kBackZ = 0.62161f;
 
-class VirtualGamepadHandToolsChainsawTest : public CompanionModTest {
+class VirtualGamepadHandToolsChainsawTest : public HandToolsRigTest {
 protected:
-    FakeTrackedHeadset headset;
-    fs25vr::VRBridge bridge{ headset.manager, nullptr };
     bool settingsFile = false;
 
     void Start(const char* variant = "ok") {
@@ -618,11 +615,6 @@ protected:
         ASSERT_EQ(RunLuauChunk(L, kChainsawHelpers, "=chainsawHelpers"), 0);
         ASSERT_EQ(RunLuauChunk(L, "runCommand('vrVirtualGamepad', 'on')", "=padOn"), 0);
         SetGameTime(10000);
-    }
-
-    void AimHand(uint32_t hand, float x, float y, float z, float pitch, float yaw) {
-        headset.SetHandPose(hand, HandAt(x, y, z, pitch, yaw));
-        headset.SetHandGripPose(hand, HandAt(x, y, z, pitch, yaw));
     }
 
     void StartWithChainsawInTheRightHand(const char* gameLua = kGameMinimum, const char* variant = "ok") {
@@ -667,12 +659,6 @@ protected:
         ASSERT_NO_FATAL_FAILURE(StartWithChainsawInTheRightHand());
         ASSERT_NO_FATAL_FAILURE(PlantTreesAtTheBarAndInFrontOfTheHead());
         FRAMES(2);
-    }
-
-    XINPUT_GAMEPAD Pad() {
-        XINPUT_STATE state{};
-        EXPECT_EQ(bridge.GetVirtualGamepad().GetState(3, &state), static_cast<DWORD>(ERROR_SUCCESS));
-        return state.Gamepad;
     }
 
     std::string Dump(const char* expression) { return EvalLua(L, expression); }
@@ -761,8 +747,6 @@ TEST_F(VirtualGamepadHandToolsChainsawTest, ATrunkAcrossTheBarNearItsBaseMidBarO
     }
 }
 
-// With `vrChainsawReach 0.15` (ADR-0029, amended) the bar is 0.4 m long and the saw finds a trunk up to 0.15 m past its tip: 0.55 m
-// along the bar from its base.
 TEST_F(VirtualGamepadHandToolsChainsawTest, WithALimitedReachATrunkJustInsideTheMarginPastTheTipIsFoundAndShowsTheRingAndOneBeyondItIsNot) {
     StartWithChainsawInTheRightHand();
     ASSERT_NO_FATAL_FAILURE(LimitTheReach());
@@ -859,7 +843,6 @@ TEST_F(VirtualGamepadHandToolsChainsawTest, ATrunkNearerToTheLookRaysStartThanTh
     StartWithChainsawInTheRightHand("HandToolChainsaw.MINIMUM_CUT_DISTANCE = 0.8");
     ASSERT_EQ(RunLuauChunk(L, "runCommand('vrHandTools', 'off')", "=off"), 0);
 
-    // The trunk is 0.6 m along the head's ray, nearer than the minimum: the targeter misses it.
     ASSERT_EQ(RunLuauChunk(L, "_G.nearTree = StubHandTool.treeAcross(headRay(), 0.6, 0.15)", "=plantNear"), 0);
     FRAMES(2);
     EXPECT_TRUE(True("saw.spec_chainsaw.targetedTree == nil")) << "nothing found nearer than the minimum";
@@ -1409,9 +1392,6 @@ TEST_F(VirtualGamepadHandToolsChainsawTest, TheDiagnosticsSayWhenTheGamesMinimum
     EXPECT_NE(diagnostics.find("reach past the tip: not applied"), std::string::npos) << diagnostics;
 }
 
-// ---- vrChainsawReach: how far past the tip the chainsaw finds a trunk (ADR-0029, amended) ------------------------------
-// The bar is 0.4 m long. A trunk 1 m past its tip is 1.4 m along the bar from its base; the stub targeter's own reach is 3 m from
-// the ray's start, which is the game's minimum (0.7 m) behind the base.
 
 class VirtualGamepadHandToolsChainsawReachSettingTest : public VirtualGamepadHandToolsChainsawTest {
 protected:
@@ -1621,12 +1601,12 @@ TEST_F(VirtualGamepadHandToolsChainsawReachSettingTest, ByDefaultACutRunsWithThe
     ASSERT_LT(Number(L, "distanceOfTheGamesLookRayFromTheCut()"), 1.5) << "which the game's own check still lets run";
     EXPECT_EQ(State(), "cutting");
 
-    PullTheHandBack(0.9f);  // 1.2 m from the base: still within the game's 1.5 m
+    PullTheHandBack(0.9f);
     FRAMES(3);
     ASSERT_LT(Number(L, "cutDistanceFromTheBarsBase()"), 1.5);
     EXPECT_EQ(State(), "cutting") << "the game measures from the bar's base, as before the ray was moved back";
 
-    PullTheHandBack(1.4f);  // 1.7 m from the base
+    PullTheHandBack(1.4f);
     FRAMES(3);
     ASSERT_GE(Number(L, "cutDistanceFromTheBarsBase()"), 1.5);
     ASSERT_GE(Number(L, "distanceOfTheGamesLookRayFromTheCut()"), 1.5);
@@ -1773,10 +1753,8 @@ inline fs25vr::HeadPose RolledPose(float x, float y, float z, float pitch, float
     return pose;
 }
 
-class VirtualGamepadHandToolsWristRollTest : public CompanionModTest {
+class VirtualGamepadHandToolsWristRollTest : public HandToolsRigTest {
 protected:
-    FakeTrackedHeadset headset;
-    fs25vr::VRBridge bridge{ headset.manager, nullptr };
 
     void Start(const char* variant = "ok") {
         headset.SetHeadPose(HandAt(0.0f, 0.0f, 0.0f));
@@ -1953,9 +1931,6 @@ TEST_F(VirtualGamepadHandToolsWristRollTest, AnInputTheRollActionGaveByAnotherRo
 
 class VirtualGamepadHandToolsWristRollAsInTheGameTest : public VirtualGamepadHandToolsWristRollTest {
 protected:
-    // The wrist is rolled and the chainsaw is not in the tracked Tool Hand: the wrist changes nothing and the roll action rolls
-    // the plane, as in the game.
-    // (`moveWrist` is false for a controller that has been set down or lost: moving it would put it back in use or track it again.)
     void ExpectTheRollActionWorks(const char* why, bool moveWrist = true) {
         SCOPED_TRACE(why);
         FRAMES(2);

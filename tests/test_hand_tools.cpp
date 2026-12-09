@@ -1413,7 +1413,6 @@ TEST_F(VirtualGamepadHandToolsOffsetTuningTest, TurnRollsTheToolInTheHandAboutTh
     EXPECT_NEAR(after[0], before[0], 1e-4) << "the root stays where it was in the hand";
     EXPECT_NEAR(after[1], before[1], 1e-4);
     EXPECT_NEAR(after[2], before[2], 1e-4);
-    // A quarter turn about the hand's X axis takes the fingertip direction (-Y) onto -Z (toward the thumb) or +Z.
     EXPECT_NEAR(after[4] - after[1], 0.0, 1e-3);
     EXPECT_NEAR(std::abs(after[5] - after[2]), 1.0, 1e-3);
     EXPECT_NEAR(after[3] - after[0], 0.0, 1e-3);
@@ -2036,7 +2035,6 @@ TEST_F(VirtualGamepadHandToolsDescribeUnsupportedTest, AClassWithManyFunctionsIs
 }
 
 TEST_F(VirtualGamepadHandToolsDescribeUnsupportedTest, ATreeWithManyNodesIsCutAndTheLeftOutCountIsLogged) {
-    // Within three levels the tool has FirstPerson, Rod, Guide, Tip and 100 more children of the root: 104 nodes.
     ASSERT_NO_FATAL_FAILURE(StartHolding("{ extraNodes = 100 }"));
 
     RunCommand();
@@ -2203,7 +2201,6 @@ constexpr const char* kHapticsHelpers = R"luau(
     end
 )luau";
 
-// A hand held so that the grip frame's fingers (and the bar along them) point level, the way a chainsaw is held.
 constexpr float kBarForward = 1.4f;
 
 class VirtualGamepadHandToolsHapticsTest : public CompanionModTest {

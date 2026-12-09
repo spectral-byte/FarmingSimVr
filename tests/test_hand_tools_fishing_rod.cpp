@@ -835,8 +835,6 @@ protected:
         ASSERT_EQ(EvalLua(L, std::string("VRCompanion:isHandHoldingHandTool(") + std::to_string(hand) + ")"), "true") << Dump();
     }
 
-    // A full cast thrown with the Tool Hand's trigger (held to charge, let go to throw): the rod waits for a bite with about 22 m
-    // of line out, which a held reel takes about two seconds to bring in.
     void Cast(uint32_t hand) {
         headset.SetHandInputs(hand, Trigger(1.0f));
         FRAMES(90);
@@ -1367,7 +1365,6 @@ TEST_F(VirtualGamepadHandToolsFishingRodDiagnosticsTest, TheBobberIsLoggedWhereI
     FRAMES(1);
     ASSERT_EQ(EvalLua(L, "StubHandTool.rodState(rod)"), "waiting");
 
-    // The flight: 0.3 m a frame (18 m/s), down to the water at (6.5, -0.5, -10).
     auto bobberAt = [&](double x, double y, double z) {
         ASSERT_EQ(RunLuauChunk(L, "setTranslation(StubHandTool.rodSpec(rod).bobber, " + std::to_string(x) + ", " + std::to_string(y) + ", " +
                                       std::to_string(z) + ")", "=bobberAt"), 0);
@@ -1384,7 +1381,6 @@ TEST_F(VirtualGamepadHandToolsFishingRodDiagnosticsTest, TheBobberIsLoggedWhereI
     }
     FRAMES(2);
 
-    // The drift: 1 cm a frame (0.6 m/s), a metre in all.
     for (int step = 1; step <= 100; ++step) {
         bobberAt(6.5 + 0.01 * step, -0.5, -10.0);
         FRAMES(1);

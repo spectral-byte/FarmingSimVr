@@ -34,12 +34,50 @@ constexpr const char* kSprayCanHelpers = R"luau(
 constexpr float kAimPitch = 1.4f;
 constexpr float kAimYaw = 1.2f;
 
-class VirtualGamepadHandToolsSprayCanTest : public CompanionModTest {
+class HandToolsHeadsetTest : public CompanionModTest {
 protected:
     FakeTrackedHeadset headset;
     fs25vr::VRBridge bridge{ headset.manager, nullptr };
     std::string stubs;
 
+    std::string Dump() { return EvalLua(L, "VRCompanion:getHandToolsDiagnostics()"); }
+};
+
+class HandToolsPulseTest : public HandToolsHeadsetTest {
+protected:
+    size_t PulsesTo(int hand) const {
+        size_t count = 0;
+        for (const auto& pulse : headset.HapticPulses()) {
+            if (pulse.hand == hand) ++count;
+        }
+        return count;
+    }
+    float StrongestTo(int hand) const {
+        float strongest = 0.0f;
+        for (const auto& pulse : headset.HapticPulses()) {
+            if (pulse.hand == hand) strongest = std::max(strongest, pulse.amplitude);
+        }
+        return strongest;
+    }
+    void ForgetPulses() { headset.runtime->controllers.hapticPulses.clear(); }
+
+    int LongestSilenceTo(int hand, int frames) {
+        int longest = 0, current = 0;
+        for (int i = 0; i < frames; ++i) {
+            const size_t before = PulsesTo(hand);
+            FRAMES(1);
+            if (PulsesTo(hand) > before) {
+                current = 0;
+            } else {
+                longest = std::max(longest, ++current);
+            }
+        }
+        return longest;
+    }
+};
+
+class VirtualGamepadHandToolsSprayCanTest : public HandToolsHeadsetTest {
+protected:
     void Start() {
         headset.SetHeadPose(HandAt(0.0f, 0.0f, 0.0f));
         stubs = StubChunk("xml_settings") + SprayCanStubs();
@@ -67,7 +105,6 @@ protected:
 
     std::string InTheHand(const char* which) { return EvalLua(L, std::string("isInTheHand(can, '") + which + "')"); }
     std::string WhereTheGamePutsIt() { return EvalLua(L, "isWhereTheGamePutsIt(can)"); }
-    std::string Dump() { return EvalLua(L, "VRCompanion:getHandToolsDiagnostics()"); }
 
     bool FindsATrunkAt(const std::string& ray, double distance) {
         EXPECT_EQ(RunLuauChunk(L, ("StubHandTool.trees = {}; _G.trunk = StubHandTool.treeAt(" + ray + ", " + std::to_string(distance) + ", 0.15)").c_str(), "=plantTrunk"), 0);
@@ -492,15 +529,10 @@ constexpr const char* kFeedbackHelpers = R"luau(
     end
 )luau";
 
-// Pulses stronger than this are not "light" (the lance's pressure is 0.35, the chainsaw's cut 0.6).
 constexpr float kLight = 0.5f;
 
-class VirtualGamepadHandToolsSprayCanFeedbackTest : public CompanionModTest {
+class VirtualGamepadHandToolsSprayCanFeedbackTest : public HandToolsPulseTest {
 protected:
-    FakeTrackedHeadset headset;
-    fs25vr::VRBridge bridge{ headset.manager, nullptr };
-    std::string stubs;
-
     void Start() {
         headset.SetHeadPose(HandAt(0.0f, 0.0f, 0.0f));
         stubs = StubChunk("xml_settings") + SprayCanStubs();
@@ -527,38 +559,6 @@ protected:
         AimTheHand(hand, 0.25f * side, -0.10f, -0.30f);
         FRAMES(2);
         ASSERT_EQ(EvalLua(L, std::string("VRCompanion:isHandHoldingHandTool(") + std::to_string(hand) + ")"), "true") << Dump();
-    }
-
-    std::string Dump() { return EvalLua(L, "VRCompanion:getHandToolsDiagnostics()"); }
-
-    size_t PulsesTo(int hand) const {
-        size_t count = 0;
-        for (const auto& pulse : headset.HapticPulses()) {
-            if (pulse.hand == hand) ++count;
-        }
-        return count;
-    }
-    float StrongestTo(int hand) const {
-        float strongest = 0.0f;
-        for (const auto& pulse : headset.HapticPulses()) {
-            if (pulse.hand == hand) strongest = std::max(strongest, pulse.amplitude);
-        }
-        return strongest;
-    }
-    void ForgetPulses() { headset.runtime->controllers.hapticPulses.clear(); }
-
-    int LongestSilenceTo(int hand, int frames) {
-        int longest = 0, current = 0;
-        for (int i = 0; i < frames; ++i) {
-            const size_t before = PulsesTo(hand);
-            FRAMES(1);
-            if (PulsesTo(hand) > before) {
-                current = 0;
-            } else {
-                longest = std::max(longest, ++current);
-            }
-        }
-        return longest;
     }
 
     std::string Messages() { return EvalLua(L, "messages()"); }
@@ -846,12 +846,8 @@ constexpr const char* kHorseBrushHelpers = R"luau(
     function _G.cleaned() return 50 - animal.cluster.dirt end
 )luau";
 
-class VirtualGamepadHandToolsHorseBrushTest : public CompanionModTest {
+class VirtualGamepadHandToolsHorseBrushTest : public HandToolsPulseTest {
 protected:
-    FakeTrackedHeadset headset;
-    fs25vr::VRBridge bridge{ headset.manager, nullptr };
-    std::string stubs;
-
     void Start(const char* handler = "ok", const char* lookup = "ok") {
         headset.SetHeadPose(HandAt(0.0f, 0.0f, 0.0f));
         stubs = StubChunk("xml_settings") + HorseBrushStubs(handler, lookup);
@@ -879,37 +875,6 @@ protected:
 
     std::string InTheHand(const char* which) { return EvalLua(L, std::string("isInTheHand(brush, '") + which + "')"); }
     std::string WhereTheGamePutsIt() { return EvalLua(L, "isWhereTheGamePutsIt(brush)"); }
-    std::string Dump() { return EvalLua(L, "VRCompanion:getHandToolsDiagnostics()"); }
-
-    size_t PulsesTo(int hand) const {
-        size_t count = 0;
-        for (const auto& pulse : headset.HapticPulses()) {
-            if (pulse.hand == hand) ++count;
-        }
-        return count;
-    }
-    float StrongestTo(int hand) const {
-        float strongest = 0.0f;
-        for (const auto& pulse : headset.HapticPulses()) {
-            if (pulse.hand == hand) strongest = std::max(strongest, pulse.amplitude);
-        }
-        return strongest;
-    }
-    void ForgetPulses() { headset.runtime->controllers.hapticPulses.clear(); }
-
-    int LongestSilenceTo(int hand, int frames) {
-        int longest = 0, current = 0;
-        for (int i = 0; i < frames; ++i) {
-            const size_t before = PulsesTo(hand);
-            FRAMES(1);
-            if (PulsesTo(hand) > before) {
-                current = 0;
-            } else {
-                longest = std::max(longest, ++current);
-            }
-        }
-        return longest;
-    }
 };
 
 }
@@ -1023,7 +988,6 @@ TEST_F(VirtualGamepadHandToolsHorseBrushTest, WhileTheToolHandIsSetDownOrUntrack
     }; \
     (void)events; (void)help; (void)pad
 
-// A second of game frames: longer than the two half seconds in which the game sends its clean events.
 constexpr int kASecond = 60;
 
 TEST_F(VirtualGamepadHandToolsHorseBrushTest, BristlesTenCentimetresFromTheAnimalWithTheTriggerHeldSendCleanEventsAndTheInputHelpOffersCleaning) {
@@ -1580,12 +1544,8 @@ struct DrawnTool {
 const DrawnTool kSprayCan{ kHoldSprayCan, "can", "markerTypeIcon+treeIcon", "sprayCan", "markerTypeIcon", "HandToolSprayCan.onDraw" };
 const DrawnTool kChainsaw{ kHoldChainsaw, "saw", "crosshair", "chainsaw", "crosshair", "HandToolChainsaw.onDraw" };
 
-class VirtualGamepadHandToolsDrawTest : public CompanionModTest {
+class VirtualGamepadHandToolsDrawTest : public HandToolsHeadsetTest {
 protected:
-    FakeTrackedHeadset headset;
-    fs25vr::VRBridge bridge{ headset.manager, nullptr };
-    std::string stubs;
-
     void Start(const char* canVariant = "ok", const char* sawVariant = "ok") {
         headset.SetHeadPose(HandAt(0.0f, 0.0f, 0.0f));
         stubs = SprayCanStubs(canVariant) + ChainsawStubs(sawVariant);
@@ -1619,8 +1579,6 @@ protected:
         EXPECT_EQ(RunLuauChunk(L, "StubHandTool.draw()", "=draw"), 0);
         return EvalLua(L, std::string("StubHandTool.rendering(") + tool.global + ")");
     }
-
-    std::string Dump() { return EvalLua(L, "VRCompanion:getHandToolsDiagnostics()"); }
 
     void SetTheToolHandDown() {
         AdvanceGameTime(3100);

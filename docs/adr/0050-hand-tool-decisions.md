@@ -243,6 +243,10 @@ This record holds the non-obvious decisions behind Hand Tools: the wraps of the 
 - **`CompanionModTest.WithTheLanceInTheToolHandTheTargetersRayStartsAtTheNozzleAndPointsAlongItAndFollowsTheHandAcrossFrames`, `ASSERT_EQ(RunLuauChunk(L, "_G.before = targeterRay(); _G.nozzleBefore = nozzl...`**: The hand moves and turns; the ray follows (the targeter reads the ray before the mod's update of its frame, so the frame after the one that moved the hand shows it).
 - **`kFixedAim`**: The wrap of Player:getLookRay asks each subsystem that can aim, in a fixed order (Hand Tools first, then Object Grab), and takes the first ray it gets; the game's own (the head's) is the fallback. A subsystem registers with VRCompanion:registerLookRayAimer(name, function(player) -> x, y, z, dirX, dirY, dirZ | nil).
 
+- **`VirtualGamepadHandToolsOffsetTuningTest.TurnRollsTheToolInTheHandAboutTheHandsAxesInDegreesAndKeepsItsPlace`**: A quarter turn about the hand's X axis takes the fingertip direction (-Y) onto -Z (toward the thumb) or +Z.
+- **`VirtualGamepadHandToolsDescribeUnsupportedTest.ATreeWithManyNodesIsCutAndTheLeftOutCountIsLogged`**: Within three levels the tool has FirstPerson, Rod, Guide, Tip and 100 more children of the root: 104 nodes.
+- **`kBarForward`**: A hand held so that the grip frame's fingers (and the bar along them) point level, the way a chainsaw is held.
+
 ### `tests/test_hand_tools_fishing_rod.cpp`
 
 - **`VirtualGamepadHandToolsFishingRodTest.ARodWithNoStateYetWhenTheGameAttachesItGoesIntoTheHandAndStaysWithoutAWarning`**: The real rod has no state yet when the game attaches it, and gets one on its first update while held (the headset, 2026-10-18, where the rod was given back for it): it goes into the hand all the same, and stays there, with no warning.
@@ -258,6 +262,9 @@ This record holds the non-obvious decisions behind Hand Tools: the wraps of the 
 - **`VirtualGamepadHandToolsFishingRodDiagnosticsTest.TheBobberIsLoggedWhereItLandedNotInFlightNorWhereItDriftedTo`**: The real bobber flies out after the cast and drifts once it is on the water: the command logs where it landed (where it first came to rest), never a point of its flight, nor where it drifted to since.
 - **`VirtualGamepadHandToolsFishingRodHapticsTest.TheRodIsSilentWhileIdleChargingAndWaiting`**: Silence A buzz always means a fish: the rod that is only held, charged or waiting is silent.
 - **`VirtualGamepadHandToolsFishingRodHapticsTest.AnUnreadableStateBuzzesNothingEvenInABiteOrWhileReeling`**: A state that cannot be read while the rod is in the hand must not buzz it: unknown is silent, whatever the rod is really doing.
+
+- **`Cast`**: A full cast thrown with the Tool Hand's trigger (held to charge, let go to throw): the rod waits for a bite with about 22 m of line out, which a held reel takes about two seconds to bring in.
+- **`VirtualGamepadHandToolsFishingRodDiagnosticsTest.TheBobberIsLoggedWhereItLandedNotInFlightNorWhereItDriftedTo`, `bobberAt`**: The flight: 0.3 m a frame (18 m/s), down to the water at (6.5, -0.5, -10). The drift: 1 cm a frame (0.6 m/s), a metre in all.
 
 ### `tests/test_hand_tools_flashlight_chainsaw.cpp`
 
@@ -282,10 +289,22 @@ This record holds the non-obvious decisions behind Hand Tools: the wraps of the 
 - **`kBarFromTheFingers`**: A hand at (x, y, z) pitched and turned to `heading`, then rolled by `twist` radians about the bar, aim and grip pose the same. The chainsaw sits in the hand with its bar halfway between the fingers and the thumb (a quarter of a half turn about the hand's X axis from the fingers, HAND_TOOL_HANDLE_OFFSETS.chainsaw), so the controller is first turned the other way by that much: the pose that puts the BAR where the test says, as a hand that holds the saw would.
 - **`VirtualGamepadHandToolsWristRollTest.AnInputTheRollActionGaveByAnotherRouteIsNotAppliedEither`, `StartWithChainsawInTheRightHand();`**: The game's action event holds the handler it was given when the tool was equipped; an input that reaches the chainsaw without going through the class's handler (here: put in the tool's own field) must not roll the plane either.
 
+- **`kBarForward`**: With the controller upright the fingers of the grip frame, and the bar along them, point down; pitched a quarter turn the bar points along the ground. A little less than that leaves it slightly off level.
+- **`kBarTreeDistance`**: How far along the bar (horizontally, from its base) the surface of the trunk the tests plant for it is: mid-bar.
+- **`kHandX`, `kHandY`**: Where the tests hold the Tool Hand, and the way its bar then points (kBarForward, kBarYaw). Backing the hand away along the bar's heading is a step of (kBackX, kBackZ) a metre on the ground.
+- **`VirtualGamepadHandToolsChainsawTest.WithALimitedReachATrunkJustInsideTheMarginPastTheTipIsFoundAndShowsTheRingAndOneBeyondItIsNot`**: With `vrChainsawReach 0.15` (ADR-0029, amended) the bar is 0.4 m long and the saw finds a trunk up to 0.15 m past its tip: 0.55 m along the bar from its base.
+- **`VirtualGamepadHandToolsChainsawTest.ATrunkNearerToTheLookRaysStartThanTheMinimumIsNotFoundAndTheFoundTreeReportsItsDistance`**: The trunk is 0.6 m along the head's ray, nearer than the minimum: the targeter misses it.
+- **`VirtualGamepadHandToolsChainsawReachSettingTest`**: vrChainsawReach: how far past the tip the chainsaw finds a trunk (ADR-0029, amended). The bar is 0.4 m long. A trunk 1 m past its tip is 1.4 m along the bar from its base; the stub targeter's own reach is 3 m from the ray's start, which is the game's minimum (0.7 m) behind the base.
+- **`VirtualGamepadHandToolsChainsawReachSettingTest.ByDefaultACutRunsWithTheBarClearOfTheTrunkUntilTheGamesOwnStopEndsItWithoutASlice`, `PullTheHandBack`**: Pulled back 0.9 m the cut is 1.2 m from the base: still within the game's 1.5 m. Pulled back 1.4 m it is 1.7 m from the base.
+- **`VirtualGamepadHandToolsWristRollAsInTheGameTest`, `ExpectTheRollActionWorks`**: The wrist is rolled and the chainsaw is not in the tracked Tool Hand: the wrist changes nothing and the roll action rolls the plane, as in the game. `moveWrist` is false for a controller that has been set down or lost: moving it would put it back in use or track it again.
+
 ### `tests/test_hand_tools_spray_can_horse_brush.cpp`
 
 - **`VirtualGamepadHandToolsSprayCanTest.APullAsShortAsOneFrameStillSendsItsMarker`**: The order of the mod's call and the can's own update, which clears its pressed flag, must not lose a pull however short.
 - **`VirtualGamepadHandToolsSprayCanFeedbackTest.TheMessageIsTheCompanionModsTextAndTheTypeIsNamedByTheGamesTextForItsTitle`**: The title is an l10n key in the game's data ("$l10n_treeMarker_cross"): the player reads the game's text for it, not the key, and the sentence is the Companion Mod's own text (modDesc.xml l10n), so that a translation reaches it.
+
+- **`kLight`**: Pulses stronger than this are not "light" (the lance's pressure is 0.35, the chainsaw's cut 0.6).
+- **`kASecond`**: A second of game frames: longer than the two half seconds in which the game sends its clean events.
 
 ## Status
 Accepted.
