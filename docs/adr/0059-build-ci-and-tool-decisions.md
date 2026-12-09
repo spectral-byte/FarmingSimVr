@@ -17,6 +17,7 @@ This record holds the non-obvious decisions behind the build, CI and release scr
 - **`Test (single process)`**: ctest runs each test in its own process; a single-process run catches state leaking between tests through process-wide state (the hook registries and InjectorRuntime::Instance()).
 - **`Install Inno Setup`**: Build the Installer exactly as a release does (the zip bundle and the Setup exe from the same staged files), then drive it silently against a fake game folder. At a stated version, so a new Inno Setup release cannot change the Installer unnoticed; upgrade with --allow-downgrade also replaces a different version the runner image ships.
 - **`Check the symbols zip`**: The release also carries the Injector's PDB as a symbols zip (so a crash dump from any release opens with symbols): it must exist, hold the PDB the linker wrote, and that PDB must belong to the Injector the bundle ships (same GUID and age). The packaging test then proves, in a scratch copy, that packaging fails without the PDB and that this check can fail.
+- **`Test the release checksums`**: Like the tag check, a release is the only run that writes SHA256SUMS.txt, so scripts/test_write_release_checksums.ps1 runs on every change.
 - **`Test the release tag check`**: The release workflow runs scripts/check_release_tag.ps1 on a tag, which a CI run never has; its own test keeps that rule exercised on every change.
 
 ### `.github/workflows/ci.yml`
@@ -27,6 +28,7 @@ This record holds the non-obvious decisions behind the build, CI and release scr
 
 - **`on:`**: Pushing a version tag (v1.2.0, or v1.2.0-pre.1 for a pre-release) builds and tests exactly as CI does and then creates a DRAFT GitHub release holding the zip bundle, the Setup exe and the symbols zip. The workflow never publishes: read the draft, write the notes and publish it by hand.
 - **`permissions:`**: The only write access to the repository in any workflow.
+- **`Write SHA256SUMS.txt beside the assets`**: The Installer is unsigned (ADR-0024), so a player who meets SmartScreen's warning needs another way to check the download. Every release, pre-release or final, carries SHA256SUMS.txt, written after the assets are collected and over the files under their published names, so a hash can never describe a file that was renamed afterwards. The draft step uploads everything in assets, so the file lands beside the three assets. The format is under scripts\write_release_checksums.ps1.
 - **`Collect the assets for the release`**: Packaging was given the release name by build-and-test.yml, so the assets already carry the tag's full name without its v: FS25_VR_v1.2.0.zip for v1.2.0, FS25_VR_v1.2.0-pre.2.zip for v1.2.0-pre.2, so that beta downloads never overwrite each other and a bug report names the exact beta. This step only checks that all three exist and that nothing else named FS25_VR_v* was built.
 
 ### `.gitignore`
@@ -172,6 +174,28 @@ This record holds the non-obvious decisions behind the build, CI and release scr
 
 - **`Edit-File`**: Replaces the first match of a regex in a scratch file; throws when it does not match, so a case cannot pass because the repository changed shape under it.
 
+### `scripts/write_release_checksums.ps1`
+
+- **the file**:
+
+  ```text
+  Writes SHA256SUMS.txt into a folder of release assets, for a player who wants to check an unsigned
+  download (ADR-0024) with sha256sum -c or by comparing Get-FileHash output. -ReleaseVersion is the
+  release name without the leading v (1.2.0, or 1.2.0-pre.2). The file has exactly one line for each of
+  the three shipped assets, in this order, and nothing else in the folder is listed:
+    <hash>  FS25_VR_v<release version>.zip
+    <hash>  FS25_VR_v<release version>_Setup.exe
+    <hash>  FS25_VR_v<release version>_Symbols.zip
+  The hash is the lowercase SHA-256 of the file in the folder, then two spaces, then the file name as
+  published (no path): the form sha256sum -c reads from the folder holding the assets. LF line endings,
+  UTF-8 without a byte order mark. An earlier SHA256SUMS.txt is replaced. A missing asset stops the
+  script before anything is written, so a release cannot go out with a list that leaves a file out.
+  release.yml runs it on assets\; a release attached by hand runs it on build\release after
+  package_release.ps1 -ReleaseVersion. scripts\test_write_release_checksums.ps1 is its own check.
+  ```
+
+- **`Get-FileHash`**: The hashes are computed here, after the final names exist, and not in package_release.ps1: packaging builds the files in one job and the release collects them in another, so only this step sees the files that are uploaded.
+
 ### `scripts/test_check_release_tag.ps1`
 
 - **the file**: Runs scripts\check_release_tag.ps1 against scratch modDesc files and inspects its exit code, its message and the outputs it hands to the release workflow (the file named by GITHUB_OUTPUT). Needs no build. Fails (non-zero exit) if any assertion fails. No Pester.
@@ -179,6 +203,12 @@ This record holds the non-obvious decisions behind the build, CI and release scr
   Extending: add a Test-Case at the bottom. Invoke-TagCheck runs the script in a child shell.
 
 - **`Assert-Rejected`, `if ($result.Outputs.Count -ne 0) { throw "a failed check must write no output...`**: The workflow must not go on to build from anything a failed check left behind.
+
+### `scripts/test_write_release_checksums.ps1`
+
+- **the file**: Runs scripts\write_release_checksums.ps1 against scratch folders of fake assets for a pre-release and a final release, and checks each line's hash against Get-FileHash, each name against the published asset name, and that exactly the three assets are listed. Needs no build. Fails (non-zero exit) if any assertion fails. No Pester.
+
+- **`$abcSha256`**: A published SHA-256 value for the bytes abc, so one hash is checked against a literal and not only against another computation of the same hash.
 
 ### `scripts/test_package_release.ps1`
 

@@ -60,6 +60,10 @@ jobs:
           if ($extra) { throw "Built assets that do not carry the release name: $($extra.Name -join ', ')" }
           Get-ChildItem assets | Format-Table Name, Length
 
+      - name: Write SHA256SUMS.txt beside the assets
+        shell: pwsh
+        run: scripts/write_release_checksums.ps1 -Directory assets -ReleaseVersion $env:RELEASE_VERSION
+
       - name: Create the draft release
         shell: pwsh
         run: |
