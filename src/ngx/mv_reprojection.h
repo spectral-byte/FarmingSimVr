@@ -52,7 +52,8 @@ struct SampleResult {
     float rotationX = 0.0f;     // rotation-only displacement of the point as if at infinity (valid samples)
     float rotationY = 0.0f;
     float viewDepth = 0.0f;     // metres in front of the camera at the near plane the sample was made with (0 = unknown)
-    float reserved[3] = {};
+    uint32_t recovery = 0;
+    float reserved[2] = {};
 };
 static_assert(sizeof(SampleResult) == 64, "SampleResult mirrors the GPU results element (4 x uint4)");
 
@@ -63,7 +64,19 @@ SampleResult EvaluateSample(uint32_t x, uint32_t y, float depth, float mvX, floa
 
 uint32_t GridSampleCoordinate(uint32_t i, uint32_t n, uint32_t extent);
 
+enum class RecoveryClass : uint32_t { NotMeasured = 0, Hit = 1, DepthRejected = 2, OutOfSubrect = 3, Other = 4 };
+
+struct RecoveryStats {
+    bool measured = false;
+    uint32_t samples = 0;
+    uint32_t hit = 0;
+    uint32_t depthRejected = 0;
+    uint32_t outOfSubrect = 0;
+    uint32_t other = 0;
+};
+
 struct SelfCheckStats {
+    RecoveryStats recovery;
     uint32_t total = 0;
     uint32_t valid = 0;
     uint32_t skipped = 0; // sky and off-screen
@@ -175,6 +188,8 @@ enum class RecoveryOutcome {
     DepthRejected,
 };
 
+RecoveryClass ClassifyRecovery(RecoveryOutcome outcome);
+
 RecoveryOutcome RecoverObjectMotion(uint32_t x, uint32_t y, float depth, float mvX, float mvY, float scaleX,
                                     float scaleY, uint32_t width, uint32_t height, const Projection& current,
                                     const Projection& previousFrame, const RelativeTransform& toPreviousFrame,
@@ -187,6 +202,13 @@ RecoveryOutcome CorrectMotionVectorWithRecovery(uint32_t x, uint32_t y, float de
                                                 const RelativeTransform& toSameEye, const ObjectMotionTexel* cache,
                                                 float& outX, float& outY, float objectMotionFactor = 1.0f,
                                                 bool gateNonStatic = false);
+
+RecoveryClass EvaluateRegionRecovery(const RenderRegion& region, uint32_t gridX, uint32_t gridY, uint32_t grid,
+                                     const float* depth, uint32_t depthWidth, const float* mv, uint32_t mvWidth,
+                                     float scaleX, float scaleY, const Projection& current,
+                                     const Projection& previousFrame, const Projection& sameEye,
+                                     const RelativeTransform& toPreviousFrame, const RelativeTransform& toSameEye,
+                                     const ObjectMotionTexel* cache, bool gateNonStatic);
 
 // Frames between two evaluations of one eye's upscaler context under Alternate Frame Rendering.
 constexpr float kAfrEyeStride = 2.0f;

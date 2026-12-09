@@ -73,7 +73,7 @@ cbuffer Constants : register(b0)
     float4 gS0; // rows of p_same = S * p + c: the same eye's previous camera
     float4 gS1;
     float4 gS2;
-    float4 gD;  // tanHalfFovY (same eye's previous camera), object motion factor, infinite far plane (1), unused
+    float4 gD;  // tanHalfFovY (same eye's previous camera; the previous frame's camera in the self-check), object motion factor, infinite far plane (1), self-check measures recovery (1)
     float4 gE;  // static gate: absolute px, relative fraction, enabled (1), object motion depth gate
     uint4  gF;
 };
@@ -197,6 +197,24 @@ void correctRecover(uint3 id : SV_DispatchThreadID)
     CorrectPixel(id, 2);
 }
 
+uint MeasureRecovery(float3 p, float3 sameEyeQ, float cx, float cy, int3 mvAt)
+{
+    float2 prevPixel = float2(0.0, 0.0);
+    bool scaleOk = abs(gB.x) > 1e-6 && abs(gB.y) > 1e-6;
+    float3 q = Transform(gS0, gS1, gS2, p);
+    if (!(scaleOk && -sameEyeQ.z > 1e-6 && ProjectPixel(q, gD.x, prevPixel)))
+        return 4;
+    float2 d = prevPixel - float2(cx, cy);
+    float2 e = gMv.Load(mvAt) * gB.xy;
+    if (!(length(e - d) <= max(gE.x, gE.y * length(d))))
+        return 4;
+    if (!(prevPixel.x >= 0.0 && prevPixel.x < (float)gA.x && prevPixel.y >= 0.0 && prevPixel.y < (float)gA.y))
+        return 3;
+    float captured = gCacheDepth.Load(int3((int)prevPixel.x, (int)prevPixel.y, 0));
+    float predicted = -q.z;
+    return (captured > 0.0 && abs(predicted - captured) <= gE.w * predicted) ? 1 : 2;
+}
+
 [numthreads(8, 8, 1)]
 void selfcheck(uint3 id : SV_DispatchThreadID)
 {
@@ -214,10 +232,13 @@ void selfcheck(uint3 id : SV_DispatchThreadID)
     uint4 extra0 = uint4(0, 0, 0, 0);
     uint4 extra1 = uint4(0, 0, 0, 0);
     uint4 extra2 = uint4(0, 0, 0, 0);
+    uint recovery = 0;
     float depth = gDepth.Load(int3(px + gF.z, py + gF.w, 0));
     if (!(depth > 0.0))
     {
         result.z = 1; // sky
+        if (gD.w != 0.0)
+            recovery = 4;
     }
     else
     {
@@ -227,6 +248,8 @@ void selfcheck(uint3 id : SV_DispatchThreadID)
         float3 p = float3((2.0 * cx / w - 1.0) * gB.z * gB.w * z, (1.0 - 2.0 * cy / h) * gB.z * z, -z);
         float3 q = float3(dot(gR0.xyz, p) + gR0.w, dot(gR1.xyz, p) + gR1.w, dot(gR2.xyz, p) + gR2.w);
         float zq = -q.z;
+        if (gD.w != 0.0)
+            recovery = MeasureRecovery(p, q, cx, cy, int3(px + gF.x, py + gF.y, 0));
         float ppx = 0.0;
         float ppy = 0.0;
         bool onScreen = zq > 1e-6;
@@ -267,6 +290,7 @@ void selfcheck(uint3 id : SV_DispatchThreadID)
             }
         }
     }
+    extra2.y = recovery;
     uint index = (id.y * grid + id.x) * 4;
     gResults[index] = result;
     gResults[index + 1] = extra0;
@@ -558,7 +582,10 @@ public:
         }
 
         if (in.selfCheck && EnsureReadbackBuffers()) {
-            RecordSelfCheck(cl, *in.selfCheck, region, gpu, correcting && !in.selfCheck->nearEstimate, mvFormat);
+            const bool measuringRecovery = correcting && ok.objectMotion == ObjectMotionOutcome::Recovered &&
+                                           !in.selfCheck->nearEstimate;
+            RecordSelfCheck(cl, *in.selfCheck, region, gpu, correcting && !in.selfCheck->nearEstimate, mvFormat,
+                            measuringRecovery ? in.correction : nullptr);
         }
 
         EndTiming(cl, timingSlot);
@@ -750,7 +777,7 @@ private:
 
     void RecordSelfCheck(ID3D12GraphicsCommandList* cl, const MvSelfCheckRequest& req,
                          const mvreproj::RenderRegion& region, D3D12_GPU_DESCRIPTOR_HANDLE gpu, bool readCorrected,
-                         DXGI_FORMAT mvFormat) {
+                         DXGI_FORMAT mvFormat, const MvCorrectionRequest* recovery) {
         UINT slot = kReadbackSlots;
         for (UINT offset = 0; offset < kReadbackSlots; ++offset) {
             const UINT candidate = static_cast<UINT>((m_checks + offset) % kReadbackSlots);
@@ -779,6 +806,14 @@ private:
         c.c[3] = req.previous.tanHalfFovY;
         c.d[2] = req.current.infiniteDepth ? 1.0f : 0.0f;
         FillTransform(c.r, req.toPrevious);
+        if (recovery) {
+            FillTransform(c.s, recovery->toPreviousFrame);
+            c.d[0] = recovery->previousFrame.tanHalfFovY;
+            c.d[3] = 1.0f;
+            c.e[0] = mvreproj::kStaticGateAbsPx;
+            c.e[1] = mvreproj::kStaticGateRelative;
+            c.e[3] = mvreproj::kObjectMotionDepthGate;
+        }
 
         cl->SetPipelineState(m_selfCheckPso.Get());
         cl->SetComputeRootDescriptorTable(0, gpu);
@@ -1195,6 +1230,21 @@ std::string FormatMvProjectionLine(const char* logPrefix, const char* unit, uint
             ss << " recordMinusDispatch=n/a (dispatch fields unusable)";
         }
     }
+    return ss.str();
+}
+
+std::string FormatMvRecoveryReport(const char* logPrefix, const char* unit, const MvSelfCheckReport& report) {
+    const mvreproj::RecoveryStats& r = report.stats.recovery;
+    if (!r.measured || r.samples == 0) return {};
+    const double share = 100.0 / static_cast<double>(r.samples);
+    std::stringstream ss;
+    ss << std::fixed << std::setprecision(1)
+       << logPrefix << ": [Diag] MvCheck Recovery Eye=" << report.eye << " " << unit << " #" << report.evalIndex
+       << " hit=" << r.hit << " (" << r.hit * share << "%)"
+       << " depthRejected=" << r.depthRejected << " (" << r.depthRejected * share << "%)"
+       << " outOfSubrect=" << r.outOfSubrect << " (" << r.outOfSubrect * share << "%)"
+       << " other=" << r.other << " (" << r.other * share << "%)"
+       << " of " << r.samples << " measured samples (other: sky, not static-consistent or not projectable)";
     return ss.str();
 }
 
