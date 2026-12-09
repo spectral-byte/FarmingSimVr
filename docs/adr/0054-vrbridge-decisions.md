@@ -49,6 +49,7 @@ This record holds the non-obvious decisions behind VRBridge and the Luau interce
 - **`VRBridge::Lua_Index`, `if (const char* key = StringArgument(L, 2)) {`**: A key that is not a string (a number, say) is not converted to one: that would allocate. It reads nil.
 - **`VRBridge::Lua_SetDlssMvFix`, `self->SetMvFixEnabled(enabled)`**: True when the request took effect on the active upscaler backend; turning the pass on after it disabled itself for the session reads false.
 - **`VRBridge::Lua_DlssDiag`, `self->ResolveFidelityFxInterceptor()`**: FSR3 dispatches are traced through the same command, even when NGX is absent.
+- **`VRBridge::Lua_GetInteractionProfiles`**: VRBridge.getInteractionProfiles() -> { left, right }: the OpenXR interaction profile path the runtime has bound to each hand, or the empty string for an unbound hand (and for both hands without a runtime), which `vrStatus` shows as `unbound`. An Occasional function: the table and the strings it makes are new on every call, so it runs behind `RunOccasional` with the collector held. The paths come from a copy OpenXrInput keeps (ADR-0056), so the game thread never calls into the runtime.
 
 ### `src/luau/vr_bridge.h`
 
@@ -83,6 +84,7 @@ This record holds the non-obvious decisions behind VRBridge and the Luau interce
 
 - **`VRBridge`, `RunOccasional`**: What Inject() registers in place of an Occasional function: runs the function named by kEntryUpvalue (its table entry) with the game's collector held off, so that no collection step starts from the Injector's copy of Luau during the call. The one place the hold is applied to a function-table function.
 - **`VRBridge`, `UpdateFovOverscanSuspension`**: The OpenXR manager renders without the overscan while a menu or 2D Floating Window Mode is shown.
+- **`VRBridge`, `GetInteractionProfiles`**: The cached interaction profile path of each hand, empty while unbound or without a runtime.
 
 ### `tests/test_luau_interceptor.cpp`
 

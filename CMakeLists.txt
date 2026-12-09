@@ -203,6 +203,7 @@ add_executable(fs25_vr_tests
     tests/test_texture_snapshot.cpp
     tests/test_openxr_eye_copy_d3d12.cpp
     tests/test_openxr_motion_controllers.cpp
+    tests/test_interaction_profiles.cpp
     tests/test_mirror_window_controller.cpp
     tests/test_dxgi_proxy.cpp
     tests/test_present_plan.cpp

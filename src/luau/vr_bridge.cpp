@@ -1440,4 +1440,20 @@ int VRBridge::Lua_PerfTraceEnd(lua_State* L) {
     return 0;
 }
 
+std::array<std::string, OpenXrInput::kHandCount> VRBridge::GetInteractionProfiles() const {
+    if (!m_openXrManager) return {};
+    return m_openXrManager->GetInteractionProfiles();
+}
+
+int VRBridge::Lua_GetInteractionProfiles(lua_State* L) {
+    VRBridge* self = &FromUpvalue(L);
+    const auto profiles = self->GetInteractionProfiles();
+    lua_createtable(L, 0, 2);
+    lua_pushstring(L, profiles[OpenXrInput::kLeft].c_str());
+    lua_setfield(L, -2, "left");
+    lua_pushstring(L, profiles[OpenXrInput::kRight].c_str());
+    lua_setfield(L, -2, "right");
+    return 1;
+}
+
 }
