@@ -1746,6 +1746,7 @@ TEST_F(VrBridgeTest, ExposesAllExpectedBridgeKeysAndPreallocatesCapacity) {
         "getHandState",
         "pulseHaptic",
         "setVirtualGamepad",
+        "setVirtualGamepadOptions",
         "getVirtualGamepad",
         "setVirtualGamepadUse",
         "recenter",
