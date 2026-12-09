@@ -199,10 +199,11 @@ PERFORMANCE & SETTINGS
   Do not use the in-engine TAA: it ghosts in VR.
 
 - In-Game Console Commands (press ~ to open console). Commands that take
-  arguments print their usage and current values when run without any. All of
-  these are saved:
-  * vrStatus                             (print the VR state, one field per line, to paste into a bug report: versions,
-                                          Stereo Presentation Mode, 2D Floating Window Mode, camera and Seat Offset, HUD
+  arguments print their usage and current values when run without any. Every
+  command that changes a setting saves it; vrStatus only reads the VR state and
+  saves nothing:
+  * vrStatus                           (print the VR state, one field per line, to paste into a bug report: versions,
+                                          Stereo Presentation Mode, Pass-Through Mode, 2D Floating Window Mode, camera and Seat Offset, HUD
                                           Depth, Menu Distance, upscaler and controller profiles; "unavailable" where an
                                           older Injector cannot say)
   * vrRenderingMode <afr|dualpass|toggle>

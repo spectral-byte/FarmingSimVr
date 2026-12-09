@@ -427,7 +427,7 @@ This record holds the non-obvious decisions behind the Companion Mod core: the s
   FS25 VR Companion Mod: vrStatus
 
   The console command `vrStatus` prints a one-glance summary of the VR state, one `Label: value` line per field, to the console
-  and the log, for a bug report: the Companion Mod and Injector versions, Stereo Presentation Mode, 2D Floating Window Mode, the
+  and the log, for a bug report: the Companion Mod and Injector versions, Stereo Presentation Mode, Pass-Through Mode, 2D Floating Window Mode, the
   camera (in-cab, Outside Camera or on foot) with its Seat Offset in a cab, HUD Depth, Menu Distance and Stereo Dialog depth,
   then the upscaler fields and the OpenXR interaction profile of each hand.
 
@@ -444,6 +444,7 @@ This record holds the non-obvious decisions behind the Companion Mod core: the s
     Console: vrStatus
   ```
 
+- **`passThroughText`**: Pass-Through Mode is read from the Companion Mod's own `isPassThroughMode` (VRBridge.isReady and the handshake, the answer the rest of the mod acts on), not from a VRBridge getter, so it needs no new Injector function. With no VRBridge at all the mod cannot tell an Injector without a session from no Injector, and the line reads `unavailable` like the other fields that come from the Injector.
 - **`registerSubsystem "status"`**: Console command only; it reads other subsystems' fields and changes nothing. Order: after Perf Trace (file order); none matters.
 
 ### `tests/test_companion_mod.cpp`
