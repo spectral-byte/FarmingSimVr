@@ -26,7 +26,7 @@
 19 src/core/perf_trace.h
 2 src/core/texture_snapshot.h
 2 src/fidelityfx/ffx_mv_conventions.h
-16 src/input/virtual_gamepad.h
+12 src/input/virtual_gamepad.h
 3 src/luau/luau_interceptor.cpp
 4 src/luau/vr_bridge.cpp
 2 src/luau/vr_bridge.h

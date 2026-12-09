@@ -250,6 +250,8 @@ PERFORMANCE & SETTINGS
   * vrVirtualGamepad <on|off>            (the Motion Controllers as an Xbox pad you bind in the Controls screen; on by default)
   * vrVirtualGamepadRumble [0.0-1.0]     (how strongly the game's rumble plays on the Motion Controllers through the Virtual
                                           Gamepad, 0.0 is off; 0.5 by default)
+  * vrVirtualGamepadDpad [right|left|off] (which thumbstick click makes the Virtual Gamepad's D-pad: hold the click and push
+                                          the stick; right by default, left for left-handers, off for none)
   * vrWheelGrab <on|off>                (steer by gripping the Steering Wheel with a Virtual Hand; on by default)
   * vrWheelGrabGain [<gain>|reset]       (how far the Steering Wheel turns for each turn of your hands in Wheel Grab,
                                           0.5 to 3.0; 1.0 turns it exactly as far as your hands, the default)

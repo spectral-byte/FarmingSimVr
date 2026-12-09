@@ -23,10 +23,11 @@ This record holds the non-obvious decisions behind the Virtual Gamepad on both s
     VRBridge.setVirtualGamepad(enabled, live)       tell the Injector what is wanted (sent when it changes)
       enabled  the saved `vrVirtualGamepad` setting
       live     Motion Controller input is on (`vrMotionControllers`); the pad reads neutral while it is not
-    VRBridge.setVirtualGamepadOptions(rumbleScale)  the player's Virtual Gamepad options, one positional argument per option
+    VRBridge.setVirtualGamepadOptions(rumbleScale, dpadStick)  the player's Virtual Gamepad options, one positional argument per option
                                                      (an option left out is its default; later options are added at the end);
                                                      sent when one changes and again after a map unload
       rumbleScale  the saved `vrVirtualGamepadRumble` setting, 0.0-1.0, default 0.5
+      dpadStick    the saved `vrVirtualGamepadDpad` setting, the string "right" (default), "left" or "off"; anything else is "right"
     VRBridge.getVirtualGamepad() -> present, slot, reason, leftGripHeld, rightGripHeld   what the game sees: the XInput
                                                      slot (0..3) while present, otherwise why not; and whether each hand's grip is
                                                      held as the pad reads it (the Injector owns that threshold and its hysteresis)
@@ -36,6 +37,10 @@ This record holds the non-obvious decisions behind the Virtual Gamepad on both s
 
     VRCompanion.virtualGamepadEnabled  boolean, default true, saved
                                        (`vrVirtualGamepad on|off`).
+    VRCompanion.virtualGamepadDpad     string "right", "left" or "off", default "right" (DEFAULT_VIRTUAL_GAMEPAD_DPAD): which stick
+                                       click is the D-pad chord; saved as `vrSettings.virtualGamepadDpad` (`vrVirtualGamepadDpad
+                                       [right|left|off]`: applied at once and saved; no argument prints the value; anything else
+                                       prints the usage).
     VRCompanion.virtualGamepadRumble   number 0.0-1.0, default 0.5 (DEFAULT_VIRTUAL_GAMEPAD_RUMBLE), saved as
                                        `vrSettings.virtualGamepadRumble` (`vrVirtualGamepadRumble [0.0-1.0]`: a number is clamped,
                                        applied at once and saved; no argument prints the value; anything else prints the usage).
@@ -155,7 +160,7 @@ This record holds the non-obvious decisions behind the Virtual Gamepad on both s
 - **`VirtualGamepad::BuildGamepadLocked`, `for (uint32_t hand = OpenXrInput::kLeft; hand <= OpenXrInput::kRight; ++hand) {`**: Each physical control on each hand is its own pad input (ADR-0028). Back is never fed; the D-pad comes only from the right stick chord below.
 - **`VirtualGamepad::BuildGamepadLocked`, `state`**: as the last frame began: the game's thread asks OpenXR for nothing
 - **`VirtualGamepad::BuildGamepadLocked`, `used`**: An input the Companion Mod is using reads as released (the grip's hysteresis keeps tracking underneath).
-- **`VirtualGamepad::ApplyRightStickChordLocked`**: With the right stick click held, the stick is the D-pad (the direction of the dominant axis, engaged at kStickEngage and held down to kStickRelease so a wobble between them neither drops nor flips it) and reads centred; RS is never reported while the click is down (ADR-0028). When `kInputStickClick` is in use, any pending or triggered RS release pulse (`m_rsPulseUntilMs`) is suppressed.
+- **`VirtualGamepad::ApplyStickChordLocked`**: The chord runs on the stick `Options::dpadStick` names (right by default, or left; with `Off` no stick makes a D-pad and both clicks pass through as plain buttons), with the same rules and its own state per hand. With that stick's click held, the stick is the D-pad (the direction of the dominant axis, engaged at kStickEngage and held down to kStickRelease so a wobble between them neither drops nor flips it) and reads centred; RS (LS on the left) is never reported while the click is down (ADR-0028). When `kInputStickClick` is in use on the hand holding the chord, any pending or triggered release pulse (`StickChord::pulseUntilMs`) is suppressed.
 - **`VirtualGamepad::GetCapabilities`, `capabilities->Gamepad.wButtons = 0xF3FF;`**: What a wired Xbox pad reports: every button but the guide button, full-range triggers and sticks.
 - **`VirtualGamepad::InstallHooks`, `install(m_detourGetState, "XInputGetState", reinterpret_cast<void*>(&VirtualG...`**: The state hook goes last: it is the one the other calls and the slot probe wait for. Each detour publishes its kept `g_original*` trampoline pointer and unhooked `g_target*` export on install.
 - **`VirtualGamepad::InstallHooks`, `kCandidates`** (spectral-byte/FarmingSimVr-issues#303): The hooks go on `xinput1_4.dll` as before; only when that DLL cannot be loaded are `xinput1_3.dll` and then `xinput9_1_0.dll` tried, and the first one that loads is hooked and named in the log (`VirtualGamepad: xinput1_4.dll is not available; hooking <dll> instead.`). With `xinput1_4.dll` the log is unchanged; with none loadable the existing "not available" warning and the "XInput hooks are not installed" reason apply. Which DLL loads is decided by `m_libraryLoader` (`SetLibraryLoaderForTesting`), so the tests never depend on the machine's System32.
@@ -178,8 +183,8 @@ This record holds the non-obvious decisions behind the Virtual Gamepad on both s
 - **`VirtualGamepad`, `NoteCompanionPulse`**: The Companion Mod played a pulse of its own on `hand` (a Click Point tick, a Wheel Grab pulse) lasting `durationMs`: the game's rumble stays off that hand while it plays, then resumes.
 - **`VirtualGamepad`, `SetOwnedByRuntime`**: Detours are installed only while a live InjectorRuntime owns the pad, so the hooks can always find the pad that holds their originals. They are put in when the pad is wanted and the OpenXR session has its action set (checked when ownership begins, when the setting changes and at the start of every OpenXR frame).
 - **`VirtualGamepad`, `kGripPress`**: Grips are digital on the pad (LB / RB): pressed above this, released below the other.
-- **`VirtualGamepad`, `kDefaultRumbleScale`, `SetOptions`**: The game's rumble plays on the Motion Controllers as short pulses, renewed on every OpenXR frame while a motor runs (a pulse that is not renewed dies out by itself), at a fraction of a gamepad's strength that the player sets (`vrVirtualGamepadRumble`): 0.5 until the Companion Mod sends one, the fixed scale the pad had before it was a setting. `SetOptions` takes the whole option set (every option the Companion Mod sends, an absent one meaning its default), clamps the strength to 0.0-1.0 and reads a value that is not a number as the default. At 0.0 no pulse is played for the game's rumble, and the Companion Mod's own pulses (`VRBridge.pulseHaptic`) are never scaled by it.
-- **`VirtualGamepad`, `kStickEngage`**: The right-stick D-pad chord (ADR-0028): with the right stick click held, a push of that stick is the D-pad and the stick reads centred. The thresholds are the ones the Companion Mod's own Snap Turn push used before that mapping was removed (0.7 / 0.4).
+- **`VirtualGamepad`, `kDefaultRumbleScale`, `SetOptions`**: The game's rumble plays on the Motion Controllers as short pulses, renewed on every OpenXR frame while a motor runs (a pulse that is not renewed dies out by itself), at a fraction of a gamepad's strength that the player sets (`vrVirtualGamepadRumble`): 0.5 until the Companion Mod sends one, the fixed scale the pad had before it was a setting. `SetOptions` takes the whole option set (every option the Companion Mod sends, an absent one meaning its default), clamps the strength to 0.0-1.0 and reads a value that is not a number as the default; `dpadStick` is the stick that holds the D-pad chord (`Options::DpadStick::Right` by default), and the bridge reads the strings "right", "left" and "off" and anything else as the default. At 0.0 no pulse is played for the game's rumble, and the Companion Mod's own pulses (`VRBridge.pulseHaptic`) are never scaled by it.
+- **`VirtualGamepad`, `kStickEngage`**: The D-pad chord (ADR-0028, on the right stick unless the player moves it): with the chord stick's click held, a push of that stick is the D-pad and the stick reads centred. The thresholds are the ones the Companion Mod's own Snap Turn push used before that mapping was removed (0.7 / 0.4).
 - **`VirtualGamepad`, `kRsReleasePulseMs`**: A click let go without a push is reported as RS pressed for this long, so the game sees a press.
 
 ### `tests/test_virtual_gamepad.cpp`
