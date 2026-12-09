@@ -53,11 +53,7 @@ inline int LoadCompanionModChecked(lua_State* L) {
     return status;
 }
 inline int RunLuauChunk(lua_State* L, const std::string& code, const char* chunkName) {
-    size_t bytecodeSize = 0;
-    char* bytecode = luau_compile(code.c_str(), code.length(), nullptr, &bytecodeSize);
-    if (!bytecode) return -1;
-    int loadResult = luau_load(L, chunkName, bytecode, bytecodeSize, 0);
-    free(bytecode);
+    int loadResult = LuauLoadCachedSource(L, code, chunkName);
     if (loadResult != 0) return loadResult;
     int status = lua_pcall(L, 0, 0, 0);
     if (status != 0) {
