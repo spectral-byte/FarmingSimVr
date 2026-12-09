@@ -420,6 +420,8 @@ target_precompile_headers(fs25_vr_tests PRIVATE
     <lua.h>
     <lualib.h>
     <luacode.h>
+    "tests/luau_test_runner.h"
+    "tests/companion_mod_stubs.h"
 )
 
 if(MSVC)

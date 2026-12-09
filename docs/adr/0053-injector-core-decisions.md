@@ -160,12 +160,14 @@ This record holds the non-obvious decisions behind the Injector outside VR: star
 
 ### `src/core/logger.cpp`
 
+- **`g_suppressDefaultLogFile`**: Process-wide atomic flag defaulting to `false`; `version.dll` never calls `Logger::SuppressDefaultLogFile()`, so shipped Injector behavior is unchanged. `fs25_vr_tests.exe` calls `Logger::SuppressDefaultLogFile()` in `NoRealOpenXrRuntimeEnvironment::SetUp` before constructing `Logger::Instance()` so parallel CTest workers never touch `build/fs25_vr.log` (see ADR-0060).
 - **`Logger::SetLogFile`, `if (!MoveFileExW(m_filepath.c_str(), BackupPathFor(m_filepath).c_str(), MOVEF...`**: A single replacing move: if the old log is still held open (e.g. by a hung previous session) this fails without touching either file, and we append rather than lose it.
 - **`Logger::Log`, `if (level >= LogLevel::Info) {`**: On disk at once, so a game that hangs leaves a complete log. Debug lines stay buffered: debug logging would otherwise cost a file write per line.
 - **`Logger::TryLogWithoutWaiting`, `now`**: The layout of the lines Log writes, put together by hand: snprintf and localtime_s need more stack than a thread that has just overflowed its stack has left, and the CRT's time functions take a lock of their own.
 
 ### `src/core/logger.h`
 
+- **`Logger`, `SuppressDefaultLogFile`**: Sets `g_suppressDefaultLogFile` so `Logger::Logger()` skips opening `DefaultLogPath()`. Called only by `fs25_vr_tests.exe` in `NoRealOpenXrRuntimeEnvironment::SetUp`, never by `version.dll` (see ADR-0060).
 - **`Logger`, `DefaultLogPath`**: Absolute path of fs25_vr.log in the directory of the module containing this code (the Injector DLL in the game, the test executable under test).
 - **`Logger`, `SetLogFile`**: Starts a new session at filepath: any existing file is moved to the backup path (replacing the previous backup) and a fresh file is created. If the existing file can't be moved (still held open elsewhere), it and the backup are left intact and the new session is appended to it.
 - **`Logger`, `TryLogWithoutWaiting`**: For the crash reporter, which runs in a process that may be broken. Appends one line to the log and flushes it, but only if the log is open and its lock is free right now: it never waits for the lock, because the crashed thread may hold it. Allocates nothing and uses next to no stack. Returns whether the line was written.
@@ -219,8 +221,7 @@ This record holds the non-obvious decisions behind the Injector outside VR: star
 ### `tests/injector_binary.h`
 
 - **`InjectorPathA`**: CMake writes the path with forward slashes; Windows paths take backslashes.
-- **`InjectorLogPath`**: The log the Injector writes when it is loaded from the build folder: next to the Injector, under the name the test process's own logger uses by default too.
-- **`LetTheInjectorHaveItsLog`**: For a test that loads the Injector and reads the log it writes. The Injector writes the same fs25_vr.log as the test process's own logger, which holds it open: this lets go of the file and clears the way, as a game start finds the folder, and puts the test process's logger back on its default file when the test is done.
+- **`IsolatedInjectorCopy`**: Copies `version.dll` into a per-instance `UniqueTempDir` (`Dir()`, `DllPath()`, `LogPath()`, `DumpPath()`) so each test that loads the Injector gets an isolated `fs25_vr.log` and `fs25_vr_crash.dmp` and parallel CTest workers never collide on `build/` (see ADR-0060).
 - **`TopUnhandledExceptionFilter`**: The process's top-level unhandled exception filter. The only way to read it is to replace it, so it is put back.
 - **`PreviousFilter`**: Two stand-in filters that differ in what they do, so that the linker cannot fold them into one function.
 
@@ -253,9 +254,9 @@ This record holds the non-obvious decisions behind the Injector outside VR: star
 - **`g_replacedByTheLaterFilter`**: A filter that another module installs after the Injector's. It may call the filter it replaced, which is the Injector's (filters that chain do), or leave it alone and end the process itself.
 - **`g_loadLibraryEx`**: The Injector loads the system's dbghelp.dll with LoadLibraryExW. The child can make that fail, as it would on a machine where the library is missing or cannot be loaded.
 - **`ChildSetup`, `createsAFactory`**: The game creates its DXGI factory at start-up. The Injector prepares its crash dump at the first factory call, so a child that never creates one stands for a crash before that point.
-- **`DecoyDbghelpPath`**: A dbghelp.dll next to the test executable, where a load by name would find it first.
+- **`CrashReporterTest.DbghelpIsTheSystemsEvenWhenAnotherOneSitsNextToTheExe`**: Copies `fs25_vr_tests.exe` and a decoy `dbghelp.dll` (next to the isolated executable, where a load by name would find it first) alongside `version.dll` into `ScratchDir()` and runs the isolated executable with `FS25VR_CRASH_CHILD_MODE=1` and `FS25VR_TEST_SCRATCH_DIR` inherited, so `build/dbghelp.dll` is never created (see ADR-0060).
 - **`Minidump`**: Just enough of the minidump format to read what a dump holds. Not dbghelp.dll: loading it into this process would hide whether the Injector loads it (and the tests that watch the loaded modules would depend on it).
-- **`CrashReporterTest`, `DumpPath`**: The dump has a fixed name (the Installer's uninstall removes the file by it), so the next crash replaces it.
+- **`CrashReporterTest`, `ScratchDir`, `DumpPath`**: Each test owns a `UniqueTempDir` passed to `EXPECT_EXIT` children via `FS25VR_TEST_SCRATCH_DIR` (with `version.dll` copied in), so parallel workers never share `build/fs25_vr.log` or `build/fs25_vr_crash.dmp`; inside that directory the dump has a fixed name (`fs25_vr_crash.dmp`, which the Installer's uninstall removes), so the next crash replaces it (see ADR-0060).
 - **`CrashReporterTest.ACrashBeforeAnyFactoryCallLeavesTheCrashLineWithTheReasonAndNoDump`**: The dump needs the system's dbghelp.dll and a helper thread, prepared at the first DXGI factory call. A crash before that leaves the crash line, which says why there is no dump.
 - **`CrashReporterTest.ACrashInsideTheReporterAddsNoSecondLineOrDumpAndStillEndsTheProcess`**: The previous filter is called from inside the Injector's, so a crash in it is a crash inside the reporter. What the operating system does with a fault inside a top-level filter differs: some builds drop it, others hand it to the unhandled exception filter again, which calls the Injector's filter a second time on that thread (and, when it passes the crash on, the child's filter a second time). Both end the process, and a player finds the same afterwards: the earlier filter ran, there is one crash line and one dump, and the process ended with the first crash's code.
 - **`CrashReporterTest.AStackOverflowBeforeTheFirstFactoryCallStillEndsAsTheOverflow`**: Before the first DXGI factory call there is no helper thread, and the crashing thread has no stack for the line. The crash must still end as the stack overflow it was, not as a fault of the Injector's filter in the little stack left.
