@@ -97,6 +97,10 @@ jobs:
         shell: pwsh
         run: scripts/test_write_release_checksums.ps1
 
+      - name: Test the release notes
+        shell: pwsh
+        run: scripts/test_write_release_notes.ps1
+
       - name: Test Installer (silent install and uninstall)
         shell: pwsh
         run: scripts/test_installer.ps1

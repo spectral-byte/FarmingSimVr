@@ -18,6 +18,7 @@ This record holds the non-obvious decisions behind the build, CI and release scr
 - **`Install Inno Setup`**: Build the Installer exactly as a release does (the zip bundle and the Setup exe from the same staged files), then drive it silently against a fake game folder. At a stated version, so a new Inno Setup release cannot change the Installer unnoticed; upgrade with --allow-downgrade also replaces a different version the runner image ships.
 - **`Check the symbols zip`**: The release also carries the Injector's PDB as a symbols zip (so a crash dump from any release opens with symbols): it must exist, hold the PDB the linker wrote, and that PDB must belong to the Injector the bundle ships (same GUID and age). The packaging test then proves, in a scratch copy, that packaging fails without the PDB and that this check can fail.
 - **`Test the release checksums`**: Like the tag check, a release is the only run that writes SHA256SUMS.txt, so scripts/test_write_release_checksums.ps1 runs on every change.
+- **`Test the release notes`**: The draft body is written only on a tag, so scripts/test_write_release_notes.ps1 runs on every change, against scratch git repositories with their own tags.
 - **`Test the release tag check`**: The release workflow runs scripts/check_release_tag.ps1 on a tag, which a CI run never has; its own test keeps that rule exercised on every change.
 
 ### `.github/workflows/ci.yml`
@@ -29,6 +30,8 @@ This record holds the non-obvious decisions behind the build, CI and release scr
 - **`on:`**: Pushing a version tag (v1.2.0, or v1.2.0-pre.1 for a pre-release) builds and tests exactly as CI does and then creates a DRAFT GitHub release holding the zip bundle, the Setup exe and the symbols zip. The workflow never publishes: read the draft, write the notes and publish it by hand.
 - **`permissions:`**: The only write access to the repository in any workflow.
 - **`Write SHA256SUMS.txt beside the assets`**: The Installer is unsigned (ADR-0024), so a player who meets SmartScreen's warning needs another way to check the download. Every release, pre-release or final, carries SHA256SUMS.txt, written after the assets are collected and over the files under their published names, so a hash can never describe a file that was renamed afterwards. The draft step uploads everything in assets, so the file lands beside the three assets. The format is under scripts\write_release_checksums.ps1.
+- **`Write the draft release notes`**: The draft used to be created with empty notes, so every release started from a blank page and the checksums were only in the assets. The body is built by scripts\write_release_notes.ps1 from the SHA256SUMS.txt the previous step wrote (never recomputed here) and handed to gh with --notes-file, so it can be checked without a real tag. It still only creates a draft: the notes are a starting point the maintainer rewrites, and publishing stays a manual step.
+- **`actions/checkout` with `fetch-depth: 0`**: The release job had no checkout because it only moved built files. The notes need the repository's history and tags to list the commits since the previous release, and the script itself lives in the repository. persist-credentials is off: gh authenticates with GH_TOKEN and nothing here pushes.
 - **`Collect the assets for the release`**: Packaging was given the release name by build-and-test.yml, so the assets already carry the tag's full name without its v: FS25_VR_v1.2.0.zip for v1.2.0, FS25_VR_v1.2.0-pre.2.zip for v1.2.0-pre.2, so that beta downloads never overwrite each other and a bug report names the exact beta. This step only checks that all three exist and that nothing else named FS25_VR_v* was built.
 
 ### `.gitignore`
@@ -196,6 +199,30 @@ This record holds the non-obvious decisions behind the build, CI and release scr
 
 - **`Get-FileHash`**: The hashes are computed here, after the final names exist, and not in package_release.ps1: packaging builds the files in one job and the release collects them in another, so only this step sees the files that are uploaded.
 
+### `scripts/write_release_notes.ps1`
+
+- **the file**:
+
+  ```text
+  Writes the Markdown body of the draft GitHub release to -OutFile, for -Tag (v1.2.0, v1.2.0-pre.2), from
+  the SHA256SUMS.txt named by -ChecksumsFile, in the git repository -Repository (the repo root by
+  default; it needs the tag and the history behind it). Three parts, in this order:
+    a reminder that the text is a draft to rewrite and a pointer at docs/installer-release-checklist.md;
+    the checksums: one line on how to verify a download, then SHA256SUMS.txt verbatim in a fenced block;
+    the commits since the previous release tag, one "- <subject> (<short hash>)" line each.
+  The previous tag is the nearest release tag (v<number>.<number>.<number>, any suffix) behind the tag's
+  own commit. A pre-release compares with the nearest of any kind; a final release skips pre-release
+  tags, so its notes cover everything since the last final release, betas included. A tag with no
+  earlier release tag (the very first, or the first final release when only pre-releases came before)
+  lists every commit up to it and says it is the first release. LF line endings, UTF-8 without a byte
+  order mark. A missing or empty checksums file, a missing tag or a tag that is not a version stops the
+  script before anything is written. release.yml runs it before creating the draft and passes the file
+  with --notes-file. scripts\test_write_release_notes.ps1 is its own check.
+  ```
+
+- **`git describe`**: Nearest tag behind the tag's own commit (`<tag>^`, so a tag never compares with itself) instead of version sorting: the question is what changed since the last release in this history, and a tag cut on another branch is not part of it. Tags that are not release tags (nightly, latest-build) are not matched.
+- **``**: Read and embedded as it is. The hashes are computed once, in write_release_checksums.ps1, so the notes cannot disagree with the asset.
+
 ### `scripts/test_check_release_tag.ps1`
 
 - **the file**: Runs scripts\check_release_tag.ps1 against scratch modDesc files and inspects its exit code, its message and the outputs it hands to the release workflow (the file named by GITHUB_OUTPUT). Needs no build. Fails (non-zero exit) if any assertion fails. No Pester.
@@ -209,6 +236,12 @@ This record holds the non-obvious decisions behind the build, CI and release scr
 - **the file**: Runs scripts\write_release_checksums.ps1 against scratch folders of fake assets for a pre-release and a final release, and checks each line's hash against Get-FileHash, each name against the published asset name, and that exactly the three assets are listed. Needs no build. Fails (non-zero exit) if any assertion fails. No Pester.
 
 - **`$abcSha256`**: A published SHA-256 value for the bytes abc, so one hash is checked against a literal and not only against another computation of the same hash.
+
+### `scripts/test_write_release_notes.ps1`
+
+- **the file**: Runs scripts\write_release_notes.ps1 against scratch git repositories whose commits and tags are built in the test, and checks the commit list (exactly the commits since the right previous tag, for a pre-release, a final release, annotated tags, non-release tags, a first tag), the fenced checksum block against the SHA256SUMS.txt it was given, the checklist reminder and the failures that must write nothing. Needs no build, only git. Fails (non-zero exit) if any assertion fails. No Pester.
+
+  Extending: add a Test-Case at the bottom. New-History takes commit subjects and `tag <name>` / `atag <name>` steps in order; Invoke-Notes runs the script in a child shell.
 
 ### `scripts/test_package_release.ps1`
 
