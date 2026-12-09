@@ -53,7 +53,8 @@ private:
     std::atomic<bool> m_ready{false};
     XrInstance m_instance = XR_NULL_HANDLE;
     XrSession m_session = XR_NULL_HANDLE;
-    bool m_profilesRead = false;
+    std::atomic<bool> m_profilesRead{false};
+    std::mutex m_runtimeAccessMutex;
     mutable std::mutex m_profileMutex;
     std::array<std::string, kHandCount> m_profiles{};
     XrActionSet m_actionSet = XR_NULL_HANDLE;

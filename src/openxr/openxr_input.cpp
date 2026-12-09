@@ -247,8 +247,7 @@ void OpenXrInput::Sync(IOpenXrDispatch& dispatch, XrSession session) {
         return;
     }
 
-    if (!m_profilesRead) {
-        m_profilesRead = true;
+    if (!m_profilesRead.load()) {
         RefreshInteractionProfiles(dispatch);
     }
 
@@ -296,7 +295,9 @@ void OpenXrInput::Sync(IOpenXrDispatch& dispatch, XrSession session) {
 }
 
 void OpenXrInput::RefreshInteractionProfiles(IOpenXrDispatch& dispatch) {
+    std::lock_guard<std::mutex> access(m_runtimeAccessMutex);
     if (!m_ready.load()) return;
+    m_profilesRead.store(true);
 
     std::array<std::string, kHandCount> read{};
     for (uint32_t hand = 0; hand < kHandCount; ++hand) {
@@ -378,6 +379,7 @@ bool OpenXrInput::PulseHaptic(IOpenXrDispatch& dispatch, XrSession session, uint
 }
 
 void OpenXrInput::Destroy(IOpenXrDispatch& dispatch) {
+    std::lock_guard<std::mutex> access(m_runtimeAccessMutex);
     for (auto* spaces : { &m_aimSpaces, &m_gripSpaces }) {
         for (auto& space : *spaces) {
             if (space != XR_NULL_HANDLE) {
@@ -398,7 +400,7 @@ void OpenXrInput::Destroy(IOpenXrDispatch& dispatch) {
     m_instance = XR_NULL_HANDLE;
     m_ready.store(false);
     m_attempted = false;
-    m_profilesRead = false;
+    m_profilesRead.store(false);
     {
         std::lock_guard<std::mutex> lock(m_profileMutex);
         m_profiles = {};
