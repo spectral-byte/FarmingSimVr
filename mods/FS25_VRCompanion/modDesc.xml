@@ -126,6 +126,18 @@ CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), modified: scaled, rigg
             <en>the game's own distance (default)</en>
             <de>die Reichweite des Spiels (Standard)</de>
         </text>
+        <text name="vrHandToolOffset_saved">
+            <en>VR Hand Tool offset: %s (Saved)</en>
+            <de>VR-Handwerkzeug-Versatz: %s (Gespeichert)</de>
+        </text>
+        <text name="vrHandToolOffset_reset">
+            <en>VR Hand Tool offset: %s reset (Saved)</en>
+            <de>VR-Handwerkzeug-Versatz: %s zurückgesetzt (Gespeichert)</de>
+        </text>
+        <text name="vrHandToolOffset_resetAll">
+            <en>VR Hand Tool offsets: all reset (Saved)</en>
+            <de>VR-Handwerkzeug-Versätze: alle zurückgesetzt (Gespeichert)</de>
+        </text>
         <text name="vrMotionControllers_set">
             <en>VR Motion Controllers: %s (Saved)</en>
             <de>VR-Motion-Controller: %s (Gespeichert)</de>
