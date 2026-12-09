@@ -3,11 +3,12 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
+. (Join-Path $PSScriptRoot "test_harness.ps1")
+Initialize-TestSuite -Filter $Filter
+
 $script = Join-Path $PSScriptRoot "check_release_tag.ps1"
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ("fs25vr-tag-test-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $scratch -Force | Out-Null
-
-$failures = New-Object System.Collections.Generic.List[string]
 
 function New-ModDesc([AllowNull()][string]$version) {
     $path = Join-Path $scratch ([Guid]::NewGuid().ToString("N") + "-modDesc.xml")
@@ -18,17 +19,7 @@ function New-ModDesc([AllowNull()][string]$version) {
 
 function Invoke-TagCheck([string]$tag, [string]$modDescPath) {
     $outputFile = Join-Path $scratch ([Guid]::NewGuid().ToString("N") + ".out")
-    $stdout = "$outputFile.stdout"
-    $stderr = "$outputFile.stderr"
-    $shell = (Get-Process -Id $PID).Path
-    $env:GITHUB_OUTPUT = $outputFile
-    try {
-        $process = Start-Process -FilePath $shell -PassThru -Wait -NoNewWindow `
-            -ArgumentList @("-NoProfile", "-NonInteractive", "-File", "`"$script`"", "-Tag", "`"$tag`"", "-ModDescPath", "`"$modDescPath`"") `
-            -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-    } finally {
-        Remove-Item Env:\GITHUB_OUTPUT
-    }
+    $result = Invoke-ScriptInProcess -ScriptPath $script -Parameters @{ Tag = $tag; ModDescPath = $modDescPath } -Environment @{ GITHUB_OUTPUT = $outputFile }
     $outputs = @{}
     if (Test-Path $outputFile) {
         foreach ($line in Get-Content $outputFile) {
@@ -36,20 +27,20 @@ function Invoke-TagCheck([string]$tag, [string]$modDescPath) {
         }
     }
     [pscustomobject]@{
-        ExitCode = $process.ExitCode
-        Message  = ((Get-Content $stdout -Raw) + (Get-Content $stderr -Raw))
+        ExitCode = $result.ExitCode
+        Output   = $result.Output
         Outputs  = $outputs
     }
 }
 
 function Assert-Passed($result) {
-    if ($result.ExitCode -ne 0) { throw "expected the check to pass, it exited $($result.ExitCode): $($result.Message)" }
+    if ($result.ExitCode -ne 0) { throw "expected the check to pass, it exited $($result.ExitCode): $($result.Output)" }
 }
 
 function Assert-Rejected($result, [string[]]$mentioning) {
     if ($result.ExitCode -eq 0) { throw "expected the check to fail, it passed" }
     foreach ($text in $mentioning) {
-        if ($result.Message -notlike "*$text*") { throw "expected the message to mention '$text', got: $($result.Message)" }
+        if ($result.Output -notlike "*$text*") { throw "expected the message to mention '$text', got: $($result.Output)" }
     }
     if ($result.Outputs.Count -ne 0) { throw "a failed check must write no outputs, it wrote: $($result.Outputs.Keys -join ', ')" }
 }
@@ -60,18 +51,7 @@ function Assert-Output($result, [string]$name, [string]$expected) {
 }
 
 function Assert-Reports($result, [string]$assetName) {
-    if ($result.Message -notlike "*assets are named $assetName*") { throw "expected the message to say the assets are named $assetName, got: $($result.Message)" }
-}
-
-function Test-Case([string]$name, [scriptblock]$body) {
-    if ($Filter -and $name -notlike $Filter) { return }
-    try {
-        & $body
-        Write-Host "PASS  $name"
-    } catch {
-        Write-Host "FAIL  $name -- $($_.Exception.Message)"
-        $failures.Add($name)
-    }
+    if ($result.Output -notlike "*assets are named $assetName*") { throw "expected the message to say the assets are named $assetName, got: $($result.Output)" }
 }
 
 try {
@@ -126,8 +106,4 @@ try {
     Remove-Item $scratch -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-if ($failures.Count -gt 0) {
-    Write-Host "$($failures.Count) test(s) failed."
-    exit 1
-}
-Write-Host "All tests passed."
+Complete-TestSuite
