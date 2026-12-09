@@ -8,7 +8,8 @@ local HAND_FIELDS = { "tracked", "x", "y", "z", "pitch", "yaw", "roll", "qx", "q
     "isValid", "isPositionTracked", "isOrientationTracked", "gripPoseTracked",
     "gripPoseX", "gripPoseY", "gripPoseZ", "gripPosePitch", "gripPoseYaw", "gripPoseRoll",
     "gripPoseQx", "gripPoseQy", "gripPoseQz", "gripPoseQw",
-    "trigger", "grip", "thumbX", "thumbY", "thumbClick", "buttonLower", "buttonUpper", "menu" }
+    "trigger", "grip", "thumbX", "thumbY", "thumbClick", "buttonLower", "buttonUpper", "menu",
+    "trackpadTouch", "trackpadX", "trackpadY", "trackpadPress" }
 local function hasAllFields(t)
     if type(t) ~= "table" then return false end
     for _, k in ipairs(HAND_FIELDS) do
@@ -46,6 +47,7 @@ _G.VRBridge = {
     getHandState = function(hand, out)
         if not hasAllFields(out) then
             out = { gripPoseTracked = true, thumbClick = false, buttonLower = false, buttonUpper = false, menu = false,
+                    trackpadTouch = false, trackpadX = 0, trackpadY = 0, trackpadPress = false,
                     grip = 0, thumbX = 0, thumbY = 0, gripPoseX = 0, gripPoseY = 0, gripPoseZ = 0,
                     gripPosePitch = 0, gripPoseYaw = 0, gripPoseRoll = 0,
                     gripPoseQx = 0, gripPoseQy = 0, gripPoseQz = 0, gripPoseQw = 1,

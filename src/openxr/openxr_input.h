@@ -27,6 +27,9 @@ public:
     static constexpr const char* kButtonUpperAction = "button_upper";
     static constexpr const char* kMenuAction = "menu";
     static constexpr const char* kHapticAction = "haptic";
+    static constexpr const char* kTrackpadAction = "trackpad";
+    static constexpr const char* kTrackpadTouchAction = "trackpad_touch";
+    static constexpr const char* kTrackpadForceAction = "trackpad_force";
 
     bool Create(IOpenXrDispatch& dispatch, XrInstance instance, XrSession session, bool hpMixedRealityController = false);
 
@@ -69,6 +72,9 @@ private:
     XrAction m_buttonUpperAction = XR_NULL_HANDLE;
     XrAction m_menuAction = XR_NULL_HANDLE;
     XrAction m_hapticAction = XR_NULL_HANDLE;
+    XrAction m_trackpadAction = XR_NULL_HANDLE;
+    XrAction m_trackpadTouchAction = XR_NULL_HANDLE;
+    XrAction m_trackpadForceAction = XR_NULL_HANDLE;
     std::array<XrSpace, kHandCount> m_aimSpaces{};
     std::array<XrSpace, kHandCount> m_gripSpaces{};
     std::array<HandState, kHandCount> m_hands{};

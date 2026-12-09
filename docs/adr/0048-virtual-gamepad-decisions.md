@@ -23,10 +23,12 @@ This record holds the non-obvious decisions behind the Virtual Gamepad on both s
     VRBridge.setVirtualGamepad(enabled, live)       tell the Injector what is wanted (sent when it changes)
       enabled  the saved `vrVirtualGamepad` setting
       live     Motion Controller input is on (`vrMotionControllers`); the pad reads neutral while it is not
-    VRBridge.setVirtualGamepadOptions(rumbleScale)  the player's Virtual Gamepad options, one positional argument per option
+    VRBridge.setVirtualGamepadOptions(rumbleScale, dpadChord, indexTrackpadStartBack)  the player's Virtual Gamepad options, one positional argument per option
                                                      (an option left out is its default; later options are added at the end);
                                                      sent when one changes and again after a map unload
       rumbleScale  the saved `vrVirtualGamepadRumble` setting, 0.0-1.0, default 0.5
+      indexTrackpadStartBack  the saved `vrVirtualGamepadTrackpad` setting, a boolean, default false (anything that is
+                   not a boolean reads as false); the left trackpad press is Start and the right one is Back
     VRBridge.getVirtualGamepad() -> present, slot, reason, leftGripHeld, rightGripHeld   what the game sees: the XInput
                                                      slot (0..3) while present, otherwise why not; and whether each hand's grip is
                                                      held as the pad reads it (the Injector owns that threshold and its hysteresis)
@@ -39,6 +41,9 @@ This record holds the non-obvious decisions behind the Virtual Gamepad on both s
     VRCompanion.virtualGamepadRumble   number 0.0-1.0, default 0.5 (DEFAULT_VIRTUAL_GAMEPAD_RUMBLE), saved as
                                        `vrSettings.virtualGamepadRumble` (`vrVirtualGamepadRumble [0.0-1.0]`: a number is clamped,
                                        applied at once and saved; no argument prints the value; anything else prints the usage).
+    VRCompanion.virtualGamepadTrackpad  boolean, default false (DEFAULT_VIRTUAL_GAMEPAD_TRACKPAD), saved as
+                                       `vrSettings.virtualGamepadTrackpad` (`vrVirtualGamepadTrackpad [on|off]`: applied at
+                                       once and saved; no argument prints the state; anything else prints the usage).
     VRCompanion:getVirtualGamepadStatus() -> string  one phrase for the status command
 
     VRCompanion.virtualGamepadDefaultsWritten  boolean, default false, saved: the VR-comfort default bindings have been
@@ -178,6 +183,7 @@ This record holds the non-obvious decisions behind the Virtual Gamepad on both s
 - **`VirtualGamepad`, `NoteCompanionPulse`**: The Companion Mod played a pulse of its own on `hand` (a Click Point tick, a Wheel Grab pulse) lasting `durationMs`: the game's rumble stays off that hand while it plays, then resumes.
 - **`VirtualGamepad`, `SetOwnedByRuntime`**: Detours are installed only while a live InjectorRuntime owns the pad, so the hooks can always find the pad that holds their originals. They are put in when the pad is wanted and the OpenXR session has its action set (checked when ownership begins, when the setting changes and at the start of every OpenXR frame).
 - **`VirtualGamepad`, `kGripPress`**: Grips are digital on the pad (LB / RB): pressed above this, released below the other.
+- **`VirtualGamepad::Options::indexTrackpadStartBack`, `kInputTrackpadPress`**: With the option on, a hand's trackpad press (`HandState::trackpadPress`: the Index trackpad's force past 0.5, held down to 0.3) adds Start (left) or Back (right) to the pad's buttons; with it off the pad is unchanged. `kInputTrackpadPress` (bit 128 of the in-use mask) makes the press read as released while the Companion Mod uses it, like the other inputs.
 - **`VirtualGamepad`, `kDefaultRumbleScale`, `SetOptions`**: The game's rumble plays on the Motion Controllers as short pulses, renewed on every OpenXR frame while a motor runs (a pulse that is not renewed dies out by itself), at a fraction of a gamepad's strength that the player sets (`vrVirtualGamepadRumble`): 0.5 until the Companion Mod sends one, the fixed scale the pad had before it was a setting. `SetOptions` takes the whole option set (every option the Companion Mod sends, an absent one meaning its default), clamps the strength to 0.0-1.0 and reads a value that is not a number as the default. At 0.0 no pulse is played for the game's rumble, and the Companion Mod's own pulses (`VRBridge.pulseHaptic`) are never scaled by it.
 - **`VirtualGamepad`, `kStickEngage`**: The right-stick D-pad chord (ADR-0028): with the right stick click held, a push of that stick is the D-pad and the stick reads centred. The thresholds are the ones the Companion Mod's own Snap Turn push used before that mapping was removed (0.7 / 0.4).
 - **`VirtualGamepad`, `kRsReleasePulseMs`**: A click let go without a push is reported as RS pressed for this long, so the game sees a press.

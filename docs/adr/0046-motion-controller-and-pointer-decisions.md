@@ -184,6 +184,10 @@ This record holds the non-obvious decisions behind the Motion Controllers as the
       buttonUpper        boolean  upper face button: Touch Y (left) / B (right), Index B, Reverb G2 Y (left) / B (right);
                                   first-generation WMR has none
       menu               boolean  menu button (Touch: left hand only; Index has none; WMR and Reverb G2: both hands)
+      trackpadTouch      boolean  Valve Index trackpad touched; false on every other profile
+      trackpadX, trackpadY  -1..1 Valve Index trackpad position; +X right, +Y up; 0 on every other profile
+      trackpadPress      boolean  Valve Index trackpad pressed: its force past 0.5, held until it falls below 0.3; false on
+                                  every other profile
       An untracked hand reports tracked = false, isValid = false, an identity aim pose and zeroed inputs.
 
     Per-frame cached state (updated once per VRCompanion:update by updateMotionControllers(dt)):

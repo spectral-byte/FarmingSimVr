@@ -47,6 +47,10 @@ struct HandState {
     bool buttonLower = false;   // lower face button: Touch X (left) / A (right), Index A
     bool buttonUpper = false;   // upper face button: Touch Y (left) / B (right), Index B
     bool menu = false;          // menu button (Touch left only; Index has none)
+    bool trackpadTouch = false;
+    float trackpadX = 0.0f;
+    float trackpadY = 0.0f;
+    bool trackpadPress = false;
 };
 struct PanelHit {
     bool hit = false;

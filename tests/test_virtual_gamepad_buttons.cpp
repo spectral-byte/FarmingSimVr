@@ -117,6 +117,26 @@ protected:
         EXPECT_EQ(HudState(), hudBefore) << "no HUD Toggle Action";
     }
 
+    void UseIndexControllers() {
+        headset.runtime->controllers.BindProfile(0, "/interaction_profiles/valve/index_controller");
+        headset.runtime->controllers.BindProfile(1, "/interaction_profiles/valve/index_controller");
+    }
+    static FakeOpenXrControllers::Inputs TrackpadPress(float force = 1.0f) {
+        FakeOpenXrControllers::Inputs inputs;
+        inputs.trackpadTouch = true;
+        inputs.trackpadForce = force;
+        return inputs;
+    }
+    void RestartSession(const std::string& settingsFile) {
+        lua_close(L);
+        L = luaL_newstate();
+        luaL_openlibs(L);
+        lua_pushcclosure(L, &MockPrint, "print", 0);
+        lua_setglobal(L, "print");
+        bridgeOwner = std::make_unique<fs25vr::VRBridge>(headset.manager, nullptr);
+        StartMod(settingsFile);
+    }
+
     static FakeOpenXrControllers::Inputs Thumb(float x, float y = 0.0f) {
         FakeOpenXrControllers::Inputs inputs;
         inputs.thumbX = x;
@@ -280,4 +300,111 @@ TEST_F(VirtualGamepadButtonsTest, ASettingsFileHoldingTheOldMappingChangesNothin
     }
     EXPECT_EQ(EvalLua(L, "savedXml['vrSettings.motionControllerMap.recenter']"), "buttonUpper") << "left as it was";
     EXPECT_NE(EvalLua(L, "#writtenKeys"), "0") << "settings were saved at all";
+}
+
+TEST_F(VirtualGamepadButtonsTest, TheIndexTrackpadPressIsNeitherStartNorBackUntilThePlayerTurnsTheOptionOn) {
+    ASSERT_NO_FATAL_FAILURE(StartMod());
+    UseIndexControllers();
+
+    Hold(kLeft, TrackpadPress());
+    EXPECT_EQ(Read().Gamepad.wButtons, 0);
+    Release(kLeft);
+    Hold(kRight, TrackpadPress());
+    EXPECT_EQ(Read().Gamepad.wButtons, 0);
+    EXPECT_EQ(EvalLua(L, "VRCompanion.virtualGamepadTrackpad"), "false");
+}
+
+TEST_F(VirtualGamepadButtonsTest, WithTheOptionOnTheLeftTrackpadPressIsStartAndTheRightOneIsBack) {
+    ASSERT_NO_FATAL_FAILURE(StartMod());
+    UseIndexControllers();
+    EvalLua(L, "runCommand('vrVirtualGamepadTrackpad', 'on')");
+    NextFrame(&headset);
+
+    Hold(kLeft, TrackpadPress());
+    EXPECT_EQ(Read().Gamepad.wButtons, XINPUT_GAMEPAD_START);
+    Release(kLeft);
+    EXPECT_EQ(Read().Gamepad.wButtons, 0);
+
+    Hold(kRight, TrackpadPress());
+    EXPECT_EQ(Read().Gamepad.wButtons, XINPUT_GAMEPAD_BACK);
+    Release(kRight);
+    EXPECT_EQ(Read().Gamepad.wButtons, 0);
+
+    Hold(kRight, TrackpadPress(0.2f));
+    EXPECT_EQ(Read().Gamepad.wButtons, 0) << "a touch is not a press";
+}
+
+TEST_F(VirtualGamepadButtonsTest, TheOptionTurnedBackOffTakesStartAndBackAwayAgainAndControllersThatAreNotIndexNeverGiveThem) {
+    ASSERT_NO_FATAL_FAILURE(StartMod());
+    headset.runtime->controllers.BindProfile(0, "/interaction_profiles/oculus/touch_controller");
+    headset.runtime->controllers.BindProfile(1, "/interaction_profiles/oculus/touch_controller");
+    EvalLua(L, "runCommand('vrVirtualGamepadTrackpad', 'on')");
+    NextFrame(&headset);
+    Hold(kLeft, TrackpadPress());
+    EXPECT_EQ(Read().Gamepad.wButtons, 0) << "a Touch controller has no trackpad";
+    Release(kLeft);
+
+    UseIndexControllers();
+    EvalLua(L, "runCommand('vrVirtualGamepadTrackpad', 'off')");
+    NextFrame(&headset);
+    Hold(kRight, TrackpadPress());
+    EXPECT_EQ(Read().Gamepad.wButtons, 0);
+}
+
+TEST_F(VirtualGamepadButtonsTest, TheBridgeTakesTheTrackpadOptionAsTheThirdArgumentAndAnythingButABooleanIsOff) {
+    ASSERT_NO_FATAL_FAILURE(StartMod());
+    UseIndexControllers();
+
+    EvalLua(L, "VRBridge.setVirtualGamepadOptions(nil, nil, true)");
+    Hold(kLeft, TrackpadPress());
+    EXPECT_EQ(Read().Gamepad.wButtons, XINPUT_GAMEPAD_START);
+    Release(kLeft);
+
+    EvalLua(L, "VRBridge.setVirtualGamepadOptions(nil, nil, 1)");
+    Hold(kLeft, TrackpadPress());
+    EXPECT_EQ(Read().Gamepad.wButtons, 0);
+    Release(kLeft);
+
+    EvalLua(L, "VRBridge.setVirtualGamepadOptions(nil, nil, true)");
+    EvalLua(L, "VRBridge.setVirtualGamepadOptions()");
+    Hold(kRight, TrackpadPress());
+    EXPECT_EQ(Read().Gamepad.wButtons, 0);
+}
+
+TEST_F(VirtualGamepadButtonsTest, TheTrackpadCommandWithoutAnArgumentPrintsTheStateAndTheUsageAndChangesNothing) {
+    ASSERT_NO_FATAL_FAILURE(StartMod());
+
+    const std::string fresh = EvalLua(L, "runCommand('vrVirtualGamepadTrackpad')");
+    EXPECT_NE(fresh.find("off"), std::string::npos) << fresh;
+    EXPECT_NE(fresh.find("Usage: vrVirtualGamepadTrackpad <on|off> (saved, off by default)"), std::string::npos) << fresh;
+    EXPECT_EQ(EvalLua(L, "tostring(savedXml['vrSettings.virtualGamepadTrackpad'])"), "nil");
+}
+
+TEST_F(VirtualGamepadButtonsTest, TheTrackpadCommandSetsSavesAndRefusesWhatIsNotOnOrOff) {
+    ASSERT_NO_FATAL_FAILURE(StartMod());
+
+    const std::string on = EvalLua(L, "runCommand('vrVirtualGamepadTrackpad', 'on')");
+    EXPECT_NE(on.find("Virtual Gamepad trackpad Start and Back set to: on (Saved)"), std::string::npos) << on;
+    EXPECT_EQ(EvalLua(L, "tostring(savedXml['vrSettings.virtualGamepadTrackpad'])"), "true");
+    EXPECT_NE(EvalLua(L, "runCommand('vrVirtualGamepadTrackpad')").find("is on"), std::string::npos);
+
+    const std::string bad = EvalLua(L, "runCommand('vrVirtualGamepadTrackpad', 'loud')");
+    EXPECT_NE(bad.find("Usage: vrVirtualGamepadTrackpad <on|off>"), std::string::npos) << bad;
+    EXPECT_EQ(EvalLua(L, "tostring(savedXml['vrSettings.virtualGamepadTrackpad'])"), "true");
+
+    EvalLua(L, "runCommand('vrVirtualGamepadTrackpad', 'off')");
+    EXPECT_EQ(EvalLua(L, "tostring(savedXml['vrSettings.virtualGamepadTrackpad'])"), "false");
+}
+
+TEST_F(VirtualGamepadButtonsTest, TheSavedTrackpadOptionSurvivesARestartAndReachesTheInjectorAgain) {
+    ASSERT_NO_FATAL_FAILURE(StartMod());
+    EvalLua(L, "runCommand('vrVirtualGamepadTrackpad', 'on')");
+    ASSERT_EQ(EvalLua(L, "tostring(savedXml['vrSettings.virtualGamepadTrackpad'])"), "true");
+
+    ASSERT_NO_FATAL_FAILURE(RestartSession("_G.savedXml = { ['vrSettings.virtualGamepadTrackpad'] = true }"));
+    UseIndexControllers();
+    NextFrame(&headset);
+
+    Hold(kLeft, TrackpadPress());
+    EXPECT_EQ(Read().Gamepad.wButtons, XINPUT_GAMEPAD_START);
 }
