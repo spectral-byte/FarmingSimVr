@@ -55,6 +55,53 @@ TEST(LuauTestRunnerTest, DetectsFailedLogsAsFailure) {
     EXPECT_NE(result.errorMessage.find("assertions failed"), std::string::npos);
 }
 
+TEST(LuauTestRunnerTest, MissingFileFailureIsNotCachedAcrossCalls) {
+    LuauTestRunner runner;
+    auto first = runner.ExecuteFile("tests/no_such_suite_file.luau");
+    auto second = runner.ExecuteFile("tests/no_such_suite_file.luau");
+    EXPECT_FALSE(first.success);
+    EXPECT_FALSE(second.success);
+    EXPECT_EQ(first.errorMessage, "File not found: tests/no_such_suite_file.luau");
+    EXPECT_EQ(second.errorMessage, "File not found: tests/no_such_suite_file.luau");
+}
+
+TEST(LuauTestRunnerTest, RepeatedIdenticalSourcePreservesCallerChunkNameInTraceback) {
+    const std::string code = "assert(false, 'boom')";
+    LuauTestRunner firstRunner;
+    auto first = firstRunner.ExecuteCode(code, "=first_chunk.luau");
+    EXPECT_FALSE(first.success);
+    EXPECT_NE(first.traceback.find("first_chunk.luau"), std::string::npos);
+    EXPECT_EQ(first.traceback.find("second_chunk.luau"), std::string::npos);
+
+    LuauTestRunner secondRunner;
+    auto second = secondRunner.ExecuteCode(code, "=second_chunk.luau");
+    EXPECT_FALSE(second.success);
+    EXPECT_NE(second.traceback.find("second_chunk.luau"), std::string::npos);
+    EXPECT_EQ(second.traceback.find("first_chunk.luau"), std::string::npos);
+}
+
+TEST(LuauTestRunnerTest, RepeatedSyntaxErrorsAreNotCachedAndPreserveChunkNames) {
+    const std::string badCode = "local bad syntax !!!";
+    LuauTestRunner firstRunner;
+    auto first = firstRunner.ExecuteCode(badCode, "=bad_one.luau");
+    EXPECT_FALSE(first.success);
+    EXPECT_NE(first.errorMessage.find("bad_one.luau"), std::string::npos);
+
+    LuauTestRunner secondRunner;
+    auto second = secondRunner.ExecuteCode(badCode, "=bad_two.luau");
+    EXPECT_FALSE(second.success);
+    EXPECT_NE(second.errorMessage.find("bad_two.luau"), std::string::npos);
+    EXPECT_EQ(second.errorMessage.find("bad_one.luau"), std::string::npos);
+}
+
+TEST(LuauTestRunnerTest, RepeatedLoadstringCallsIsolateStateAcrossRunners) {
+    const std::string script = "local f = loadstring('sharedMarker = (sharedMarker or 0) + 1; assert(sharedMarker == 1)')\nassert(type(f) == 'function')\nf()";
+    LuauTestRunner firstRunner;
+    EXPECT_TRUE(firstRunner.ExecuteCode(script, "=loadstring1.luau").success);
+    LuauTestRunner secondRunner;
+    EXPECT_TRUE(secondRunner.ExecuteCode(script, "=loadstring2.luau").success);
+}
+
 class LuauTestSuiteTest : public ::testing::Test {
 protected:
     LuauTestRunner runner;
