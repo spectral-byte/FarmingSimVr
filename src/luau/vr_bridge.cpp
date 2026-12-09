@@ -93,10 +93,24 @@ enum class DualBackendCombine {
     ActiveAllInactiveAny,
 };
 
+struct ActiveUpscalers {
+    bool ngx;
+    bool ffx;
+    bool inUse;
+};
+
+ActiveUpscalers FindActiveUpscalers(const NgxInterceptor* ngx, const FidelityFxInterceptor* ffx) {
+    const bool ngxInUse = ngx && ngx->GetActiveVirtualHandleCount() > 0;
+    const bool ffxInUse = ffx && ffx->GetActiveVirtualContextCount() > 0;
+    if (ngxInUse || ffxInUse) return {ngxInUse, ffxInUse, true};
+    return {ngx && ngx->IsAttached(), ffx && ffx->IsAttached(), false};
+}
+
 bool CombineUpscalerBackends(const NgxInterceptor* ngx, const FidelityFxInterceptor* ffx,
                              bool ngxValue, bool ffxValue, DualBackendCombine combine) {
-    const bool ngxActive = ngx && (ngx->IsAttached() || ngx->GetActiveVirtualHandleCount() > 0);
-    const bool ffxActive = ffx && (ffx->IsAttached() || ffx->GetActiveVirtualContextCount() > 0);
+    const ActiveUpscalers active = FindActiveUpscalers(ngx, ffx);
+    const bool ngxActive = active.ngx;
+    const bool ffxActive = active.ffx;
 
     if (ngxActive && !ffxActive) return ngxValue;
     if (ffxActive && !ngxActive) return ffxValue;
@@ -109,6 +123,15 @@ bool CombineUpscalerBackends(const NgxInterceptor* ngx, const FidelityFxIntercep
     if (ngx) return ngxValue;
     if (ffx) return ffxValue;
     return false;
+}
+
+template <typename Backend>
+void FillCorrectionState(VRBridge::UpscalerStatus& status, const Backend& backend) {
+    const bool disabledForSession = backend.IsMvFixDisabledForSession();
+    status.correctionActive = backend.IsMvFixEnabled() && !disabledForSession;
+    if (!status.correctionActive) {
+        status.correctionReason = disabledForSession ? backend.GetMvFixDisableReason() : "turned off with vrDlssMvFix";
+    }
 }
 
 }
@@ -167,32 +190,19 @@ const char* VRBridge::DescribeMvFixState() const {
 VRBridge::UpscalerStatus VRBridge::DescribeUpscaler() const {
     const NgxInterceptor* ngx = m_ngxInterceptor.get();
     const FidelityFxInterceptor* ffx = ResolveFidelityFxInterceptor();
-    const bool ngxInUse = ngx && ngx->GetActiveVirtualHandleCount() > 0;
-    const bool ffxInUse = ffx && ffx->GetActiveVirtualContextCount() > 0;
-    const bool ngxAttached = ngx && ngx->IsAttached();
-    const bool ffxAttached = ffx && ffx->IsAttached();
+    const ActiveUpscalers active = FindActiveUpscalers(ngx, ffx);
 
     UpscalerStatus status;
-    const bool dlss = ngxInUse || (!ffxInUse && ngxAttached);
-    const bool fsr3 = !dlss && (ffxInUse || ffxAttached);
-    if (!dlss && !fsr3) return status;
+    if (!active.inUse) return status;
 
     status.hasCorrection = true;
-    if (dlss) {
+    if (active.ngx) {
         status.upscaler = "DLSS";
-        const bool disabledForSession = ngx->IsMvFixDisabledForSession();
-        status.correctionActive = ngx->IsMvFixEnabled() && !disabledForSession;
-        if (!status.correctionActive) {
-            status.correctionReason = disabledForSession ? ngx->GetMvFixDisableReason() : "turned off with vrDlssMvFix";
-        }
+        FillCorrectionState(status, *ngx);
         status.autoNear = ngx->GetAutoNearEstimate();
     } else {
         status.upscaler = "FSR3";
-        const bool disabledForSession = ffx->IsMvFixDisabledForSession();
-        status.correctionActive = ffx->IsMvFixEnabled() && !disabledForSession;
-        if (!status.correctionActive) {
-            status.correctionReason = disabledForSession ? ffx->GetMvFixDisableReason() : "turned off with vrDlssMvFix";
-        }
+        FillCorrectionState(status, *ffx);
     }
     return status;
 }
