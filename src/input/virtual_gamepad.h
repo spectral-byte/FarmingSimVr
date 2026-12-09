@@ -29,7 +29,9 @@ public:
 
     static constexpr float kDefaultRumbleScale = 0.5f;
     struct Options {
+        enum class DpadStick { Right, Left, Off };
         float rumbleScale = kDefaultRumbleScale;
+        DpadStick dpadStick = DpadStick::Right;
         bool indexTrackpadStartBack = false;
     };
     void SetOptions(const Options& options);
@@ -113,8 +115,10 @@ private:
     bool IsPadSlot(std::unique_lock<std::mutex>& lock, DWORD userIndex);
     static bool ProbeRealPad(const RealPadProbe& probe, GetStateFn realGetState, DWORD slot);
     XINPUT_GAMEPAD BuildGamepadLocked();
-    void ApplyRightStickChordLocked(const HandState& right, XINPUT_GAMEPAD& pad, bool stickClickSuppressed);
-    void ResetRightStickChordLocked();
+    void ApplyStickChordLocked(uint32_t hand, const HandState& state, XINPUT_GAMEPAD& pad, bool stickClickSuppressed);
+    void ResetStickChordLocked(uint32_t hand);
+    void ResetStickChordsLocked();
+    bool HoldsChordLocked(uint32_t hand) const;
 
     void InstallHooks(std::unique_lock<std::mutex>& lock);
     void RollBackHooks(std::unique_lock<std::mutex>& lock);
@@ -144,10 +148,13 @@ private:
     std::array<WORD, 2> m_motorSpeed{};            // per hand: the left motor plays on the left hand, the right on the right
     std::array<double, 2> m_companionPulseUntilMs{}; // per hand, on the pad's clock
 
-    bool m_rightClickDown = false;  // the right stick click was down at the last look
-    Push m_rightPush = Push::None;  // the D-pad direction the chord reports now
-    bool m_rightClickPushed = false;  // this click has pushed: it will never report RS
-    double m_rsPulseUntilMs = 0.0;  // RS is reported pressed until this time (a click let go without a push)
+    struct StickChord {
+        bool clickDown = false;
+        Push push = Push::None;
+        bool clickPushed = false;
+        double pulseUntilMs = 0.0;
+    };
+    std::array<StickChord, 2> m_chord{};
     ClockMs m_clock;
 
     double NowMs() const;
