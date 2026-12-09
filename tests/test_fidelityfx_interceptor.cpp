@@ -632,6 +632,8 @@ public:
     bool fail = false;
     int invalidateCount = 0;
     std::string objectMotionFailure;
+    bool reportEveryCheck = false;
+    mvreproj::RecoveryStats recoveryWhenRecovering;
     std::vector<MvCorrectionRequest> corrections;
     std::vector<MvSelfCheckRequest> selfChecks;
     std::vector<MvSelfCheckReport> pendingReports;
@@ -653,6 +655,15 @@ public:
         r.output = output;
         if (inputs.correction && inputs.correction->objectMotion.mode != ObjectMotionMode::Off) {
             r.objectMotionFailure = objectMotionFailure;
+        }
+        if (reportEveryCheck && inputs.selfCheck) {
+            MvSelfCheckReport report;
+            report.eye = inputs.selfCheck->eye;
+            report.evalIndex = inputs.selfCheck->evalIndex;
+            if (inputs.correction && inputs.correction->objectMotion.mode == ObjectMotionMode::Recover) {
+                report.stats.recovery = recoveryWhenRecovering;
+            }
+            pendingReports.push_back(report);
         }
         return r;
     }
@@ -1110,6 +1121,92 @@ TEST_F(FfxMvProjectionDiagTest, TheRecoveryCountsOfAReadBackCheckAreLoggedNextTo
     EXPECT_LT(check, recovery);
 }
 
+class FfxRecoveryDiagTest : public FfxMvProjectionDiagTest {
+protected:
+    void ReportSecondEye() {
+        CameraRecordStore& cameras = m_bridge.GetCameraRecords();
+        cameras.AdvanceFrame();
+        ASSERT_TRUE(cameras.Report(FfxCamera(1, 10.064)));
+    }
+    void DispatchSubPass(uint32_t subPass) {
+        m_bridge.SetSubPassIndex(subPass);
+        auto desc = MakeDesc();
+        Dispatch(m_context, desc);
+    }
+    void PrimeRecoveryCounts() {
+        m_pass->reportEveryCheck = true;
+        m_pass->recoveryWhenRecovering.measured = true;
+        m_pass->recoveryWhenRecovering.samples = 800;
+        m_pass->recoveryWhenRecovering.hit = 600;
+        m_pass->recoveryWhenRecovering.depthRejected = 120;
+        m_pass->recoveryWhenRecovering.outOfSubrect = 40;
+        m_pass->recoveryWhenRecovering.other = 40;
+    }
+    size_t RecoveryLines() {
+        const std::string log = Log();
+        size_t n = 0;
+        for (size_t at = log.find("MvCheck Recovery"); at != std::string::npos; at = log.find("MvCheck Recovery", at + 1)) ++n;
+        return n;
+    }
+};
+
+TEST_F(FfxRecoveryDiagTest, TheSecondSubPassAsksForTheCheckAlongsideTheRecoveryAndLogsTheCounts) {
+    SetUpSdpWithRecords();
+    m_ffx.SetMvFixEnabled(true);
+    m_ffx.ArmDiagnostics(32);
+    DispatchSubPass(0);
+    ASSERT_NE(m_pass, nullptr);
+    PrimeRecoveryCounts();
+    ReportSecondEye();
+    DispatchSubPass(1);
+
+    ASSERT_NE(m_pass->lastInputs.selfCheck, nullptr);
+    ASSERT_NE(m_pass->lastInputs.correction, nullptr);
+    EXPECT_EQ(m_pass->corrections.back().objectMotion.mode, ObjectMotionMode::Recover);
+    EXPECT_EQ(m_pass->selfChecks.back().eye, 1u);
+    DispatchSubPass(1);
+    const std::string log = Log();
+    EXPECT_NE(log.find("FidelityFxInterceptor: [Diag] MvCheck Recovery Eye=1 Dispatch #"), std::string::npos) << log;
+    EXPECT_NE(log.find("hit=600 (75.0%) depthRejected=120 (15.0%) outOfSubrect=40 (5.0%) other=40 (5.0%) of 800 measured samples"),
+              std::string::npos) << log;
+}
+
+TEST_F(FfxRecoveryDiagTest, TheFirstSubPassLogsItsCheckWithoutRecoveryCounts) {
+    SetUpSdpWithRecords();
+    m_ffx.SetMvFixEnabled(true);
+    m_ffx.ArmDiagnostics(32);
+    DispatchSubPass(0);
+    ASSERT_NE(m_pass, nullptr);
+    PrimeRecoveryCounts();
+    DispatchSubPass(0);
+    DispatchSubPass(0);
+
+    EXPECT_EQ(m_pass->corrections.back().objectMotion.mode, ObjectMotionMode::Capture);
+    const std::string log = Log();
+    EXPECT_NE(log.find("MvCheck Eye=0 Dispatch #"), std::string::npos) << log;
+    EXPECT_EQ(RecoveryLines(), 0u) << log;
+}
+
+TEST_F(FfxRecoveryDiagTest, AlternateFrameRenderingLogsItsChecksWithoutRecoveryCounts) {
+    SetUpSdpWithRecords(VRRenderingMode::AFR);
+    m_ffx.SetMvFixEnabled(true);
+    m_ffx.ArmDiagnostics(32);
+    m_bridge.SetFrameParity(0);
+    auto desc = MakeDesc();
+    Dispatch(m_context, desc);
+    ASSERT_NE(m_pass, nullptr);
+    PrimeRecoveryCounts();
+    ReportSecondEye();
+    m_bridge.SetFrameParity(1);
+    Dispatch(m_context, desc);
+    Dispatch(m_context, desc);
+
+    EXPECT_EQ(m_pass->corrections.back().objectMotion.mode, ObjectMotionMode::Off);
+    const std::string log = Log();
+    EXPECT_NE(log.find("MvCheck Eye=1 Dispatch #"), std::string::npos) << log;
+    EXPECT_EQ(RecoveryLines(), 0u) << log;
+}
+
 TEST_F(FfxMvProjectionDiagTest, AReadBackCheckWithoutRecoveryLogsNoRecoveryLine) {
     SetUpSdpWithRecords();
     m_ffx.SetMvFixEnabled(true);
@@ -1425,6 +1522,38 @@ TEST_F(FfxObjectMotionTest, AStereoPresentationModeSwitchDropsTheCache) {
     Dispatch(m_context, desc);
 
     EXPECT_GT(m_pass->invalidateCount, before);
+}
+
+TEST_F(FfxObjectMotionTest, TurningVrDlssObjMotionOffAsksForNeitherTheCaptureNorTheRecoveryAndKeepsTheCorrection) {
+    SetUpSdpWithRecords();
+    m_ffx.SetMvFixEnabled(true);
+    m_ffx.SetObjectMotionEnabled(false);
+    DispatchSubPass(0);
+    ReportSecondEye();
+    DispatchSubPass(1);
+
+    ASSERT_EQ(m_pass->corrections.size(), 2u);
+    EXPECT_EQ(m_pass->corrections[0].objectMotion.mode, ObjectMotionMode::Off);
+    EXPECT_EQ(m_pass->corrections[1].objectMotion.mode, ObjectMotionMode::Off);
+    EXPECT_EQ(s_dispatchMotionVectors.back(), m_pass->output);
+    EXPECT_FALSE(m_ffx.IsObjectMotionActive());
+
+    m_ffx.SetObjectMotionEnabled(true);
+    m_bridge.GetCameraRecords().AdvanceFrame();
+    ASSERT_TRUE(m_bridge.GetCameraRecords().Report(FfxCamera(0, 10.1)));
+    DispatchSubPass(0);
+    EXPECT_EQ(m_pass->corrections.back().objectMotion.mode, ObjectMotionMode::Capture);
+    EXPECT_TRUE(m_ffx.IsObjectMotionActive());
+}
+
+TEST_F(FfxObjectMotionTest, TheToggleOfOneUpscalerLeavesTheOthersRequestsAlone) {
+    SetUpSdpWithRecords();
+    m_ffx.SetMvFixEnabled(true);
+    m_ngxShared->SetObjectMotionEnabled(false);
+    DispatchSubPass(0);
+    ASSERT_EQ(m_pass->corrections.size(), 1u);
+    EXPECT_EQ(m_pass->corrections[0].objectMotion.mode, ObjectMotionMode::Capture);
+    m_ngxShared->SetObjectMotionEnabled(true);
 }
 
 TEST_F(FfxObjectMotionTest, AFailedRecoveryOnlyTurnsTheRecoveryOffAndKeepsTheCorrection) {
