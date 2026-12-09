@@ -103,3 +103,25 @@
         local vehicleJoint = implement.attacherVehicle:getAttacherJointDescFromObject(implement)
         vehicleJoint.moveDown = false
     end
+
+    function S.tractorAndImplement()
+        _G.tractor = S.tractor({})
+        _G.plow = S.implement('plow')
+        S.lineUp(plow, tractor, 1)
+        S.detectAll()
+    end
+    function S.tractorWithAttachedImplement()
+        _G.tractor = S.tractor({})
+        _G.plow = S.implement('plow', { hasPto = true, hasHoses = true })
+        S.lineUp(plow, tractor, 1)
+        S.attach(tractor, plow, 1, 1)
+        S.detectAll()
+    end
+    function S.frontAndRear()
+        _G.tractor = S.tractor({ rear = { -0.4, -0.2, 2.0 }, front = { -1.2, -0.2, 1.0 } })
+        _G.rearPlow = S.implement('rearPlow')
+        _G.frontLoader = S.implement('frontLoader')
+        S.lineUp(rearPlow, tractor, 1)
+        S.lineUp(frontLoader, tractor, 2)
+        S.detectAll()
+    end

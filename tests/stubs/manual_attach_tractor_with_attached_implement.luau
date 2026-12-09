@@ -1,5 +1,0 @@
-    _G.tractor = StubManualAttach.tractor({})
-    _G.plow = StubManualAttach.implement('plow', { hasPto = true, hasHoses = true })
-    StubManualAttach.lineUp(plow, tractor, 1)
-    StubManualAttach.attach(tractor, plow, 1, 1)
-    StubManualAttach.detectAll()

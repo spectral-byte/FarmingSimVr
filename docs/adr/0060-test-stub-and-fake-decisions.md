@@ -184,6 +184,7 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
 - **`S.install`, `S.setActionEventText`**: g_inputBinding:setActionEventText: raises for an event that is not registered
 - **`_G.raycastClosest`, `if S.castSeesLooseObjects and StubHandTool and StubHandTool.castAtLooseObject...`**: the loose objects of the hands stubs are rigid bodies too, and the engine's cast reports them (a pallet in front of a door hides the door from it) unless a test turns that off to leave the choice to the nearer-wins rule alone
 - **`S.door`, `if options.noSaveId then object.saveId = nil end`**: a building's door has none, only the nodes of its i3d
+- **`_G.animatedCasts`**: The raycastClosest calls the Animated Objects support itself made (those of the Pointer Ray's length plus Object Grab's reach behind the fingertip), out of StubAnimatedObject.casts, for the tests that ask what it cast and with which mask. It was a chunk of its own once (animated_object_helpers.luau).
 
 ### `tests/stubs/console.luau`
 
@@ -777,18 +778,6 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
 
 - **`S.install`, `other`**: the PTO and hoses attachments (PowerTakeOffAttachment.lua, ConnectionHosesAttachment.lua): they act on the attached Implement alone (its attacher vehicle is where the PTO and hoses go), as the real ones do: a connect when it can be connected, else a disconnect. The Implement has a PTO or hoses when it says so (hasPto, hasHoses) and its vehicle has the outputs or targets for them. `prefix` names the variants: \<prefix>PerformMissing, \<prefix>ActionInfoMissing, \<prefix>ActionInfoReshaped.
 
-### `tests/stubs/manual_attach_front_and_rear.luau`
-
-- **the file**: Manual Attach: a tractor with an Implement at each hitch A tractor with an Implement lined up at each hitch: the rear one 2 m ahead (where the ray of kHandX runs), the front one nearer to the player and to the side (where the ray of a hand 0.8 m to the side runs, at world -1.2, -0.2, 1.0), so Manual Attach's own nearest candidate is the front one. \_G.tractor, \_G.rearPlow (joint 1), \_G.frontLoader (joint 2).
-
-### `tests/stubs/manual_attach_tractor_and_implement.luau`
-
-- **the file**: Manual Attach: a tractor and a plow The same tractor with a plow lined up at its rear hitch, as \_G.tractor and \_G.plow.
-
-### `tests/stubs/manual_attach_tractor_with_attached_implement.luau`
-
-- **the file**: Manual Attach: a tractor with a plow attached The same tractor with a plow that has a PTO and hoses already attached at its rear hitch, as \_G.tractor and \_G.plow (the PTO and the hoses are not connected yet).
-
 ### `tests/stubs/manual_attach_vehicles.luau`
 
 - **the file**:
@@ -821,6 +810,9 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
   ```
 
 - **`newVehicle`, `if options.pto or options.passThroughPto then`**: the vehicle side of the PTO and the hoses (PowerTakeOffs.lua, ConnectionHoses.lua), per attacher joint, beside it on the tractor's side: a PTO output with an output node 0.4 m above the joint and 0.3 m behind it, a hose target node 0.35 m to its +X and a custom hose target 0.35 m to its -X (both 0.15 m above and 0.3 m behind). options.pto / options.hoses: have them; options.passThroughPto: PTO outputs with no node of their own that skip to the vehicle's own attacher vehicle (a trailer passing the tractor's PTO on).
+- **`S.tractorAndImplement`**: Manual Attach: a tractor and a plow. The same tractor with a plow lined up at its rear hitch, as \_G.tractor and \_G.plow.
+- **`S.tractorWithAttachedImplement`**: Manual Attach: a tractor with a plow attached. The same tractor with a plow that has a PTO and hoses already attached at its rear hitch, as \_G.tractor and \_G.plow (the PTO and the hoses are not connected yet).
+- **`S.frontAndRear`**: Manual Attach: a tractor with an Implement at each hitch. An Implement lined up at each hitch: the rear one 2 m ahead (where the ray of kHandX runs), the front one nearer to the player and to the side (where the ray of a hand 0.8 m to the side runs, at world -1.2, -0.2, 1.0), so Manual Attach's own nearest candidate is the front one. \_G.tractor, \_G.rearPlow (joint 1), \_G.frontLoader (joint 2).
 
 ### `tests/stubs/model_loading.luau`
 

@@ -23,7 +23,6 @@ protected:
         StartOptions options;
         options.extraStubs = stubs_.c_str();
         ASSERT_NO_FATAL_FAILURE(Start(options));
-        ASSERT_EQ(RunLuauChunk(L, StubChunk("animated_object_helpers"), "=animatedObjectHelpers"), 0);
         if (withDoor) ASSERT_EQ(RunLuauChunk(L, kDoorAhead, "=door"), 0);
     }
 

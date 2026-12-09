@@ -261,13 +261,11 @@ add_executable(fs25_vr_tests
     tests/test_pointer_handover.cpp
     tests/test_haptics.cpp
     tests/test_virtual_gamepad.cpp
-    tests/test_virtual_gamepad_rumble.cpp
     tests/test_xinput_hooks.cpp
     tests/test_interactive_control_auto_on.cpp
     tests/test_menu_pointer_panel.cpp
     tests/test_menu_pointer.cpp
     tests/test_pointer_hand_switch.cpp
-    tests/test_virtual_gamepad_buttons.cpp
     tests/test_menu_scroll_back.cpp
     tests/test_wheel_grab_steering.cpp
     tests/test_wheel_grab.cpp
@@ -275,9 +273,7 @@ add_executable(fs25_vr_tests
     tests/test_cab_joystick.cpp
     tests/test_cab_joystick_skid_steer.cpp
     tests/test_cab_joystick_drive.cpp
-    tests/test_virtual_gamepad_menu_use.cpp
     tests/test_virtual_gamepad_cab_use.cpp
-    tests/test_virtual_gamepad_default_bindings.cpp
     tests/test_virtual_ngx_handle.cpp
     tests/test_dlss_evaluation.cpp
     tests/test_ngx_interceptor.cpp
@@ -295,22 +291,8 @@ add_executable(fs25_vr_tests
     tests/test_object_grab.cpp
     tests/test_object_grab_game.cpp
     tests/test_animated_objects.cpp
-    tests/test_animated_objects_haptics.cpp
-    tests/test_animated_objects_nearer.cpp
-    tests/test_animated_objects_pointer.cpp
-    tests/test_animated_objects_wraps.cpp
     tests/test_hover_label.cpp
-    tests/test_hover_label_setting.cpp
-    tests/test_hover_label_object_grab.cpp
-    tests/test_hover_label_coupling.cpp
-    tests/test_hover_label_click_point.cpp
-    tests/test_manual_attach_shared_cone.cpp
-    tests/test_manual_attach_hitch.cpp
-    tests/test_manual_attach_reach.cpp
-    tests/test_manual_attach_pointer.cpp
-    tests/test_manual_attach_wraps.cpp
-    tests/test_manual_attach_pto_hoses.cpp
-    tests/test_manual_attach_prompts.cpp
+    tests/test_manual_attach.cpp
     tests/test_crash_reporter.cpp
     tests/test_crash_dump_consistency.cpp
 )

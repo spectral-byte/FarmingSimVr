@@ -17,6 +17,9 @@ inline std::string ManualAttachStubs(const char* variant = "ok") {
 }
 
 constexpr const char* kTractorAhead = "_G.tractor = StubManualAttach.tractor({}); StubManualAttach.detectAll()";
+constexpr const char* kTractorAndImplement = "StubManualAttach.tractorAndImplement()";
+constexpr const char* kTractorWithAttachedImplement = "StubManualAttach.tractorWithAttachedImplement()";
+constexpr const char* kFrontAndRear = "StubManualAttach.frontAndRear()";
 // Where the ray of the hand at kHandX ends when it is on that rear hitch.
 constexpr const char* kRearHitch = "-0.40 -0.20 2.00";
 constexpr const char* kRearPtoStub = "-0.40 0.20 1.70";
@@ -31,7 +34,6 @@ protected:
         StartOptions options;
         options.extraStubs = stubs_.c_str();
         ASSERT_NO_FATAL_FAILURE(Start(options));
-        ASSERT_EQ(RunLuauChunk(L, StubChunk("animated_object_helpers"), "=animatedObjectHelpers"), 0);
     }
 
     void Lua(const std::string& chunk) { ASSERT_EQ(RunLuauChunk(L, chunk.c_str(), "=test"), 0) << chunk; }
@@ -50,7 +52,6 @@ protected:
         StartOptions options;
         options.extraStubs = stubs_.c_str();
         ASSERT_NO_FATAL_FAILURE(Start(options));
-        ASSERT_EQ(RunLuauChunk(L, StubChunk("animated_object_helpers"), "=animatedObjectHelpers"), 0);
     }
 
     void NoteManualAttachFunctions() {

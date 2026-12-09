@@ -1,6 +1,0 @@
-    _G.tractor = StubManualAttach.tractor({ rear = { -0.4, -0.2, 2.0 }, front = { -1.2, -0.2, 1.0 } })
-    _G.rearPlow = StubManualAttach.implement('rearPlow')
-    _G.frontLoader = StubManualAttach.implement('frontLoader')
-    StubManualAttach.lineUp(rearPlow, tractor, 1)
-    StubManualAttach.lineUp(frontLoader, tractor, 2)
-    StubManualAttach.detectAll()
