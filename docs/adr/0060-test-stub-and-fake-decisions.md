@@ -35,8 +35,43 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
                            the actions and their bindings per device, addBinding, saveToXMLFile, with variants that lack
                            the API or raise
     steering_vehicle       a cab vehicle with a Steering Wheel and the game's analog steering (StubSteer): the
-                           Drivable.setSteeringInput that records every call, a Steering Wheel node and the per-frame
-                           tick that moves the steering toward the input and turns the node (ADR-0027)
+                           Drivable.setSteeringInput and the pedal setters that record every call, a Steering Wheel node and the per-frame
+                           tick that moves the steering toward the input and turns the node (ADR-0027), and, for a cab that asks
+                           for `bounds`, the engine's bounding-sphere, shape-class and child functions that Wheel Grab's rim
+                           measurement reads (ADR-0049)
+    cylindered_vehicle     a vehicle with moving tools and joystick dashboards (StubCyl): the game's Cylindered.actionEventInput that
+                           records every call, the dashboards that tilt the joystick nodes and a tractor with a front loader
+                           (ADR-0061); a DashboardValueType class, made once, whose instance each equipped vehicle owns for
+                           `cylindered.movingTool` (setValue stores a closure in getSourceValue, as the game's does) and that
+                           the movingTool dashboards read their value through, so that a wrap of the class or of the instance
+                           is seen
+    cylindered_skid_steer  a skid steer with moving tools of its own, an empty attacher joint named by its joystick dashboards
+                           and a joystick whose hand target sits 0.43 m from its pivot, for StubCyl (run after
+                           cylindered_vehicle; ADR-0061), with `rangeDegrees` for the range the loader stick's dashboards
+                           are drawn over (15 by default)
+    cylindered_unmatched_sticks  a feller buncher whose right stick dashboards name axes none of its moving tools has
+                           (StubCyl.fellerBuncherCab, with `loaderStick` for a left stick that matches the main arm) and a
+                           folded harvester crane whose right stick has only inactive tools (StubCyl.foldedHarvesterCab), for
+                           StubCyl (run after cylindered_vehicle; ADR-0061)
+    drive_joystick_vehicle a skid steer whose steering node is a Drive Joystick (StubDrive.cab): the skid steer of
+                           cylindered_skid_steer with the Drivable steering node turned 10 degrees about a horizontal axis,
+                           a left-arm hand target 0.43 m from its pivot and a `speedDir` dashboard on its parent, with
+                           variants for no `speedDir` dashboard, a vertical axis and another rotation, no hand target, no
+                           loader stick, a turned seat, a hired helper, cruise control on (`cruiseOn`, with a spy on
+                           `setCruiseControlState` in StubDrive.cruiseCalls that tells the game's own call from another: the stub's game rule passes `true` as the second argument, which is the game's `noEventSend` parameter used as a marker; the game's `updateVehiclePhysics` passes one argument and the mod never calls the setter),
+                           a rest rotation between the speed node and the steering node (`restTurnDegrees`), a vehicle without a
+                           `rootNode` yet (`noRootNode`), a normal Steering Wheel (`normalWheel`), a rim for Wheel Grab to
+                           measure (`bounds`), the range the `speedDir` dashboard is drawn over (`driveRangeDegrees`, as a
+                           vector `0 0 r` to `0 0 -r` in radians; none by default, so the shared full deflection applies), a
+                           motor (`directionMode` 1 automatic or 2 manual, with `direction`, `speed`, `getDirectionChangeMode`,
+                           `getIsManualDirectionChangeActive` and `getLastSpeed`, and a `MotorGearShiftEvent` that records
+                           every direction change event in StubDrive.directionEvents and applies it to
+                           `spec_motorized.motor.currentDirection` on the next StubDrive.tick; `directionEventsLost` never
+                           applies them, `noEventClass` leaves the class out, StubDrive.eventsRaise makes it raise) and
+                           `hands`, passed on to `StubCyl.skidSteerCab`, and
+                           StubDrive.handAt(degrees, forwardDegrees), the grab point swung about the steering axis and tilted
+                           forward (toward the node's -Y, the vehicle's front) (run after steering_vehicle and
+                           cylindered_skid_steer; ADR-0061)
     hand_tool              a player on foot who holds Hand Tools (StubHandTool): the game's HandTool, Player and
                            PlayerTargeter, the pressure washer lance and another mod's tool (which the Companion Mod
                            does not support), with attachToolToCamera / getLookRay install variants and extension
@@ -914,7 +949,14 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
     an error and records nothing; the other categories work). StubSteer.failNextWheelCalls(n) makes only the next n
     such calls raise, in any variant.
     Run it BEFORE loading the Companion Mod to have Drivable there at file load, like the game; StubSteer.original is
-    the unwrapped function of the "ok" and "raises" variants.
+    the unwrapped function of the "ok" and "raises" variants. StubSteer.recording = false stops the record in
+    StubSteer.calls and the pedals in StubSteer.pedalCalls, for a test of what the Companion Mod allocates per update.
+    The class also has setAccelerationPedalInput and setBrakePedalInput (the game's Drivable: copied onto each vehicle by
+    equip like setSteeringInput), which record { pedal = "accelerate" or "brake", value } in StubSteer.pedalCalls and store the
+    clamped value like the game; StubSteer.pedalsRaise = true makes both raise. Each StubSteer.step tick reads axisAccelerate
+    minus axisBrake into spec.axisForward, clears both pedals like Drivable:onUpdate, and, for a vehicle with a
+    spec_drivable.cruiseControl that is on and a non-zero axisForward, calls vehicle:setCruiseControlState(0, true), the `true` being a marker for the spy of drive_joystick_vehicle and not an argument the game passes there, as
+    the game does in updateVehiclePhysics.
   StubSteer.keyboard / gamepad / wheelPeripheral (vehicle, value)  another device steering: the call it makes (by the
     variant's entry point); StubSteer.send(vehicle, value, isAnalog, category) is the general form.
   StubSteer.equip(vehicle, options) -> vehicle   makes a StubScene.cab vehicle steerable. Like the game it COPIES
@@ -939,6 +981,14 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
       helper            true: a hired helper is driving (getIsAIActive says yes), as in StubSteer.setHelper
       copyOfOriginal    true: the vehicle's copy of setSteeringInput is the unwrapped StubSteer.original, as if it was
                         copied before the Companion Mod wrapped the class
+      bounds            gives the Steering Wheel node an engine shape with a bounding sphere (the engine's measuring functions
+                        are installed only when a cab asks, and the node is no shape otherwise): "small", "normal" or "large"
+                        (sphere radius 0.10, 0.20, 0.33 m), "degenerate" (radius 0) or "missing" (no shape), or a table
+                        { size, radius, plane, centreX, onChild, raises }: radius overrides the size's, plane is the sphere
+                        centre's offset along the node's axis (default 0), centreX its offset across the axis in the shape's own
+                        frame (default 0), onChild puts the shape on a child node of the Steering Wheel (at the plane) instead
+                        of on the node itself, and raises makes every sphere query raise
+      turnedSeatBounds  the same for the Steering Wheel of its own that turnedSeatWheel gives the turned seat
   StubSteer.tick(dtMs)  one frame of the game's vehicle update for every equipped vehicle: the steering input of the
     last frame moves the steering value toward it (analog input at 2.5 steering durations per full range, keyboard
     input at 1), the input is cleared (so it must be sent again every frame), the wheels' rotated time follows, and the
@@ -954,6 +1004,13 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
     negative are the two ways the vehicle steers)
   StubSteer.rimPoint(vehicle, radius, angle, lift) -> x, y, z   the world position of the point on the wheel at
     `radius` from its axis and `lift` along it (default 0) when the wheel is turned to `angle` radians
+  StubSteer.shape(node, bounds)  gives a node the engine shape that `bounds` describes (as for StubSteer.equip) and, on the
+    first call, installs the engine globals Wheel Grab's rim measurement reads: getShapeBoundingSphere, which adds one to
+    StubSteer.sphereQueries[shape] for every call, raises when StubSteer.sphereQueryRaises is true or the node has no sphere in
+    StubSteer.shapeSpheres, and otherwise answers that table's { x, y, z, radius } in the shape's own frame; getHasClassId
+    and ClassIds (a node is a shape when StubSteer.shape made it one), and getNumOfChildren and getChildAt (the scene graph's
+    children in creation order), the last four only when the scene did not define them. StubSteer.install clears
+    sphereQueries, shapeSpheres and sphereQueryRaises, so a test counts from zero
   ```
 
 - **`StubSteer.equip`, `vehicle.setSteeringInput`**: Vehicle:load copies the class functions onto the instance

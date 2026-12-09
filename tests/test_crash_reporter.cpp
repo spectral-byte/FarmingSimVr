@@ -6,6 +6,7 @@
 #include "injector_binary.h"
 #include "proxy/dxgi_proxy.h"
 #include "proxy/mirror_window_controller.h"
+#include "stack_overflow_faults.h"
 #include <windows.h>
 #include <dxgi.h>
 #include <intrin.h>
@@ -35,17 +36,6 @@ __declspec(noinline) DWORD WINAPI WriteThroughANullPointer(void*) {
     volatile int* nowhere = nullptr;
     *nowhere = 1;
     return 0;
-}
-
-#pragma warning(suppress : 4717)
-__declspec(noinline) int RecurseUntilTheStackOverflows(int depth) {
-    volatile char page[4096];
-    page[0] = static_cast<char>(depth);
-    return RecurseUntilTheStackOverflows(depth + 1) + page[0];
-}
-
-DWORD WINAPI OverflowTheStack(void*) {
-    return static_cast<DWORD>(RecurseUntilTheStackOverflows(0));
 }
 
 HMODULE g_injector = nullptr;
@@ -591,6 +581,39 @@ int CrashLinesIn(const std::vector<std::string>& log) {
     return count;
 }
 
+std::optional<DWORD> HowAProcessWithoutTheInjectorEndsAStackOverflow() {
+    std::wstring command = L"\"" + std::filesystem::path(STACK_OVERFLOW_PROBE_PATH).make_preferred().wstring() + L"\"";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup,
+                        &process)) {
+        return std::nullopt;
+    }
+    CloseHandle(process.hThread);
+    DWORD ended = 0;
+    const bool finished =
+        WaitForSingleObject(process.hProcess, 30000) == WAIT_OBJECT_0 && GetExitCodeProcess(process.hProcess, &ended);
+    if (!finished) TerminateProcess(process.hProcess, 1);
+    CloseHandle(process.hProcess);
+    return finished ? std::optional<DWORD>(ended) : std::nullopt;
+}
+
+std::optional<std::string> WhyNoFilterCanSeeAStackOverflow() {
+    static const std::optional<DWORD> ended = HowAProcessWithoutTheInjectorEndsAStackOverflow();
+    if (!ended) {
+        ADD_FAILURE() << "Could not run " << STACK_OVERFLOW_PROBE_PATH;
+        return std::nullopt;
+    }
+    if (*ended == kExitWhenAFilterSawTheStackOverflow) return std::nullopt;
+    char text[200];
+    std::snprintf(text, sizeof(text),
+                  "Windows here hands a stack overflow to no filter: in a process without the Injector it ended with "
+                  "0x%08lX and no filter ran.",
+                  static_cast<unsigned long>(*ended));
+    return std::string(text);
+}
+
 class CrashReporterTest : public ::testing::Test {
 protected:
     void SetUp() override { RemoveFilesOfTheChild(); }
@@ -734,17 +757,20 @@ TEST_F(CrashReporterTest, ASecondCrashGoesStraightToThePreviousFilterAndAddsNoSe
 }
 
 TEST_F(CrashReporterTest, AStackOverflowLeavesTheCrashLineToo) {
+    if (const auto why = WhyNoFilterCanSeeAStackOverflow()) GTEST_SKIP() << *why;
     RunCrash(Fault::OverflowTheStack, FirstCall::EndsTheProcess, AfterTheFirstFactory(), kStackOverflow);
 
     EXPECT_TRUE(LastLogLineHas("Injector: Crash: exception 0xC00000FD"));
 }
 
 TEST_F(CrashReporterTest, AStackOverflowBeforeTheFirstFactoryCallStillEndsAsTheOverflow) {
+    if (const auto why = WhyNoFilterCanSeeAStackOverflow()) GTEST_SKIP() << *why;
     RunCrash(Fault::OverflowTheStack, FirstCall::EndsTheProcess, {}, kStackOverflow);
     EXPECT_FALSE(std::filesystem::exists(DumpPath()));
 }
 
 TEST_F(CrashReporterTest, AStackOverflowLeavesADumpToo) {
+    if (const auto why = WhyNoFilterCanSeeAStackOverflow()) GTEST_SKIP() << *why;
     RunCrash(Fault::OverflowTheStack, FirstCall::EndsTheProcess, AfterTheFirstFactory(), kStackOverflow);
 
     const Minidump dump(BytesOf(DumpPath()));
@@ -926,6 +952,7 @@ TEST_F(CrashReporterTest, AStuckDumpHelperDoesNotHangTheExitAndTheLogSaysThereIs
 class CrashWithLittleStackLeftTest : public CrashReporterTest, public ::testing::WithParamInterface<size_t> {};
 
 TEST_P(CrashWithLittleStackLeftTest, ADumpIsWrittenAndTheOverflowIsTheCrashReported) {
+    if (const auto why = WhyNoFilterCanSeeAStackOverflow()) GTEST_SKIP() << *why;
     RunCrash(Fault::OverflowTheStackWithGivenStackLeft, FirstCall::EndsTheProcess,
              AfterTheFirstFactoryWithLittleStackLeft(GetParam()), kStackOverflow);
 
@@ -936,6 +963,7 @@ TEST_P(CrashWithLittleStackLeftTest, ADumpIsWrittenAndTheOverflowIsTheCrashRepor
 }
 
 TEST_P(CrashWithLittleStackLeftTest, ACrashBeforeTheFirstFactoryStillEndsAsTheOverflow) {
+    if (const auto why = WhyNoFilterCanSeeAStackOverflow()) GTEST_SKIP() << *why;
     constexpr size_t kAmpleKilobytes = 48;
     RunCrash(Fault::OverflowTheStackWithGivenStackLeft, FirstCall::EndsTheProcess,
              BeforeAnyFactoryWithLittleStackLeft(GetParam()), kStackOverflow);

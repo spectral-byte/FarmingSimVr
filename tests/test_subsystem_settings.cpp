@@ -108,6 +108,8 @@ TEST_F(SubsystemSettingsTest, ASavedFileHoldsTheSameKeysAndValuesAsBeforeTheRegi
         run("vrPointerCone", "7")
         run("vrPointerLabels", "off")
         run("vrWheelGrab", "off")
+        run("vrWheelGrabGain", "2")
+        run("vrCabControls", "on")
         run("vrHandTools", "off")
         run("vrToolHand", "left")
         run("vrChainsawReach", "0.15")
@@ -126,6 +128,9 @@ TEST_F(SubsystemSettingsTest, ASavedFileHoldsTheSameKeysAndValuesAsBeforeTheRegi
         _G.saved = dumpSettings(SETTINGS_PATH)
     )luau", "=saveEverySetting"), 0);
     EXPECT_EQ(EvalLua(L, "saved"),
+        "vrSettings.cabControls=true\n"
+        "vrSettings.cabControlsDeadzone=2\n"
+        "vrSettings.cabControlsFullDeflection=20\n"
         "vrSettings.chainsawReach=0.15\n"
         "vrSettings.desktopMirror=false\n"
         "vrSettings.dlssNearClipCab=0.1\n"
@@ -179,7 +184,8 @@ TEST_F(SubsystemSettingsTest, ASavedFileHoldsTheSameKeysAndValuesAsBeforeTheRegi
         "vrSettings.virtualGamepad=true\n"
         "vrSettings.virtualGamepadDefaultsWritten=true\n"
         "vrSettings.virtualGamepadRecenterMigrated=true\n"
-        "vrSettings.wheelGrab=false");
+        "vrSettings.wheelGrab=false\n"
+        "vrSettings.wheelGrabGain=2");
 }
 
 TEST_F(SubsystemSettingsTest, AnOldFileLoadsToTheSameSettingsAndTheSameVRBridgeCallsAtMapLoad) {
@@ -189,6 +195,7 @@ TEST_F(SubsystemSettingsTest, AnOldFileLoadsToTheSameSettingsAndTheSameVRBridgeC
             ["vrSettings.pointerConeDegrees"] = 7,
             ["vrSettings.pointerLabels"] = false,
             ["vrSettings.wheelGrab"] = false,
+            ["vrSettings.wheelGrabGain"] = 1.5,
             ["vrSettings.handTools"] = false,
             ["vrSettings.toolHand"] = "left",
             ["vrSettings.chainsawReach"] = "0.15",

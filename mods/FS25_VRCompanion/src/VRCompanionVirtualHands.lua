@@ -299,8 +299,9 @@ local function noteAnchor(anchor, why)
     end
 end
 
-local function pinToWheel(self, hand, world)
+local function pinToHeldControl(self, hand, world)
     local x, y, z, qx, qy, qz, qw = self:getWheelGrabHandPose(hand)
+    if x == nil then x, y, z, qx, qy, qz, qw = self:getCabJoystickHandPose(hand) end
     if x ~= nil then
         world.x, world.y, world.z, world.qx, world.qy, world.qz, world.qw = x, y, z, qx, qy, qz, qw
     end
@@ -363,9 +364,9 @@ local function updateHand(self, hand, unavailable, anchor, aqx, aqy, aqz, aqw)
                 pose.gripPoseQx, pose.gripPoseQy, pose.gripPoseQz, pose.gripPoseQw, world, relative)
             if ok then
                 if relative.valid then
-                    pinToWheel(self, hand, world)
+                    pinToHeldControl(self, hand, world)
                     if placeHolder(entry, world, anchor, aqx, aqy, aqz, aqw) then
-                        local holdsTool = self:isHandHoldingHandTool(hand) == true
+                        local holdsTool = self:isHandHoldingHandTool(hand) == true or self:isHandHoldingCabJoystick(hand) == true
                         curlFingers(entry, pose, holdsTool)
                         status = "shown"
                         if not entry.geometryLogged then
@@ -493,7 +494,7 @@ function VRCompanion:placeVirtualHandsForRender()
                 world.x, world.y, world.z = wx, wy, wz
                 world.qx, world.qy, world.qz, world.qw = VRCompanion.multiplyQuaternions(lqx, lqy, lqz, lqw,
                     relative.qx, relative.qy, relative.qz, relative.qw)
-                pinToWheel(self, hand, world)
+                pinToHeldControl(self, hand, world)
                 placeHolder(entry, world, anchor, aqx, aqy, aqz, aqw)
             end
         end

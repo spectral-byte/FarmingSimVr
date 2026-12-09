@@ -310,7 +310,7 @@ This record holds the non-obvious decisions behind the Companion Mod core: the s
   leaves the other aiming. Its wrapper answers VRCompanion:getAimedLookRay (Core) and the game's own ray otherwise.
   ```
 
-- **`sortedNames`**: The declared names, sorted, so that the first reason found does not depend on the table's order.
+- **`sortedNames`, `Set.names`, `Set.whereNames`**: The declared names, sorted, so that the first reason found does not depend on the table's order. They are sorted once when the set is made (or are the declared `order`), and the `Class.function` name a problem is reported under is built once per function: `wrapAll` and `check` run every update for Wheel Grab and Cab Controls, and a table or a string made in them each time was a per-update allocation (`tests/test_cab_joystick_allocations.cpp` measures it).
 - **`Set:wrapInstance`**: Wraps the target's own copies of the named functions (each with its declared `make`), for as long as it is the target. A copy that is the class wrapper (or matches the class's current method while the class wrap reaches it) or is not the expected shape is left alone; one the game replaced since is wrapped again.
 - **`GameWraps.newGroup`**: Multi-target wrap pool (optionally weak-keyed via `{ weakTargets = true }`) for core and HUD hooks that wrap dynamic classes and live instances without giving up: skips targets that already inherit an active wrapped method from a base prototype (`rawget` + `__index` chain), tracks `hadOwn` so inherited methods are cleared back to `nil` on `liftAll()`, checks `rawget(target, methodName) == entry.wrapper` before restoring so downstream third-party wraps stay intact, and marks `entry.active = false` on lift so any remaining outer wrap passes straight through.
 
@@ -446,7 +446,7 @@ This record holds the non-obvious decisions behind the Companion Mod core: the s
 
 - **the file**: Test Suite: the Companion Mod allocates nothing per update in the Motion Controller poll and in the GUI visibility poll (the Stereo Dialog check), so the garbage collector adds no frame-time spikes. Seen from outside: the memory the Luau state holds across many updates of the public functions (VRCompanion:updateMotionControllers, VRCompanion:pollGuiVisibility) against a stubbed VRBridge, g_gui and g_inputBinding. A table or closure made per update would add to the count.
 - **`HAND_FIELDS`**: Both Motion Controllers tracked and moving: each read puts the hand somewhere new, filling the table the mod hands over in place the way the native binding does once the table holds every field.
-- **`DOWNSTREAM_UPDATES`**: The poll hands the polled hands on to the subsystems that act on them (Wheel Grab, menus, ...). Their own updates are their own tickets' concern: stood in for by nothing, so that this test measures the poll itself.
+- **`DOWNSTREAM_UPDATES`**: The poll hands the polled hands on to the subsystems that act on them (Wheel Grab, Cab Controls, menus, ...). Their own updates are their own tickets' concern: stood in for by nothing, so that this test measures the poll itself. Cab Controls' own update, with a joystick held and with a hand hovering, and its hand pose are measured by `tests/test_cab_joystick_allocations.cpp` (ADR-0061), which needs the whole vehicle and scene stubs.
 
 ### `tests/test_perf_trace.luau`
 

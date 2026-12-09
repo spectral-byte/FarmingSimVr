@@ -31,7 +31,9 @@ CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), modified: scaled, rigg
         <sourceFile filename="src/VRCompanionMotionControllers.lua"/>
         <sourceFile filename="src/VRCompanionMenuPointer.lua"/>
         <sourceFile filename="src/VRCompanionVirtualHands.lua"/>
+        <sourceFile filename="src/VRCompanionGrab.lua"/>
         <sourceFile filename="src/VRCompanionWheelGrab.lua"/>
+        <sourceFile filename="src/VRCompanionCabControls.lua"/>
         <sourceFile filename="src/VRCompanionVirtualGamepad.lua"/>
         <sourceFile filename="src/VRCompanionHandTools.lua"/>
         <sourceFile filename="src/VRCompanionObjectGrab.lua"/>
@@ -139,6 +141,14 @@ CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), modified: scaled, rigg
         <text name="vrWheelGrab_set">
             <en>VR Wheel Grab: %s (Saved)</en>
             <de>VR-Lenkradgreifen: %s (Gespeichert)</de>
+        </text>
+        <text name="vrWheelGrabGain_set">
+            <en>VR Wheel Grab Gain: %.2f (Saved)</en>
+            <de>VR-Lenkradgreifen-Verstärkung: %.2f (Gespeichert)</de>
+        </text>
+        <text name="vrCabControls_set">
+            <en>VR Cab Controls: %s (Saved)</en>
+            <de>VR-Kabinensteuerung: %s (Gespeichert)</de>
         </text>
         <text name="vrHud_safeAreaSet">
             <en>VR HUD Safe Area: Horizontal=%.2f, Vertical=%.2f (Saved)</en>

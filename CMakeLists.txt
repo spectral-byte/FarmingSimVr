@@ -183,6 +183,8 @@ target_link_libraries(injector PRIVATE fs25_vr_core)
 add_library(fake_nvngx SHARED tests/fake_nvngx.cpp)
 set_target_properties(fake_nvngx PROPERTIES OUTPUT_NAME nvngx)
 
+add_executable(stack_overflow_probe tests/stack_overflow_probe.cpp)
+
 add_executable(fs25_vr_tests
     tests/test_dll_lifecycle.cpp
     tests/test_math_utils.cpp
@@ -236,12 +238,43 @@ add_executable(fs25_vr_tests
     tests/test_virtual_gamepad_buttons.cpp
     tests/test_menu_scroll_back.cpp
     tests/test_wheel_grab_steering_wrap.cpp
+    tests/test_wheel_grab_shared_steering.cpp
     tests/test_wheel_grab.cpp
     tests/test_wheel_grab_pinned_hand.cpp
     tests/test_wheel_grab_vehicles.cpp
     tests/test_wheel_grab_pointer.cpp
     tests/test_wheel_grab_ending.cpp
     tests/test_wheel_grab_two_hands.cpp
+    tests/test_wheel_grab_gain.cpp
+    tests/test_wheel_grab_rim.cpp
+    tests/test_wheel_grab_gain_pull_away.cpp
+    tests/test_grab_module.cpp
+    tests/test_cab_joystick_input.cpp
+    tests/test_cab_joystick_game_changes.cpp
+    tests/test_cab_joystick_hands_win.cpp
+    tests/test_cab_joystick_diagnostics.cpp
+    tests/test_cab_joystick_settings.cpp
+    tests/test_cab_joystick_availability.cpp
+    tests/test_cab_joystick_discovery.cpp
+    tests/test_cab_joystick_grab.cpp
+    tests/test_cab_joystick_ending.cpp
+    tests/test_cab_joystick_ending_axes.cpp
+    tests/test_cab_joystick_axes.cpp
+    tests/test_cab_joystick_tilt_settings.cpp
+    tests/test_cab_joystick_pinned_hand.cpp
+    tests/test_cab_joystick_pointer.cpp
+    tests/test_cab_joystick_haptics.cpp
+    tests/test_cab_joystick_two_hands.cpp
+    tests/test_cab_joystick_allocations.cpp
+    tests/test_cab_joystick_skid_steer.cpp
+    tests/test_cab_joystick_drive.cpp
+    tests/test_cab_joystick_drive_steering.cpp
+    tests/test_cab_joystick_drive_holding.cpp
+    tests/test_cab_joystick_drive_pedals.cpp
+    tests/test_cab_joystick_full_deflection.cpp
+    tests/test_cab_joystick_loader_dashboard.cpp
+    tests/test_cab_joystick_drive_reverse.cpp
+    tests/test_cab_joystick_unmatched_sticks.cpp
     tests/test_virtual_gamepad_menu_use.cpp
     tests/test_virtual_gamepad_cab_use.cpp
     tests/test_virtual_gamepad_default_bindings.cpp
@@ -317,13 +350,14 @@ target_compile_definitions(fs25_vr_tests PRIVATE
     PROJECT_ROOT_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
     FAKE_NVNGX_PATH="$<TARGET_FILE:fake_nvngx>"
     INJECTOR_DLL_PATH="$<TARGET_FILE:injector>"
+    STACK_OVERFLOW_PROBE_PATH="$<TARGET_FILE:stack_overflow_probe>"
     FS25VR_LUAU_TAG="${FS25VR_LUAU_TAG}"
 )
-add_dependencies(fs25_vr_tests fake_nvngx)
+add_dependencies(fs25_vr_tests fake_nvngx stack_overflow_probe)
 
 option(FS25VR_WARNINGS_AS_ERRORS "Treat compiler warnings in the project's own code as errors" OFF)
 if(FS25VR_WARNINGS_AS_ERRORS AND MSVC)
-    foreach(target fs25_vr_core injector fs25_vr_tests fake_nvngx)
+    foreach(target fs25_vr_core injector fs25_vr_tests fake_nvngx stack_overflow_probe)
         target_compile_options(${target} PRIVATE /WX)
     endforeach()
 endif()

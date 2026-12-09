@@ -228,6 +228,20 @@ PERFORMANCE & SETTINGS
   * vrMotionControllers <on|off>         (use the Motion Controllers; on by default)
   * vrVirtualGamepad <on|off>            (the Motion Controllers as an Xbox pad you bind in the Controls screen; on by default)
   * vrWheelGrab <on|off>                 (steer by gripping the Steering Wheel with a Virtual Hand; on by default)
+  * vrWheelGrabGain [<gain>|reset]       (how far the Steering Wheel turns for each turn of your hands in Wheel Grab,
+                                          0.5 to 3.0; 1.0 turns it exactly as far as your hands, the default)
+  * vrCabControls <on|off>              (move a loader or crane with a joystick in the cab by gripping it with a Virtual Hand; off by default.
+                                         A vehicle whose left drive stick is its steering, such as a skid steer, has a Drive Joystick
+                                         under the same switch: grip its handle and tilt it to either side to steer, and on a skid steer tilt it
+                                         forward to drive forward and back to drive in reverse, whichever direction change
+                                         setting you play with (the machine brakes to a stop before it changes direction); gamepad and
+                                         keyboard steering and pedals lose while you hold it, and letting go gives them back to the game.
+                                         The loader's stick also moves with the arm you drive)
+  * vrCabControlsDeadzone [degrees]     (how far a hand tilts a Cab Joystick before it moves anything, 0 to 15; 2 by default)
+  * vrCabControlsFullDeflection [degrees]
+                                         (how far a hand tilts a Cab Joystick for full movement, 5 to 60; 20 by default. A stick the
+                                          game draws moving over a smaller range, such as the 15 degrees of a loader stick or the 8 degrees
+                                          of a Drive Joystick's drive axis, reaches full movement at that range instead)
   * vrHandTools <on|off>                 (hold the pressure washer lance, flashlight, chainsaw, spray can, horse brush and
                                           fishing rod in your Tool Hand; on by default)
   * vrToolHand <left|right>              (which Motion Controller is the Tool Hand; right by default)
