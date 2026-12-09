@@ -13,6 +13,21 @@ namespace fs25vr {
 
 namespace {
 constexpr float kMinRenderedFovRadians = 0.02f;
+
+static_assert(XR_SESSION_STATE_UNKNOWN == 0 && XR_SESSION_STATE_IDLE == 1 && XR_SESSION_STATE_READY == 2 &&
+                  XR_SESSION_STATE_SYNCHRONIZED == 3 && XR_SESSION_STATE_VISIBLE == 4 && XR_SESSION_STATE_FOCUSED == 5 &&
+                  XR_SESSION_STATE_STOPPING == 6 && XR_SESSION_STATE_LOSS_PENDING == 7 && XR_SESSION_STATE_EXITING == 8,
+              "VrSessionStateName names the XrSessionState values by number.");
+}
+
+void OpenXrManager::SetState(OpenXrState state) {
+    m_state.store(state);
+    PublishVrLifecycle(state);
+}
+
+void OpenXrManager::SetSessionState(XrSessionState state) {
+    m_sessionState = state;
+    PublishVrSessionState(state);
 }
 
 void OpenXrManager::SetPerformanceCounterSource(PerformanceCounterSource source) {
@@ -119,7 +134,7 @@ bool OpenXrManager::Initialize() {
 
     if (!CheckD3D12ExtensionSupport()) {
         LogInfo("Required OpenXR D3D12 extension unavailable. Entering Pass-Through Mode.");
-        m_state.store(OpenXrState::PassThrough);
+        SetState(OpenXrState::PassThrough);
         return true;
     }
 
@@ -147,7 +162,7 @@ bool OpenXrManager::Initialize() {
         std::stringstream ss;
         ss << "xrCreateInstance failed (result " << res << "). Silently entering Pass-Through Mode.";
         LogInfo(ss.str());
-        m_state.store(OpenXrState::PassThrough);
+        SetState(OpenXrState::PassThrough);
         return true;
     }
     m_runtimeInfo.win32TimeConversionEnabled = m_win32TimeConversionAvailable;
@@ -181,7 +196,7 @@ bool OpenXrManager::Initialize() {
 
         m_dispatch->DestroyInstance(m_instance);
         m_instance = XR_NULL_HANDLE;
-        m_state.store(OpenXrState::PassThrough);
+        SetState(OpenXrState::PassThrough);
         return true;
     }
 
@@ -237,7 +252,7 @@ bool OpenXrManager::Initialize() {
 
         m_dispatch->DestroyInstance(m_instance);
         m_instance = XR_NULL_HANDLE;
-        m_state.store(OpenXrState::PassThrough);
+        SetState(OpenXrState::PassThrough);
         return true;
     }
 
@@ -249,7 +264,7 @@ bool OpenXrManager::Initialize() {
        << std::hex << m_runtimeInfo.minFeatureLevel << std::dec << ").";
     LogInfo(ss.str());
 
-    m_state.store(OpenXrState::Active);
+    SetState(OpenXrState::Active);
     LogInfo("OpenXR lifecycle successfully established in Active VR Mode.");
     return true;
 }
@@ -284,10 +299,10 @@ void OpenXrManager::Shutdown() {
         m_dispatch->DestroyInstance(m_instance);
         m_instance = XR_NULL_HANDLE;
     }
-    m_state.store(OpenXrState::Uninitialized);
+    SetState(OpenXrState::Uninitialized);
     m_runtimeInfo = {};
     m_sessionRunning = false;
-    m_sessionState = XR_SESSION_STATE_UNKNOWN;
+    SetSessionState(XR_SESSION_STATE_UNKNOWN);
     m_beginSessionFailures = 0;
     m_frameBegun = false;
     m_frameState = {XR_TYPE_FRAME_STATE};
@@ -352,7 +367,7 @@ bool OpenXrManager::CreateSession(ID3D12Device* device, ID3D12CommandQueue* queu
         return false;
     }
     m_session.store(createdSession);
-    m_sessionState = XR_SESSION_STATE_IDLE;
+    SetSessionState(XR_SESSION_STATE_IDLE);
     LogInfo("OpenXrManager: Session created successfully; waiting for the runtime to report READY.");
 
     m_input.Create(*m_dispatch, m_instance, createdSession, m_runtimeInfo.hpMixedRealityControllerEnabled);
@@ -426,7 +441,7 @@ bool OpenXrManager::EnterPassThroughIfLost(XrResult res) {
 
 void OpenXrManager::HandleSessionStateChanged(XrSessionState state) {
     LogInfo("OpenXrManager: Session state " + std::to_string(m_sessionState) + " -> " + std::to_string(state));
-    m_sessionState = state;
+    SetSessionState(state);
 
     switch (state) {
     case XR_SESSION_STATE_READY:
@@ -498,7 +513,7 @@ void OpenXrManager::ReleaseAndEnterPassThrough(const char* reason) {
     m_frameBegun = false;
     m_sessionRunning = false;
     Shutdown();
-    m_state.store(OpenXrState::PassThrough);
+    SetState(OpenXrState::PassThrough);
 }
 
 bool OpenXrManager::CreateTrackingSpaces() {

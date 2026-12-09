@@ -8,6 +8,7 @@
 #include "openxr_types.h"
 #include "core/math_utils.h"
 #include "core/raii_utils.h"
+#include "core/vr_state.h"
 #include <atomic>
 #include <cmath>
 #include <functional>
@@ -19,12 +20,6 @@
 #include <vector>
 
 namespace fs25vr {
-
-enum class OpenXrState {
-    Uninitialized,
-    PassThrough,
-    Active
-};
 
 struct OpenXrRuntimeInfo {
     std::string runtimeName;
@@ -324,6 +319,8 @@ private:
 
     std::vector<XrViewConfigurationView> m_viewConfigViews;
 
+    void SetState(OpenXrState state);
+    void SetSessionState(XrSessionState state);
     void HandleSessionStateChanged(XrSessionState state);
     void BeginRunningSession();
     void EndRunningSession();

@@ -3,6 +3,7 @@
 #include "core/dll_lifecycle.h"
 #include "core/logger.h"
 #include "core/perf_trace.h"
+#include "core/vr_state.h"
 #include "fake_openxr_tracking.h"
 #include "luau/vr_bridge.h"
 #include "fake_openxr_events.h"
@@ -1611,6 +1612,71 @@ TEST(OpenXrManagerTest, SuppressesSwapchainAcquisitionWhenShouldRenderIsFalse) {
     EXPECT_EQ(mockDispatch->endFrameCalls, 1u);
     EXPECT_EQ(mockDispatch->lastFrameEndInfo.layerCount, 0u);
     EXPECT_EQ(mockDispatch->callOrderErrors, 0u);
+}
+
+TEST(OpenXrManagerTest, PublishesThePassThroughLifecycleWhenTheRuntimeIsUnavailable) {
+    auto mockDispatch = std::make_shared<MockOpenXrDispatch>();
+    mockDispatch->createInstanceResult = XR_ERROR_RUNTIME_UNAVAILABLE;
+
+    OpenXrManager manager(mockDispatch);
+    ASSERT_TRUE(manager.Initialize());
+
+    EXPECT_EQ(PublishedVrState().lifecycle, OpenXrState::PassThrough);
+}
+
+TEST(OpenXrManagerTest, PublishesTheActiveLifecycleOnceTheInstanceIsUp) {
+    auto mockDispatch = std::make_shared<MockOpenXrDispatch>();
+    mockDispatch->availableExtensions = { XR_KHR_D3D12_ENABLE_EXTENSION_NAME };
+
+    OpenXrManager manager(mockDispatch);
+    ASSERT_TRUE(manager.Initialize());
+
+    EXPECT_EQ(PublishedVrState().lifecycle, OpenXrState::Active);
+}
+
+TEST(OpenXrManagerTest, PublishesEverySessionStateChangeWithTheLifecycle) {
+    auto mockDispatch = std::make_shared<MockOpenXrDispatch>();
+    mockDispatch->availableExtensions = { XR_KHR_D3D12_ENABLE_EXTENSION_NAME };
+    mockDispatch->autoReadyOnCreateSession = false;
+    OpenXrManager manager(mockDispatch);
+    ASSERT_TRUE(manager.Initialize());
+    ASSERT_TRUE(manager.CreateSession());
+    EXPECT_EQ(PublishedVrState().sessionState, XR_SESSION_STATE_IDLE);
+
+    const XrSessionState states[] = { XR_SESSION_STATE_READY, XR_SESSION_STATE_SYNCHRONIZED, XR_SESSION_STATE_VISIBLE,
+                                      XR_SESSION_STATE_FOCUSED, XR_SESSION_STATE_VISIBLE, XR_SESSION_STATE_STOPPING };
+    for (XrSessionState state : states) {
+        mockDispatch->events.PushSessionState(state);
+        manager.PollEvents();
+        EXPECT_EQ(PublishedVrState().sessionState, state);
+        EXPECT_EQ(PublishedVrState().lifecycle, OpenXrState::Active);
+    }
+}
+
+TEST(OpenXrManagerTest, PublishesTheUninitializedLifecycleAndNoSessionAfterShutdown) {
+    auto mockDispatch = std::make_shared<MockOpenXrDispatch>();
+    mockDispatch->availableExtensions = { XR_KHR_D3D12_ENABLE_EXTENSION_NAME };
+    OpenXrManager manager(mockDispatch);
+    ASSERT_TRUE(manager.Initialize());
+    ASSERT_TRUE(manager.CreateSession());
+
+    manager.Shutdown();
+
+    EXPECT_EQ(PublishedVrState().lifecycle, OpenXrState::Uninitialized);
+    EXPECT_EQ(PublishedVrState().sessionState, XR_SESSION_STATE_UNKNOWN);
+}
+
+TEST(OpenXrManagerTest, PublishesPassThroughWithNoSessionWhenTheRuntimeRefusesTheSession) {
+    auto mockDispatch = std::make_shared<MockOpenXrDispatch>();
+    mockDispatch->availableExtensions = { XR_KHR_D3D12_ENABLE_EXTENSION_NAME };
+    mockDispatch->createSessionResult = XR_ERROR_RUNTIME_FAILURE;
+    OpenXrManager manager(mockDispatch);
+    ASSERT_TRUE(manager.Initialize());
+
+    EXPECT_FALSE(manager.CreateSession());
+
+    EXPECT_EQ(PublishedVrState().lifecycle, OpenXrState::PassThrough);
+    EXPECT_EQ(PublishedVrState().sessionState, XR_SESSION_STATE_UNKNOWN);
 }
 
 TEST(OpenXrManagerTest, CreateSessionDoesNotBeginUntilRuntimeReportsReady) {

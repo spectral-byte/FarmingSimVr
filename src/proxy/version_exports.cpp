@@ -1,6 +1,8 @@
+#include "core/vr_state.h"
 #include "proxy/version_exports.h"
 #include <windows.h>
 #include <winver.h>
+#include <cstdint>
 
 namespace {
 
@@ -80,4 +82,9 @@ extern "C" INT_PTR WINAPI Fs25Vr_GetFileVersionInfoByHandle(INT_PTR a, INT_PTR b
         return FALSE;
     }
     return fn(a, b, c, d);
+}
+
+extern "C" void WINAPI Fs25Vr_PublishVrState(std::int32_t lifecycle, std::int32_t sessionState) {
+    fs25vr::PublishVrLifecycle(static_cast<fs25vr::OpenXrState>(lifecycle));
+    fs25vr::PublishVrSessionState(sessionState);
 }
