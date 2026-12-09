@@ -26,6 +26,8 @@ VRCompanion.ACTION_EVENTS = {
 
 local activeEventsScratch = {}
 
+VRCompanion.refusedActionEvents = {}
+
 function VRCompanion:registerActionEvents(force)
     local inputBinding = g_inputBinding or _G.g_inputBinding
     if inputBinding == nil or type(inputBinding.registerActionEvent) ~= "function" then
@@ -142,6 +144,12 @@ function VRCompanion:registerActionEventsInContext(inputBinding, force, active)
                     print("[FS25_VR] Registered in-engine " .. row.action .. " event.")
                     self[row.loggedField] = true
                 end
+                self.refusedActionEvents[row.idField] = nil
+            else
+                if not self.refusedActionEvents[row.idField] then
+                    print("[FS25_VR] [Warning] Could not register in-engine " .. row.action .. " event.")
+                end
+                self.refusedActionEvents[row.idField] = true
             end
         end
     end
@@ -641,9 +649,18 @@ function VRCompanion:consoleCommandSetRenderingMode(modeStr)
     return string.format("Stereo Presentation Mode set to: %s (%s, Saved)", tostring(newMode), modeLabel)
 end
 
+function VRCompanion:hasUnattemptedActionEvent()
+    for _, row in ipairs(self.ACTION_EVENTS) do
+        if self[row.idField] == nil and not self.refusedActionEvents[row.idField] then
+            return true
+        end
+    end
+    return false
+end
+
 function VRCompanion:updateActionEvents()
     local bindingsChanged = self.inputBindingsChanged == true
-    if bindingsChanged or (self.frameTicks % 30 == 0) or (self.hudToggleActionEventId == nil) or (self.recenterActionEventId == nil) or (self.snapLeftActionEventId == nil) or (self.snapRightActionEventId == nil) or (self.toggleViewActionEventId == nil) or (self.seatSetActionEventId == nil) or (self.seatResetActionEventId == nil) then
+    if bindingsChanged or (self.frameTicks % 30 == 0) or self:hasUnattemptedActionEvent() then
         self.inputBindingsChanged = false
         self:registerActionEvents(bindingsChanged)
     end
@@ -662,5 +679,6 @@ VRCompanion:registerSubsystem("input", {
         end
         self.actionEventsContextName = nil
         self.missingInputEventsLogged = false
+        self.refusedActionEvents = {}
     end,
 })

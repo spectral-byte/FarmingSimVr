@@ -55,6 +55,7 @@ local function installBinding()
     }
     _G.g_currentMission = nil
     VRCompanion.actionEventsContextName = nil
+    VRCompanion.refusedActionEvents = {}
     for _, row in ipairs(SIX) do
         VRCompanion[row.idField] = nil
         VRCompanion[row.loggedField] = false
@@ -332,6 +333,72 @@ test("TheFrameTheControlledVehicleChangesRegistersTheEventsBeforeTheTransitionDo
         "the update has moved the events to the vehicle's context before the transition runs, got " .. tostring(registeredWhenTheTransitionBegan))
     assert(nextEventId - before == 2 * #SIX, "and the transition registers all seven again, got " .. (nextEventId - before))
     assert(contexts[#contexts] == "VEHICLE", "into the vehicle's context")
+end)
+
+local function refuseRegistration(refusedAction)
+    local registerActionEvent = _G.g_inputBinding.registerActionEvent
+    _G.g_inputBinding.registerActionEvent = function(self, actionName, ...)
+        if actionName == refusedAction then
+            return false, nil
+        end
+        return registerActionEvent(self, actionName, ...)
+    end
+end
+
+test("AnActionTheEngineRefusesIsRetriedOnlyOnThePeriodicTickAndNotEveryFrame", function()
+    installBinding()
+    refuseRegistration("VR_RESET_SEAT")
+    captureLogs()
+    VRCompanion:deleteMap()
+    VRCompanion:registerActionEvents(true)
+    assert(VRCompanion.seatResetActionEventId == nil, "the refused action has no id")
+    local modifications = #contexts
+
+    for tick = 1, 29 do
+        VRCompanion.frameTicks = tick
+        VRCompanion:updateActionEvents()
+    end
+    assert(#contexts == modifications, "no frame off the periodic tick registers again, got " .. (#contexts - modifications))
+
+    VRCompanion.frameTicks = 30
+    VRCompanion:updateActionEvents()
+    assert(#contexts == modifications + 1, "the periodic tick tries once more")
+    assert(countLogs("Could not register in-engine VR_RESET_SEAT event.") == 1, "the refusal is logged once, got "
+        .. countLogs("Could not register in-engine VR_RESET_SEAT event."))
+    cleanup()
+end)
+
+test("AnActionTheEngineRefusedIsRegisteredOnceItIsAccepted", function()
+    installBinding()
+    local registerActionEvent = _G.g_inputBinding.registerActionEvent
+    refuseRegistration("VR_RESET_SEAT")
+    VRCompanion:deleteMap()
+    VRCompanion:registerActionEvents(true)
+    _G.g_inputBinding.registerActionEvent = registerActionEvent
+
+    VRCompanion.frameTicks = 30
+    VRCompanion:updateActionEvents()
+    assert(VRCompanion.seatResetActionEventId ~= nil, "the next periodic tick registers it")
+    local modifications = #contexts
+    VRCompanion.frameTicks = 31
+    VRCompanion:updateActionEvents()
+    assert(#contexts == modifications, "and nothing is registered again afterwards")
+    cleanup()
+end)
+
+test("EveryActionEventRowIsWatchedForAMissingId", function()
+    installBinding()
+    VRCompanion:deleteMap()
+    VRCompanion:registerActionEvents(true)
+    for _, row in ipairs(VRCompanion.ACTION_EVENTS) do
+        VRCompanion[row.idField] = nil
+        local modifications = #contexts
+        VRCompanion.frameTicks = 1
+        VRCompanion:updateActionEvents()
+        assert(#contexts == modifications + 1, row.idField .. " that was never registered is registered at the next update")
+        assert(VRCompanion[row.idField] ~= nil, row.idField .. " has an id again")
+    end
+    cleanup()
 end)
 
 print(string.format("Action Event Tests: %d passed, %d failed", passed, failed))
