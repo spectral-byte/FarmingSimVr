@@ -367,6 +367,7 @@ TEST_F(SubsystemRegistryTest, EveryConsoleCommandTheModAddsExistsAfterMapLoadAnd
             "vrToggleView", "vrDlssMvScale", "vrDlssSharpness", "vrDlssPreset", "vrDlssSdpMvScale", "vrDlssMvFix",
             "vrDlssDepthModel", "vrDlssNearClip", "vrDlssNearClipCab", "vrDlssNearClipOutside", "vrDlssNearClipOnFoot",
             "vrDlssDiag", "vrRenderingMode", "vrHudGroupShow",
+            "vrHudReset",
             -- the subsystems
             "vrDesktopMirror", "vrFovOverscan", "vrMenuDistance", "vrMouseConfinement", "vrPerfTrace", "vrStatus", "vrSeatOffset",
             "vrFishCatch", "vrDialogDiagnostics", "vrDialogDepth", "vrDualPassPhysicsPause", "vrEyePairTrace",

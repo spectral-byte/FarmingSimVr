@@ -231,6 +231,10 @@ CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), modified: scaled, rigg
             <en>off</en>
             <de>ausgeblendet</de>
         </text>
+        <text name="vrHud_resetDone">
+            <en>VR HUD: Reset to defaults (Saved)</en>
+            <de>VR-HUD: Auf Standardwerte zurückgesetzt (Gespeichert)</de>
+        </text>
         <text name="vrSnapTurn_angleSet">
             <en>VR Snap Turn Angle: %.1f deg (Saved)</en>
             <de>VR-Blickdrehungswinkel: %.1f° (Gespeichert)</de>

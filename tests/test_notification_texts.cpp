@@ -152,6 +152,8 @@ const std::vector<Notification>& Notifications() {
           "VR HUD: Load Notification: Enabled (Saved)", "VR-HUD: Hinweis beim Kartenladen: Aktiviert (Gespeichert)" },
         { "HUD Load Notification off", Command("vrHudLoadNotification", { "false" }),
           "VR HUD: Load Notification: Disabled (Saved)", "VR-HUD: Hinweis beim Kartenladen: Deaktiviert (Gespeichert)" },
+        { "HUD reset", Command("vrHudReset", {}),
+          "VR HUD: Reset to defaults (Saved)", "VR-HUD: Auf Standardwerte zurückgesetzt (Gespeichert)" },
         { "HUD Group hidden", Command("vrHudGroupShow", { "map", "full", "off" }),
           "VR HUD: Map group off in Full HUD (Saved)",
           "VR-HUD: Gruppe Karte ausgeblendet im HUD-Modus Vollständig (Gespeichert)" },

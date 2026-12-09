@@ -219,6 +219,8 @@ PERFORMANCE & SETTINGS
                                           the middle of the view; 2.5 by default)
   * vrHudState <0|1|2>                   (the HUD state: 0 = Hidden, 1 = Streamlined, 2 = Full)
   * vrHudLoadNotification <true|false>   (show the HUD state in a notice when a savegame loads; off by default)
+  * vrHudReset                           (put every HUD setting back to its default and save; Seat Offsets, Menu
+                                          Distance, Motion Controllers and all other settings stay as they were)
   * vrDialogDepth [0.5-5.0]              (how far back the fish catch dialog reads in the headset, in metres; 2.5 by default)
   * vrMenuDistance [1.0-5.0]             (how far away menus, the main menu included, and 2D Floating Window Mode
                                           are shown, in metres; 1.5 by default)
