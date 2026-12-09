@@ -109,6 +109,7 @@ Open the console with `` ` `` / `~`. Commands that take arguments print their us
 | `vrHudSafeArea <horizontal> <vertical>` | Keep other HUD elements (warnings, notifications, other mods) inside the lens |
 | `vrHudState <0\|1\|2>` | Set the HUD state: 0 Hidden, 1 Streamlined, 2 Full. Saved |
 | `vrHudLoadNotification <true\|false>` | Show the HUD state in a notice when a savegame loads. Saved, off by default |
+| `vrHudReset` | Put the HUD back to its defaults at once: the HUD Safe Area, every HUD group's margins, scale and visibility in the Streamlined and Full HUD, the HUD depth and the load notification. Saved. Seat Offsets, Menu Distance, Motion Controllers and every other setting stay as they were |
 | `vrDialogDepth [0.5-5.0]` | How far back, in metres, the fish catch dialog (Highlands Fishing DLC) reads in the headset. Saved, 2.5 by default. No arguments reports the current value |
 | `vrRecenterMode [Both\|VehicleOnly\|toggle]` | What *Recenter view* resets: `Both` the vehicle camera and the VR tracking space, `VehicleOnly` the vehicle camera alone. Saved. No arguments reports the current mode |
 | `vrChainsawReach [<metres> \| default \| game]` | How far past the tip of its bar the chainsaw in your Tool Hand still finds a tree: 0 to 3 metres (`0.15` for contact-only cutting), or `default` / `game` for the game's own reach and end of cut, the default. Saved. No arguments reports the current value |
