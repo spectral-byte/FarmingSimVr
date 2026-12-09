@@ -199,6 +199,19 @@ ObjectMotionTexel CaptureObjectMotion(uint32_t x, uint32_t y, float depth, float
     return texel;
 }
 
+RecoveryClass ClassifyRecovery(RecoveryOutcome outcome) {
+    switch (outcome) {
+        case RecoveryOutcome::Applied:
+            return RecoveryClass::Hit;
+        case RecoveryOutcome::DepthRejected:
+            return RecoveryClass::DepthRejected;
+        case RecoveryOutcome::OutsideSubrect:
+            return RecoveryClass::OutOfSubrect;
+        default:
+            return RecoveryClass::Other;
+    }
+}
+
 RecoveryOutcome RecoverObjectMotion(uint32_t x, uint32_t y, float depth, float mvX, float mvY, float scaleX,
                                     float scaleY, uint32_t width, uint32_t height, const Projection& current,
                                     const Projection& previousFrame, const RelativeTransform& toPreviousFrame,
@@ -252,6 +265,25 @@ RecoveryOutcome CorrectMotionVectorWithRecovery(uint32_t x, uint32_t y, float de
     outX += addX;
     outY += addY;
     return outcome;
+}
+
+RecoveryClass EvaluateRegionRecovery(const RenderRegion& region, uint32_t gridX, uint32_t gridY, uint32_t grid,
+                                     const float* depth, uint32_t depthWidth, const float* mv, uint32_t mvWidth,
+                                     float scaleX, float scaleY, const Projection& current,
+                                     const Projection& previousFrame, const Projection& sameEye,
+                                     const RelativeTransform& toPreviousFrame, const RelativeTransform& toSameEye,
+                                     const ObjectMotionTexel* cache, bool gateNonStatic) {
+    const float aspect = RegionAspect(region);
+    Projection cur = current, prev = previousFrame, same = sameEye;
+    cur.aspect = prev.aspect = same.aspect = aspect;
+    const uint32_t x = GridSampleCoordinate(gridX, grid, region.width);
+    const uint32_t y = GridSampleCoordinate(gridY, grid, region.height);
+    const float d = depth[static_cast<size_t>(y + region.depthBaseY) * depthWidth + x + region.depthBaseX];
+    const size_t m = (static_cast<size_t>(y + region.mvBaseY) * mvWidth + x + region.mvBaseX) * 2;
+    float outX = 0.0f, outY = 0.0f;
+    return ClassifyRecovery(CorrectMotionVectorWithRecovery(x, y, d, mv[m], mv[m + 1], scaleX, scaleY, region.width,
+                                                            region.height, cur, prev, same, toPreviousFrame,
+                                                            toSameEye, cache, outX, outY, 1.0f, gateNonStatic));
 }
 
 bool operator==(const RenderRegion& a, const RenderRegion& b) {
@@ -405,6 +437,27 @@ SelfCheckStats Summarize(const SampleResult* samples, size_t count) {
             toCurrent.push_back(samples[i].errToCurrent);
         }
     }
+    for (size_t i = 0; i < count; ++i) {
+        switch (static_cast<RecoveryClass>(samples[i].recovery)) {
+            case RecoveryClass::Hit:
+                ++stats.recovery.hit;
+                break;
+            case RecoveryClass::DepthRejected:
+                ++stats.recovery.depthRejected;
+                break;
+            case RecoveryClass::OutOfSubrect:
+                ++stats.recovery.outOfSubrect;
+                break;
+            case RecoveryClass::Other:
+                ++stats.recovery.other;
+                break;
+            default:
+                break;
+        }
+    }
+    stats.recovery.samples = stats.recovery.hit + stats.recovery.depthRejected + stats.recovery.outOfSubrect +
+                             stats.recovery.other;
+    stats.recovery.measured = stats.recovery.samples > 0;
     stats.valid = static_cast<uint32_t>(toPrevious.size());
     stats.skipped = stats.total - stats.valid;
     stats.skippedFraction = stats.total ? static_cast<double>(stats.skipped) / stats.total : 0.0;

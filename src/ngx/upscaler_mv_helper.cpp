@@ -278,6 +278,8 @@ void LogSelfCheckReport(const char* logPrefix, const char* unit, UpscalerDiagnos
         LogInfo(FormatMvRawRangeReport(logPrefix, unit, report));
     }
     LogInfo(FormatMvSelfCheckReport(logPrefix, unit, report));
+    const std::string recovery = FormatMvRecoveryReport(logPrefix, unit, report);
+    if (!recovery.empty()) LogInfo(recovery);
 }
 
 }
