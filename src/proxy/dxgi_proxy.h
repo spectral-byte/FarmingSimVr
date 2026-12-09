@@ -58,6 +58,7 @@ public:
     bool OnPresent(IDXGISwapChain* swapChain, UINT syncInterval = 0, UINT flags = 0);
     bool OnPresent1(IDXGISwapChain1* swapChain, UINT syncInterval = 0, UINT flags = 0, const DXGI_PRESENT_PARAMETERS* params = nullptr);
     void OnPresentReturned(HRESULT presentResult = S_OK);
+    void OnPresentSuppressed();
     UINT EffectiveSyncInterval(UINT gameSyncInterval) const;
 
     bool IsPresentSuppressed() const { return m_lastPresentSuppressed; }
@@ -147,6 +148,8 @@ private:
     bool m_wasInQuadMode = false;
     bool m_lastPresentSuppressed = false;
     bool m_presentWasStereo = false;
+    std::atomic<bool> m_deviceLossLogged{ false };
+    void LogDeviceLoss(HRESULT presentResult);
     bool OnPresentImpl(IDXGISwapChain* swapChain, UINT syncInterval, UINT flags);
     PresentFacts GatherPresentFacts(IDXGISwapChain* swapChain, Microsoft::WRL::ComPtr<ID3D12Resource>& backBufferHolder,
                                     ID3D12Resource*& pBackBuffer);
