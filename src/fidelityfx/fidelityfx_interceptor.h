@@ -66,6 +66,7 @@ public:
     bool SetMvFixEnabled(bool enabled);
     bool IsMvFixEnabled() const { return m_mvRunner.IsEnabled(); }
     bool IsMvFixDisabledForSession() const { return m_mvRunner.IsDisabledForSession(); }
+    bool IsObjectMotionDisabled() const { return m_mvRunner.IsObjectMotionDisabled(); }
     std::string GetMvFixDisableReason() const;
     const char* DescribeMvFixState() const;
     void SetObjectMotionEnabled(bool enabled) { m_mvRunner.SetObjectMotionEnabled(enabled); }
@@ -91,7 +92,8 @@ private:
     void RecordDiagnostics(uint64_t dispatchIndex, uint32_t contextIndex, const ffxDispatchDescUpscale& desc,
                            bool reset, bool isDualPass);
 
-    bool ApplyMvCorrection(ffxDispatchDescUpscale& desc, uint32_t createFlags, uint32_t eye, uint64_t dispatchIndex,
+    bool ApplyMvCorrection(ffxDispatchDescUpscale& desc, uint32_t createFlags, uint32_t eye,
+                           bool alternatesEyeContexts, bool discontinuity, uint64_t dispatchIndex,
                            ffxApiResource& savedMv, const char*& state);
 
     mutable std::recursive_mutex m_mutex;

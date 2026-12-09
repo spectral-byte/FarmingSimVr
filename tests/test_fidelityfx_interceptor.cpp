@@ -630,9 +630,14 @@ public:
     MvPassInputs lastInputs;
     ID3D12Resource* output = reinterpret_cast<ID3D12Resource*>(0xBEEF);
     bool fail = false;
+    int invalidateCount = 0;
+    std::string objectMotionFailure;
+    bool reportEveryCheck = false;
+    mvreproj::RecoveryStats recoveryWhenRecovering;
     std::vector<MvCorrectionRequest> corrections;
     std::vector<MvSelfCheckRequest> selfChecks;
     std::vector<MvSelfCheckReport> pendingReports;
+    void InvalidateObjectMotion() override { ++invalidateCount; }
     std::vector<MvSelfCheckReport> PollSelfCheck() override {
         ++pollCount;
         std::vector<MvSelfCheckReport> out;
@@ -648,7 +653,42 @@ public:
         if (fail) { r.failureReason = "unsupported motion vector format"; return r; }
         r.ok = true;
         r.output = output;
+        if (inputs.correction && inputs.correction->objectMotion.mode != ObjectMotionMode::Off) {
+            r.objectMotionFailure = objectMotionFailure;
+        }
+        if (reportEveryCheck && inputs.selfCheck) {
+            MvSelfCheckReport report;
+            report.eye = inputs.selfCheck->eye;
+            report.evalIndex = inputs.selfCheck->evalIndex;
+            if (inputs.correction && inputs.correction->objectMotion.mode == ObjectMotionMode::Recover) {
+                report.stats.recovery = recoveryWhenRecovering;
+            }
+            pendingReports.push_back(report);
+        }
         return r;
+    }
+};
+
+volatile int s_dummyNgxCalls = 0;
+struct DummyNgx {
+    __declspec(noinline) static NVSDK_NGX_Result Create(ID3D12GraphicsCommandList*, NVSDK_NGX_Feature,
+                                                       NVSDK_NGX_Parameter*, NVSDK_NGX_Handle** out) {
+        static unsigned int nextId = 1;
+        s_dummyNgxCalls = s_dummyNgxCalls + 1;
+        auto* h = new NVSDK_NGX_Handle();
+        h->Id = nextId++;
+        *out = h;
+        return NVSDK_NGX_Result_Success;
+    }
+    __declspec(noinline) static NVSDK_NGX_Result Release(NVSDK_NGX_Handle* h) {
+        s_dummyNgxCalls = s_dummyNgxCalls + 2;
+        delete h;
+        return NVSDK_NGX_Result_Success;
+    }
+    __declspec(noinline) static NVSDK_NGX_Result Eval(ID3D12GraphicsCommandList*, const NVSDK_NGX_Handle*,
+                                                     const NVSDK_NGX_Parameter*, PFN_NVSDK_NGX_ProgressCallback) {
+        s_dummyNgxCalls = s_dummyNgxCalls + 4;
+        return NVSDK_NGX_Result_Success;
     }
 };
 
@@ -1081,6 +1121,92 @@ TEST_F(FfxMvProjectionDiagTest, TheRecoveryCountsOfAReadBackCheckAreLoggedNextTo
     EXPECT_LT(check, recovery);
 }
 
+class FfxRecoveryDiagTest : public FfxMvProjectionDiagTest {
+protected:
+    void ReportSecondEye() {
+        CameraRecordStore& cameras = m_bridge.GetCameraRecords();
+        cameras.AdvanceFrame();
+        ASSERT_TRUE(cameras.Report(FfxCamera(1, 10.064)));
+    }
+    void DispatchSubPass(uint32_t subPass) {
+        m_bridge.SetSubPassIndex(subPass);
+        auto desc = MakeDesc();
+        Dispatch(m_context, desc);
+    }
+    void PrimeRecoveryCounts() {
+        m_pass->reportEveryCheck = true;
+        m_pass->recoveryWhenRecovering.measured = true;
+        m_pass->recoveryWhenRecovering.samples = 800;
+        m_pass->recoveryWhenRecovering.hit = 600;
+        m_pass->recoveryWhenRecovering.depthRejected = 120;
+        m_pass->recoveryWhenRecovering.outOfSubrect = 40;
+        m_pass->recoveryWhenRecovering.other = 40;
+    }
+    size_t RecoveryLines() {
+        const std::string log = Log();
+        size_t n = 0;
+        for (size_t at = log.find("MvCheck Recovery"); at != std::string::npos; at = log.find("MvCheck Recovery", at + 1)) ++n;
+        return n;
+    }
+};
+
+TEST_F(FfxRecoveryDiagTest, TheSecondSubPassAsksForTheCheckAlongsideTheRecoveryAndLogsTheCounts) {
+    SetUpSdpWithRecords();
+    m_ffx.SetMvFixEnabled(true);
+    m_ffx.ArmDiagnostics(32);
+    DispatchSubPass(0);
+    ASSERT_NE(m_pass, nullptr);
+    PrimeRecoveryCounts();
+    ReportSecondEye();
+    DispatchSubPass(1);
+
+    ASSERT_NE(m_pass->lastInputs.selfCheck, nullptr);
+    ASSERT_NE(m_pass->lastInputs.correction, nullptr);
+    EXPECT_EQ(m_pass->corrections.back().objectMotion.mode, ObjectMotionMode::Recover);
+    EXPECT_EQ(m_pass->selfChecks.back().eye, 1u);
+    DispatchSubPass(1);
+    const std::string log = Log();
+    EXPECT_NE(log.find("FidelityFxInterceptor: [Diag] MvCheck Recovery Eye=1 Dispatch #"), std::string::npos) << log;
+    EXPECT_NE(log.find("hit=600 (75.0%) depthRejected=120 (15.0%) outOfSubrect=40 (5.0%) other=40 (5.0%) of 800 measured samples"),
+              std::string::npos) << log;
+}
+
+TEST_F(FfxRecoveryDiagTest, TheFirstSubPassLogsItsCheckWithoutRecoveryCounts) {
+    SetUpSdpWithRecords();
+    m_ffx.SetMvFixEnabled(true);
+    m_ffx.ArmDiagnostics(32);
+    DispatchSubPass(0);
+    ASSERT_NE(m_pass, nullptr);
+    PrimeRecoveryCounts();
+    DispatchSubPass(0);
+    DispatchSubPass(0);
+
+    EXPECT_EQ(m_pass->corrections.back().objectMotion.mode, ObjectMotionMode::Capture);
+    const std::string log = Log();
+    EXPECT_NE(log.find("MvCheck Eye=0 Dispatch #"), std::string::npos) << log;
+    EXPECT_EQ(RecoveryLines(), 0u) << log;
+}
+
+TEST_F(FfxRecoveryDiagTest, AlternateFrameRenderingLogsItsChecksWithoutRecoveryCounts) {
+    SetUpSdpWithRecords(VRRenderingMode::AFR);
+    m_ffx.SetMvFixEnabled(true);
+    m_ffx.ArmDiagnostics(32);
+    m_bridge.SetFrameParity(0);
+    auto desc = MakeDesc();
+    Dispatch(m_context, desc);
+    ASSERT_NE(m_pass, nullptr);
+    PrimeRecoveryCounts();
+    ReportSecondEye();
+    m_bridge.SetFrameParity(1);
+    Dispatch(m_context, desc);
+    Dispatch(m_context, desc);
+
+    EXPECT_EQ(m_pass->corrections.back().objectMotion.mode, ObjectMotionMode::Off);
+    const std::string log = Log();
+    EXPECT_NE(log.find("MvCheck Eye=1 Dispatch #"), std::string::npos) << log;
+    EXPECT_EQ(RecoveryLines(), 0u) << log;
+}
+
 TEST_F(FfxMvProjectionDiagTest, AReadBackCheckWithoutRecoveryLogsNoRecoveryLine) {
     SetUpSdpWithRecords();
     m_ffx.SetMvFixEnabled(true);
@@ -1274,6 +1400,245 @@ TEST_F(FfxMvCorrectionTest, SelfCheckUsesConsistentDispatchFovEvenWithoutCorrect
     EXPECT_NEAR(m_pass->selfChecks[0].previous.tanHalfFovY, std::tan(0.4f), 1e-6f);
 }
 
+class FfxObjectMotionTest : public FfxMvCorrectionTest {
+protected:
+    void ReportSecondEye() {
+        CameraRecordStore& cameras = m_bridge.GetCameraRecords();
+        cameras.AdvanceFrame();
+        ASSERT_TRUE(cameras.Report(FfxCamera(1, 10.064)));
+    }
+    void DispatchSubPass(uint32_t subPass) {
+        m_bridge.SetSubPassIndex(subPass);
+        auto desc = MakeDesc();
+        Dispatch(m_context, desc);
+    }
+    void SetUpCapturedFirstSubPass() {
+        SetUpSdpWithRecords();
+        m_ffx.SetMvFixEnabled(true);
+        DispatchSubPass(0);
+    }
+};
+
+TEST_F(FfxObjectMotionTest, TheFirstSubPassAsksForTheCaptureStampedWithItsFrame) {
+    SetUpSdpWithRecords();
+    m_ffx.SetMvFixEnabled(true);
+    DispatchSubPass(0);
+
+    ASSERT_EQ(m_pass->corrections.size(), 1u);
+    EXPECT_EQ(m_pass->corrections[0].objectMotion.mode, ObjectMotionMode::Capture);
+    EXPECT_EQ(m_pass->corrections[0].objectMotion.frame, 2u);
+}
+
+TEST_F(FfxObjectMotionTest, TheSecondSubPassAsksForTheRecoveryOfTheFrameTheFirstOneCaptured) {
+    SetUpCapturedFirstSubPass();
+    ReportSecondEye();
+    DispatchSubPass(1);
+
+    ASSERT_EQ(m_pass->corrections.size(), 2u);
+    EXPECT_EQ(m_pass->corrections[1].objectMotion.mode, ObjectMotionMode::Recover);
+    EXPECT_EQ(m_pass->corrections[1].objectMotion.frame, m_pass->corrections[0].objectMotion.frame);
+    EXPECT_FALSE(m_pass->corrections[1].gateNonStatic);
+}
+
+TEST_F(FfxObjectMotionTest, TheCaptureAndTheRecoveryShareOnePassInstance) {
+    SetUpCapturedFirstSubPass();
+    ReportSecondEye();
+    DispatchSubPass(1);
+    EXPECT_EQ(m_factoryCalls, 1);
+    EXPECT_EQ(m_pass->recordCount, 2);
+}
+
+TEST_F(FfxObjectMotionTest, AlternateFrameRenderingAsksForNeitherTheCaptureNorTheRecovery) {
+    SetUpSdpWithRecords(VRRenderingMode::AFR);
+    m_ffx.SetMvFixEnabled(true);
+    m_bridge.SetFrameParity(0);
+    auto desc = MakeDesc();
+    Dispatch(m_context, desc);
+    ReportSecondEye();
+    m_bridge.SetFrameParity(1);
+    Dispatch(m_context, desc);
+
+    ASSERT_EQ(m_pass->corrections.size(), 2u);
+    EXPECT_EQ(m_pass->corrections[0].objectMotion.mode, ObjectMotionMode::Off);
+    EXPECT_EQ(m_pass->corrections[1].objectMotion.mode, ObjectMotionMode::Off);
+}
+
+TEST_F(FfxObjectMotionTest, AMissingEyeZeroRecordMeansNeitherACorrectionNorARecoveryRequest) {
+    SetUpCapturedFirstSubPass();
+    m_bridge.GetCameraRecords().AdvanceFrame();
+    ReportSecondEye();
+    DispatchSubPass(1);
+
+    ASSERT_EQ(m_pass->corrections.size(), 1u);
+}
+
+TEST_F(FfxObjectMotionTest, ADiscontinuityFlushBetweenTheSubPassesDropsTheCacheAndTheRecoveryRequest) {
+    SetUpCapturedFirstSubPass();
+    m_ffx.TriggerDiscontinuityFlush();
+    ReportSecondEye();
+    const int before = m_pass->invalidateCount;
+    DispatchSubPass(1);
+
+    ASSERT_EQ(m_pass->corrections.size(), 2u);
+    EXPECT_EQ(m_pass->corrections[1].objectMotion.mode, ObjectMotionMode::Off);
+    EXPECT_GT(m_pass->invalidateCount, before);
+}
+
+TEST_F(FfxObjectMotionTest, AFlushBeforeTheFirstSubPassStillCapturesFreshData) {
+    SetUpSdpWithRecords();
+    m_ffx.SetMvFixEnabled(true);
+    m_ffx.TriggerDiscontinuityFlush();
+    DispatchSubPass(0);
+
+    ASSERT_EQ(m_pass->corrections.size(), 1u);
+    EXPECT_EQ(m_pass->corrections[0].objectMotion.mode, ObjectMotionMode::Capture);
+}
+
+TEST_F(FfxObjectMotionTest, AMenuDropsTheCacheWithoutReachingThePass) {
+    SetUpCapturedFirstSubPass();
+    const int before = m_pass->invalidateCount;
+    const int records = m_pass->recordCount;
+    m_bridge.SetMenuVisible(true);
+    DispatchSubPass(0);
+
+    EXPECT_GT(m_pass->invalidateCount, before);
+    EXPECT_EQ(m_pass->recordCount, records);
+}
+
+TEST_F(FfxObjectMotionTest, TwoDimensionalModeDropsTheCache) {
+    SetUpCapturedFirstSubPass();
+    const int before = m_pass->invalidateCount;
+    m_bridge.Set2DViewActive(true);
+    DispatchSubPass(0);
+
+    EXPECT_GT(m_pass->invalidateCount, before);
+}
+
+TEST_F(FfxObjectMotionTest, AStereoPresentationModeSwitchDropsTheCache) {
+    SetUpCapturedFirstSubPass();
+    const int before = m_pass->invalidateCount;
+    m_bridge.SetRenderingMode(VRRenderingMode::AFR);
+    auto desc = MakeDesc();
+    Dispatch(m_context, desc);
+
+    EXPECT_GT(m_pass->invalidateCount, before);
+}
+
+TEST_F(FfxObjectMotionTest, TurningVrDlssObjMotionOffAsksForNeitherTheCaptureNorTheRecoveryAndKeepsTheCorrection) {
+    SetUpSdpWithRecords();
+    m_ffx.SetMvFixEnabled(true);
+    m_ffx.SetObjectMotionEnabled(false);
+    DispatchSubPass(0);
+    ReportSecondEye();
+    DispatchSubPass(1);
+
+    ASSERT_EQ(m_pass->corrections.size(), 2u);
+    EXPECT_EQ(m_pass->corrections[0].objectMotion.mode, ObjectMotionMode::Off);
+    EXPECT_EQ(m_pass->corrections[1].objectMotion.mode, ObjectMotionMode::Off);
+    EXPECT_EQ(s_dispatchMotionVectors.back(), m_pass->output);
+    EXPECT_FALSE(m_ffx.IsObjectMotionActive());
+
+    m_ffx.SetObjectMotionEnabled(true);
+    m_bridge.GetCameraRecords().AdvanceFrame();
+    ASSERT_TRUE(m_bridge.GetCameraRecords().Report(FfxCamera(0, 10.1)));
+    DispatchSubPass(0);
+    EXPECT_EQ(m_pass->corrections.back().objectMotion.mode, ObjectMotionMode::Capture);
+    EXPECT_TRUE(m_ffx.IsObjectMotionActive());
+}
+
+TEST_F(FfxObjectMotionTest, TheToggleOfOneUpscalerLeavesTheOthersRequestsAlone) {
+    SetUpSdpWithRecords();
+    m_ffx.SetMvFixEnabled(true);
+    m_ngxShared->SetObjectMotionEnabled(false);
+    DispatchSubPass(0);
+    ASSERT_EQ(m_pass->corrections.size(), 1u);
+    EXPECT_EQ(m_pass->corrections[0].objectMotion.mode, ObjectMotionMode::Capture);
+    m_ngxShared->SetObjectMotionEnabled(true);
+}
+
+TEST_F(FfxObjectMotionTest, AFailedRecoveryOnlyTurnsTheRecoveryOffAndKeepsTheCorrection) {
+    SetUpCapturedFirstSubPass();
+    m_pass->objectMotionFailure = "object motion texture creation failed (0x8007000e)";
+    ReportSecondEye();
+    DispatchSubPass(1);
+    EXPECT_TRUE(m_ffx.IsObjectMotionDisabled());
+    EXPECT_FALSE(m_ffx.IsMvFixDisabledForSession());
+    EXPECT_TRUE(m_ffx.IsMvFixEnabled());
+
+    m_bridge.GetCameraRecords().AdvanceFrame();
+    ASSERT_TRUE(m_bridge.GetCameraRecords().Report(FfxCamera(0, 10.1)));
+    DispatchSubPass(0);
+    ASSERT_EQ(m_pass->corrections.size(), 3u);
+    EXPECT_EQ(m_pass->corrections[2].objectMotion.mode, ObjectMotionMode::Off);
+    EXPECT_EQ(s_dispatchMotionVectors.back(), m_pass->output);
+}
+
+class FfxObjectMotionWithDlssTest : public FfxObjectMotionTest {
+protected:
+    FfxFakeMvPass* m_ngxPass = nullptr;
+    NgxParameterImpl m_ngxParams;
+    NVSDK_NGX_Handle* m_ngxHandle = nullptr;
+
+    void SetUp() override {
+        FfxObjectMotionTest::SetUp();
+        m_ngxShared->SetVRBridge(&m_bridge);
+        m_ngxShared->SetMotionVectorPassFactory([this](ID3D12GraphicsCommandList*) {
+            auto pass = std::make_unique<FfxFakeMvPass>();
+            m_ngxPass = pass.get();
+            return std::unique_ptr<IMotionVectorPass>(std::move(pass));
+        });
+        m_ngxShared->SetMvFixEnabled(true);
+        m_ngxParams.Set(NVSDK_NGX_Parameter_Width, 1920u);
+        m_ngxParams.Set(NVSDK_NGX_Parameter_Height, 1080u);
+        m_ngxParams.Set(NVSDK_NGX_Parameter_Depth, m_engineDepth);
+        m_ngxParams.Set(NVSDK_NGX_Parameter_MotionVectors, m_engineMv);
+        ASSERT_TRUE(m_ngxShared->AttachDirect(&DummyNgx::Create, &DummyNgx::Release, &DummyNgx::Eval));
+        ASSERT_EQ(DummyNgx::Create(nullptr, NVSDK_NGX_Feature_SuperSampling, &m_ngxParams, &m_ngxHandle),
+                  NVSDK_NGX_Result_Success);
+    }
+    void TearDown() override {
+        DummyNgx::Release(m_ngxHandle);
+        m_ngxShared->DetachAll();
+        FfxObjectMotionTest::TearDown();
+    }
+    void EvaluateDlss(uint32_t subPass) {
+        m_bridge.SetSubPassIndex(subPass);
+        DummyNgx::Eval(m_cmdList, m_ngxHandle, &m_ngxParams, nullptr);
+    }
+};
+
+TEST_F(FfxObjectMotionWithDlssTest, AnFsrRecoveryFailureLeavesTheDlssRecoveryUntouched) {
+    SetUpCapturedFirstSubPass();
+    EvaluateDlss(0);
+    ASSERT_NE(m_ngxPass, nullptr);
+    ASSERT_EQ(m_ngxPass->corrections.size(), 1u);
+    EXPECT_EQ(m_ngxPass->corrections[0].objectMotion.mode, ObjectMotionMode::Capture);
+
+    m_pass->objectMotionFailure = "ffx boom";
+    ReportSecondEye();
+    DispatchSubPass(1);
+    ASSERT_TRUE(m_ffx.IsObjectMotionDisabled());
+    EXPECT_FALSE(m_ngxShared->IsObjectMotionDisabled());
+    EvaluateDlss(1);
+    ASSERT_EQ(m_ngxPass->corrections.size(), 2u);
+    EXPECT_EQ(m_ngxPass->corrections[1].objectMotion.mode, ObjectMotionMode::Recover);
+}
+
+TEST_F(FfxObjectMotionWithDlssTest, ADlssRecoveryFailureLeavesTheFsrRecoveryUntouched) {
+    SetUpCapturedFirstSubPass();
+    EvaluateDlss(0);
+    ASSERT_NE(m_ngxPass, nullptr);
+
+    m_ngxPass->objectMotionFailure = "ngx boom";
+    ReportSecondEye();
+    EvaluateDlss(1);
+    ASSERT_TRUE(m_ngxShared->IsObjectMotionDisabled());
+    EXPECT_FALSE(m_ffx.IsObjectMotionDisabled());
+    DispatchSubPass(1);
+    ASSERT_EQ(m_pass->corrections.size(), 2u);
+    EXPECT_EQ(m_pass->corrections[1].objectMotion.mode, ObjectMotionMode::Recover);
+}
+
 TEST_F(FfxMvCorrectionTest, FsrMvFixStateIsDecoupledFromNgxFailureAndWorksWithoutNgx) {
     VRBridge ffxOnlyBridge(nullptr, nullptr);
     m_ffx.SetVRBridge(&ffxOnlyBridge);
@@ -1305,28 +1670,6 @@ TEST_F(FfxMvCorrectionTest, FsrMvFixStateIsDecoupledFromNgxFailureAndWorksWithou
     ngxParams.Set(NVSDK_NGX_Parameter_MotionVectors, m_engineMv);
     m_ngxShared->SetVRBridge(&m_bridge);
 
-    static volatile int s_dummyNgxCalls = 0;
-    struct DummyNgx {
-        __declspec(noinline) static NVSDK_NGX_Result Create(ID3D12GraphicsCommandList*, NVSDK_NGX_Feature,
-                                                           NVSDK_NGX_Parameter*, NVSDK_NGX_Handle** out) {
-            static unsigned int nextId = 1;
-            s_dummyNgxCalls = s_dummyNgxCalls + 1;
-            auto* h = new NVSDK_NGX_Handle();
-            h->Id = nextId++;
-            *out = h;
-            return NVSDK_NGX_Result_Success;
-        }
-        __declspec(noinline) static NVSDK_NGX_Result Release(NVSDK_NGX_Handle* h) {
-            s_dummyNgxCalls = s_dummyNgxCalls + 2;
-            delete h;
-            return NVSDK_NGX_Result_Success;
-        }
-        __declspec(noinline) static NVSDK_NGX_Result Eval(ID3D12GraphicsCommandList*, const NVSDK_NGX_Handle*,
-                                                         const NVSDK_NGX_Parameter*, PFN_NVSDK_NGX_ProgressCallback) {
-            s_dummyNgxCalls = s_dummyNgxCalls + 4;
-            return NVSDK_NGX_Result_Success;
-        }
-    };
     ASSERT_TRUE(m_ngxShared->AttachDirect(&DummyNgx::Create, &DummyNgx::Release, &DummyNgx::Eval));
     auto pfnCreate = &DummyNgx::Create;
     auto pfnRelease = &DummyNgx::Release;

@@ -157,6 +157,7 @@ public:
     bool SetMvFixEnabled(bool enabled);
     bool IsMvFixEnabled() const { return m_mvRunner.IsEnabled(); }
     bool IsMvFixDisabledForSession() const { return m_mvRunner.IsDisabledForSession(); }
+    bool IsObjectMotionDisabled() const { return m_mvRunner.IsObjectMotionDisabled(); }
     std::string GetMvFixDisableReason() const;
     void SetObjectMotionEnabled(bool enabled) { m_mvRunner.SetObjectMotionEnabled(enabled); }
     bool IsObjectMotionEnabled() const { return m_mvRunner.IsObjectMotionEnabled(); }
