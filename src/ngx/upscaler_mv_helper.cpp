@@ -300,6 +300,10 @@ void LogSelfCheckReport(const char* logPrefix, const char* unit, UpscalerDiagnos
     LogInfo(FormatMvSelfCheckReport(logPrefix, unit, report));
     const std::string recovery = FormatMvRecoveryReport(logPrefix, unit, report);
     if (!recovery.empty()) LogInfo(recovery);
+    const std::string engineMotion = FormatMvEngineMotionReport(logPrefix, unit, report);
+    if (!engineMotion.empty()) LogInfo(engineMotion);
+    const std::string objectMotion = FormatMvObjectMotionReport(logPrefix, unit, report);
+    if (!objectMotion.empty()) LogInfo(objectMotion);
 }
 
 }

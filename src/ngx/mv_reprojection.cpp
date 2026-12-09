@@ -199,6 +199,43 @@ ObjectMotionTexel CaptureObjectMotion(uint32_t x, uint32_t y, float depth, float
     return texel;
 }
 
+uint32_t PackRecovery(RecoveryClass cls, float predictedDepth) {
+    uint32_t packed = static_cast<uint32_t>(cls);
+    if (cls == RecoveryClass::Hit || cls == RecoveryClass::DepthRejected) {
+        const float steps = (std::max)(predictedDepth, 0.0f) * kRecoveryDepthStepsPerMetre + 0.5f;
+        const uint32_t clamped = steps >= 65535.0f ? 65535u : static_cast<uint32_t>(steps);
+        packed |= clamped << kRecoveryDepthShift;
+    }
+    return packed;
+}
+
+RecoveryClass UnpackRecoveryClass(uint32_t packed) {
+    return static_cast<RecoveryClass>(packed & kRecoveryClassMask);
+}
+
+float UnpackPredictedDepth(uint32_t packed) {
+    return static_cast<float>(packed >> kRecoveryDepthShift) / kRecoveryDepthStepsPerMetre;
+}
+
+float EngineMotionDifference(uint32_t x, uint32_t y, float depth, float mvX, float mvY, float scaleX, float scaleY,
+                             uint32_t width, uint32_t height, const Projection& current,
+                             const Projection& previousFrame, const RelativeTransform& toPreviousFrame) {
+    if (!(depth > 0.0f)) return kNotMeasuredPx;
+    if (!(std::fabs(scaleX) > 1e-6f) || !(std::fabs(scaleY) > 1e-6f)) return kNotMeasuredPx;
+    const float w = static_cast<float>(width);
+    const float h = static_cast<float>(height);
+    const float cx = static_cast<float>(x) + 0.5f;
+    const float cy = static_cast<float>(y) + 0.5f;
+    float p[3];
+    UnprojectAtViewDepth(cx, cy, ReverseZToViewDepth(depth, current.nearClip, current.farClip, current.infiniteDepth),
+                         w, h, current, p);
+    float q[3];
+    float prevX = 0.0f, prevY = 0.0f;
+    ApplyRelativeTransform(toPreviousFrame, p, q);
+    if (!ProjectToPixel(q, w, h, previousFrame, prevX, prevY)) return kNotMeasuredPx;
+    return std::hypot(mvX * scaleX - (prevX - cx), mvY * scaleY - (prevY - cy));
+}
+
 RecoveryClass ClassifyRecovery(RecoveryOutcome outcome) {
     switch (outcome) {
         case RecoveryOutcome::Applied:
@@ -215,9 +252,11 @@ RecoveryClass ClassifyRecovery(RecoveryOutcome outcome) {
 RecoveryOutcome RecoverObjectMotion(uint32_t x, uint32_t y, float depth, float mvX, float mvY, float scaleX,
                                     float scaleY, uint32_t width, uint32_t height, const Projection& current,
                                     const Projection& previousFrame, const RelativeTransform& toPreviousFrame,
-                                    const ObjectMotionTexel* cache, float& addX, float& addY) {
+                                    const ObjectMotionTexel* cache, float& addX, float& addY,
+                                    RecoveryDetail* detail) {
     addX = 0.0f;
     addY = 0.0f;
+    if (detail) *detail = RecoveryDetail{};
     if (!(std::fabs(scaleX) > 1e-6f) || !(std::fabs(scaleY) > 1e-6f)) return RecoveryOutcome::Unavailable;
     if (!(depth > 0.0f)) return RecoveryOutcome::Sky;
     const float w = static_cast<float>(width);
@@ -239,12 +278,18 @@ RecoveryOutcome RecoverObjectMotion(uint32_t x, uint32_t y, float depth, float m
     const ObjectMotionTexel& texel =
         cache[static_cast<size_t>(static_cast<uint32_t>(prevY)) * width + static_cast<uint32_t>(prevX)];
     const float predictedDepth = -q[2];
+    if (detail) detail->predictedDepth = predictedDepth;
     if (!(texel.viewDepth > 0.0f) || !(std::fabs(predictedDepth - texel.viewDepth) <= kObjectMotionDepthGate * predictedDepth)) {
+        if (detail) {
+            detail->depthError = texel.viewDepth > 0.0f ? (texel.viewDepth - predictedDepth) / predictedDepth
+                                                        : kNoCapturedDepth;
+        }
         return RecoveryOutcome::DepthRejected;
     }
     const float fovRatio = previousFrame.tanHalfFovY / current.tanHalfFovY;
     addX = texel.residualX * fovRatio / scaleX;
     addY = texel.residualY * fovRatio / scaleY;
+    if (detail) detail->addedPx = std::hypot(addX * scaleX, addY * scaleY);
     return RecoveryOutcome::Applied;
 }
 
@@ -254,14 +299,15 @@ RecoveryOutcome CorrectMotionVectorWithRecovery(uint32_t x, uint32_t y, float de
                                                 const Projection& sameEye, const RelativeTransform& toPreviousFrame,
                                                 const RelativeTransform& toSameEye, const ObjectMotionTexel* cache,
                                                 float& outX, float& outY, float objectMotionFactor,
-                                                bool gateNonStatic) {
+                                                bool gateNonStatic, RecoveryDetail* detail) {
+    if (detail) *detail = RecoveryDetail{};
     if (!CorrectMotionVector(x, y, depth, mvX, mvY, scaleX, scaleY, width, height, current, previousFrame, sameEye,
                              toPreviousFrame, toSameEye, outX, outY, objectMotionFactor, gateNonStatic)) {
         return RecoveryOutcome::Unavailable;
     }
     float addX = 0.0f, addY = 0.0f;
     const RecoveryOutcome outcome = RecoverObjectMotion(x, y, depth, mvX, mvY, scaleX, scaleY, width, height, current,
-                                                        previousFrame, toPreviousFrame, cache, addX, addY);
+                                                        previousFrame, toPreviousFrame, cache, addX, addY, detail);
     outX += addX;
     outY += addY;
     return outcome;
@@ -355,6 +401,38 @@ SampleResult EvaluateRegionSample(const RenderRegion& region, uint32_t gridX, ui
                           toPrevious);
 }
 
+SampleResult EvaluateRegionSelfCheck(const RenderRegion& region, uint32_t gridX, uint32_t gridY, uint32_t grid,
+                                     const float* depth, uint32_t depthWidth, const float* mv, uint32_t mvWidth,
+                                     float scaleX, float scaleY, const Projection& current,
+                                     const Projection& previousFrame, const Projection& sameEye,
+                                     const RelativeTransform& toPreviousFrame, const RelativeTransform& toSameEye,
+                                     const ObjectMotionTexel* cache, bool gateNonStatic) {
+    SampleResult sample = EvaluateRegionSample(region, gridX, gridY, grid, depth, depthWidth, mv, mvWidth, scaleX,
+                                               scaleY, current, sameEye, toSameEye);
+    const float aspect = RegionAspect(region);
+    Projection cur = current, prev = previousFrame, same = sameEye;
+    cur.aspect = prev.aspect = same.aspect = aspect;
+    const uint32_t x = GridSampleCoordinate(gridX, grid, region.width);
+    const uint32_t y = GridSampleCoordinate(gridY, grid, region.height);
+    const float d = depth[static_cast<size_t>(y + region.depthBaseY) * depthWidth + x + region.depthBaseX];
+    const size_t m = (static_cast<size_t>(y + region.mvBaseY) * mvWidth + x + region.mvBaseX) * 2;
+    if (sample.status == static_cast<uint32_t>(SampleStatus::Valid)) {
+        sample.engineDiff = EngineMotionDifference(x, y, d, mv[m], mv[m + 1], scaleX, scaleY, region.width,
+                                                   region.height, cur, prev, toPreviousFrame);
+    }
+    if (cache) {
+        float outX = 0.0f, outY = 0.0f;
+        RecoveryDetail detail;
+        const RecoveryClass cls = ClassifyRecovery(CorrectMotionVectorWithRecovery(
+            x, y, d, mv[m], mv[m + 1], scaleX, scaleY, region.width, region.height, cur, prev, same,
+            toPreviousFrame, toSameEye, cache, outX, outY, 1.0f, gateNonStatic, &detail));
+        sample.recovery = PackRecovery(cls, detail.predictedDepth);
+        if (cls == RecoveryClass::Hit) sample.recoveryValue = detail.addedPx;
+        else if (cls == RecoveryClass::DepthRejected) sample.recoveryValue = detail.depthError;
+    }
+    return sample;
+}
+
 bool IsStaticConsistent(float ex, float ey, float dx, float dy) {
     const float limit = (std::max)(kStaticGateAbsPx, kStaticGateRelative * std::hypot(dx, dy));
     return std::hypot(ex - dx, ey - dy) <= limit;
@@ -438,14 +516,34 @@ SelfCheckStats Summarize(const SampleResult* samples, size_t count) {
             toCurrent.push_back(samples[i].errToCurrent);
         }
     }
+    std::vector<float> hitDepths, rejectedDepths;
+    double addedSum = 0.0;
+    RecoveryDetailStats& detail = stats.recovery.detail;
     for (size_t i = 0; i < count; ++i) {
-        switch (static_cast<RecoveryClass>(samples[i].recovery)) {
-            case RecoveryClass::Hit:
+        switch (UnpackRecoveryClass(samples[i].recovery)) {
+            case RecoveryClass::Hit: {
                 ++stats.recovery.hit;
+                const double added = samples[i].recoveryValue;
+                addedSum += added;
+                detail.addedMax = (std::max)(detail.addedMax, added);
+                if (added > kAddedMotionThresholdPx) ++detail.addedAbove;
+                hitDepths.push_back(UnpackPredictedDepth(samples[i].recovery));
                 break;
-            case RecoveryClass::DepthRejected:
+            }
+            case RecoveryClass::DepthRejected: {
                 ++stats.recovery.depthRejected;
+                const float error = samples[i].recoveryValue;
+                rejectedDepths.push_back(UnpackPredictedDepth(samples[i].recovery));
+                if (error >= kNoCapturedDepth) {
+                    ++detail.noCapturedDepth;
+                    break;
+                }
+                const float size = std::fabs(error);
+                ++detail.errorBuckets[size < 0.05f ? 0 : size < 0.10f ? 1 : size < 0.50f ? 2 : 3];
+                if (error < 0.0f) ++detail.nearer;
+                else ++detail.farther;
                 break;
+            }
             case RecoveryClass::OutOfSubrect:
                 ++stats.recovery.outOfSubrect;
                 break;
@@ -459,6 +557,9 @@ SelfCheckStats Summarize(const SampleResult* samples, size_t count) {
     stats.recovery.samples = stats.recovery.hit + stats.recovery.depthRejected + stats.recovery.outOfSubrect +
                              stats.recovery.other;
     stats.recovery.measured = stats.recovery.samples > 0;
+    if (stats.recovery.hit > 0) detail.addedMean = addedSum / stats.recovery.hit;
+    detail.hitMedianDepth = Median(hitDepths);
+    detail.rejectedMedianDepth = Median(rejectedDepths);
     stats.valid = static_cast<uint32_t>(toPrevious.size());
     stats.skipped = stats.total - stats.valid;
     stats.skippedFraction = stats.total ? static_cast<double>(stats.skipped) / stats.total : 0.0;
@@ -470,9 +571,17 @@ SelfCheckStats Summarize(const SampleResult* samples, size_t count) {
     double sumEngine = 0.0, sumPredicted = 0.0, sumRaw = 0.0, sumEP = 0.0, sumRP = 0.0, sumPP = 0.0;
     bool first = true;
     uint32_t gated = 0;
+    double engineDiffSum = 0.0;
     for (size_t i = 0; i < count; ++i) {
         const SampleResult& s = samples[i];
         if (s.status != static_cast<uint32_t>(SampleStatus::Valid)) continue;
+        if (s.engineDiff >= 0.0f) {
+            ++stats.engineMotion.measured;
+            if (s.engineDiff > kEngineMotionThresholdPx) {
+                ++stats.engineMotion.above;
+                engineDiffSum += s.engineDiff;
+            }
+        }
         const double ex = s.engineX, ey = s.engineY, px = s.predictedX, py = s.predictedY;
         const double rx = s.rawX, ry = s.rawY;
         sumEngine += std::sqrt(ex * ex + ey * ey);
@@ -496,6 +605,11 @@ SelfCheckStats Summarize(const SampleResult* samples, size_t count) {
             stats.rawMaxY = (std::max)(stats.rawMaxY, ry);
         }
     }
+    if (stats.engineMotion.measured > 0) {
+        stats.engineMotion.aboveFraction =
+            static_cast<double>(stats.engineMotion.above) / stats.engineMotion.measured;
+    }
+    if (stats.engineMotion.above > 0) stats.engineMotion.aboveMean = engineDiffSum / stats.engineMotion.above;
     if (stats.valid > 0) {
         stats.engineMean = sumEngine / stats.valid;
         stats.predictedMean = sumPredicted / stats.valid;
