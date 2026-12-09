@@ -1325,11 +1325,14 @@ end)
 
 test("VrEyeSnapshotAsksTheInjectorForASnapshotOfEachEye", function()
     local requests = 0
-    _G.VRBridge = { snapshotEyes = function() requests = requests + 1 end }
+    _G.VRBridge = { snapshotEyes = function() requests = requests + 1; return "20261209-111701" end }
     local ok, err = pcall(function()
         local reply = VRCompanion:consoleCommandEyeSnapshot()
         assert(requests == 1, "the request reaches VRBridge")
-        assert(string.find(reply, "fs25_vr_eye0.bmp (left) and fs25_vr_eye1.bmp (right)", 1, true) ~= nil, reply)
+        assert(string.find(reply, "fs25_vr_eye0_20261209-111701.bmp (left) and fs25_vr_eye1_20261209-111701.bmp (right)", 1, true) ~= nil, reply)
+        _G.VRBridge = { snapshotEyes = function() requests = requests + 1 end }
+        reply = VRCompanion:consoleCommandEyeSnapshot()
+        assert(string.find(reply, "fs25_vr_eye0.bmp (left) and fs25_vr_eye1.bmp (right)", 1, true) ~= nil, "an Injector that returns no stamp keeps the fixed names: " .. reply)
         _G.VRBridge = {}
         reply = VRCompanion:consoleCommandEyeSnapshot()
         assert(string.find(reply, "Eye snapshot unavailable", 1, true) ~= nil, "an older Injector: " .. reply)

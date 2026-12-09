@@ -989,6 +989,36 @@ TEST_F(VrBridgeTest, AnEyeSnapshotRequestFromLuauIsConsumedOnceForEachEye) {
     EXPECT_FALSE(bridge.ConsumeEyeSnapshotRequest(0));
 }
 
+TEST_F(VrBridgeTest, EachEyeSnapshotRequestNamesItsFilesAfterTheTimeItWasMade) {
+    EXPECT_EQ(fs25vr::VRBridge::EyeSnapshotFileName(0, 20261209111701ull), "fs25_vr_eye0_20261209-111701.bmp");
+    EXPECT_EQ(fs25vr::VRBridge::EyeSnapshotFileName(1, 20260102030405ull), "fs25_vr_eye1_20260102-030405.bmp");
+
+    fs25vr::VRBridge bridge(nullptr, nullptr);
+    bridge.RequestEyeSnapshot(20261209111701ull);
+    EXPECT_EQ(bridge.GetEyeSnapshotFileName(0), "fs25_vr_eye0_20261209-111701.bmp");
+    EXPECT_EQ(bridge.GetEyeSnapshotFileName(1), "fs25_vr_eye1_20261209-111701.bmp");
+    bridge.RequestEyeSnapshot(20261209111705ull);
+    EXPECT_EQ(bridge.GetEyeSnapshotFileName(1), "fs25_vr_eye1_20261209-111705.bmp")
+        << "a later request gets its own files, so it does not overwrite the earlier pair";
+}
+
+TEST_F(VrBridgeTest, SnapshotEyesFromLuauReturnsTheStampItsFilesAreNamedAfter) {
+    fs25vr::VRBridge bridge(nullptr, nullptr);
+    ASSERT_TRUE(bridge.Inject(L));
+
+    ASSERT_EQ(RunLuauString(L, R"luau(
+        local stamp = VRBridge.snapshotEyes()
+        assert(type(stamp) == "string", "a stamp string")
+        assert(string.match(stamp, "^%d%d%d%d%d%d%d%d%-%d%d%d%d%d%d$") ~= nil, stamp)
+        _G.snapshotStamp = stamp
+    )luau"), 0);
+    lua_getglobal(L, "snapshotStamp");
+    const std::string stamp = lua_tostring(L, -1);
+    lua_pop(L, 1);
+    EXPECT_EQ(bridge.GetEyeSnapshotFileName(0), "fs25_vr_eye0_" + stamp + ".bmp");
+    EXPECT_EQ(bridge.GetEyeSnapshotFileName(1), "fs25_vr_eye1_" + stamp + ".bmp");
+}
+
 TEST_F(VrBridgeTest, MouseConfinementFlagDefaultsToOnIsSetFromLuauAndResetsOnMapUnload) {
     fs25vr::VRBridge bridge(nullptr, nullptr);
     ASSERT_TRUE(bridge.Inject(L));
@@ -1476,6 +1506,157 @@ TEST_F(VrBridgeTest, SetDlssMvFixSurfacesActiveUpscalerFailureIndependently) {
     ffx->DetachAll();
 }
 
+TEST_F(VrBridgeTest, SetDlssObjMotionReachesBothInterceptorsAndAnswersWhetherTheRecoveryIsActive) {
+    auto ngx = std::make_shared<fs25vr::NgxInterceptor>();
+    auto ffx = std::make_shared<fs25vr::FidelityFxInterceptor>();
+    fs25vr::VRBridge bridge(nullptr, ngx, std::string(fs25vr::kInjectorVersion), ffx);
+    ASSERT_TRUE(bridge.Inject(L));
+    EXPECT_TRUE(ngx->IsObjectMotionEnabled());
+    EXPECT_TRUE(ffx->IsObjectMotionEnabled());
+
+    EXPECT_EQ(RunLuauString(L, R"(
+        assert(type(VRBridge.setDlssObjMotion) == "function", "setDlssObjMotion missing")
+        assert(VRBridge.setDlssObjMotion(false) == false, "recovery must not be active after off")
+    )"), 0);
+    EXPECT_FALSE(ngx->IsObjectMotionEnabled());
+    EXPECT_FALSE(ffx->IsObjectMotionEnabled());
+
+    EXPECT_EQ(RunLuauString(L, R"(
+        assert(VRBridge.setDlssObjMotion(true) == true, "recovery must be active after on")
+    )"), 0);
+    EXPECT_TRUE(ngx->IsObjectMotionEnabled());
+    EXPECT_TRUE(ffx->IsObjectMotionEnabled());
+
+    EXPECT_EQ(RunLuauString(L, R"(
+        assert(VRBridge.setDlssMvFix(false) == true)
+        assert(VRBridge.setDlssObjMotion(true) == false, "recovery cannot be active while vrDlssMvFix is off")
+    )"), 0);
+    EXPECT_TRUE(ngx->IsObjectMotionEnabled());
+}
+
+TEST_F(VrBridgeTest, SetDlssObjMotionReportsNothingActiveWithoutAnUpscaler) {
+    fs25vr::VRBridge bridge(nullptr, nullptr);
+    ASSERT_TRUE(bridge.Inject(L));
+    EXPECT_EQ(RunLuauString(L, R"(
+        assert(VRBridge.setDlssObjMotion(true) == false, "setDlssObjMotion must report inactive without an upscaler")
+    )"), 0);
+}
+
+TEST_F(VrBridgeTest, SetDlssObjMotionAnswerReflectsARecoveryFailureOfTheSessionOnTheActiveUpscaler) {
+    auto ngx = std::make_shared<fs25vr::NgxInterceptor>();
+    auto ffx = std::make_shared<fs25vr::FidelityFxInterceptor>();
+    fs25vr::VRBridge bridge(nullptr, ngx, std::string(fs25vr::kInjectorVersion), ffx);
+    ASSERT_TRUE(bridge.Inject(L));
+
+    struct FailingRecoveryPass : fs25vr::IMotionVectorPass {
+        fs25vr::MvPassResult Record(const fs25vr::MvPassInputs& inputs) override {
+            fs25vr::MvPassResult r;
+            r.ok = true;
+            r.output = inputs.motionVectors;
+            r.objectMotionFailure = "object motion texture creation failed";
+            return r;
+        }
+    };
+    ngx->SetMotionVectorPassFactory([](ID3D12GraphicsCommandList*) {
+        return std::unique_ptr<fs25vr::IMotionVectorPass>(new FailingRecoveryPass());
+    });
+
+    static volatile int s_dummyFfxCalls = 0;
+    struct DummyFfx {
+        __declspec(noinline) static fs25vr::ffxReturnCode_t Create(fs25vr::ffxContext* ctx,
+                                                                  fs25vr::ffxCreateContextDescHeader*,
+                                                                  const fs25vr::ffxAllocationCallbacks*) {
+            static int s_id = 1;
+            s_dummyFfxCalls = s_dummyFfxCalls + 1;
+            *ctx = reinterpret_cast<fs25vr::ffxContext>(static_cast<uintptr_t>(++s_id));
+            return fs25vr::FFX_API_RETURN_OK;
+        }
+        __declspec(noinline) static fs25vr::ffxReturnCode_t Destroy(fs25vr::ffxContext* ctx,
+                                                                   const fs25vr::ffxAllocationCallbacks*) {
+            s_dummyFfxCalls = s_dummyFfxCalls + 2;
+            *ctx = nullptr;
+            return fs25vr::FFX_API_RETURN_OK;
+        }
+    };
+
+    static volatile int s_dummyNgxCalls = 0;
+    struct DummyNgx {
+        __declspec(noinline) static fs25vr::NVSDK_NGX_Result Create(ID3D12GraphicsCommandList*, fs25vr::NVSDK_NGX_Feature,
+                                                                    fs25vr::NVSDK_NGX_Parameter*,
+                                                                    fs25vr::NVSDK_NGX_Handle** out) {
+            static unsigned int s_id = 1;
+            s_dummyNgxCalls = s_dummyNgxCalls + 1;
+            auto* h = new fs25vr::NVSDK_NGX_Handle();
+            h->Id = s_id++;
+            *out = h;
+            return fs25vr::NVSDK_NGX_Result_Success;
+        }
+        __declspec(noinline) static fs25vr::NVSDK_NGX_Result Release(fs25vr::NVSDK_NGX_Handle* h) {
+            s_dummyNgxCalls = s_dummyNgxCalls + 2;
+            delete h;
+            return fs25vr::NVSDK_NGX_Result_Success;
+        }
+        __declspec(noinline) static fs25vr::NVSDK_NGX_Result Eval(ID3D12GraphicsCommandList*,
+                                                                  const fs25vr::NVSDK_NGX_Handle*,
+                                                                  const fs25vr::NVSDK_NGX_Parameter*,
+                                                                  fs25vr::PFN_NVSDK_NGX_ProgressCallback) {
+            s_dummyNgxCalls = s_dummyNgxCalls + 4;
+            return fs25vr::NVSDK_NGX_Result_Success;
+        }
+    };
+    ASSERT_TRUE(ngx->AttachDirect(&DummyNgx::Create, &DummyNgx::Release, &DummyNgx::Eval));
+    ngx->SetVRBridge(&bridge);
+    bridge.SetRenderingMode(fs25vr::VRRenderingMode::SequentialDualPass);
+    auto makeCam = [](uint32_t eye, double x) {
+        fs25vr::CameraRecord r;
+        r.eye = eye;
+        r.position[0] = x;
+        r.fovY = 1.0f;
+        r.nearClip = 0.15f;
+        r.farClip = 2000.0f;
+        return r;
+    };
+    ASSERT_TRUE(bridge.GetCameraRecords().Report(makeCam(0, 9.9)));
+    bridge.GetCameraRecords().AdvanceFrame();
+    ASSERT_TRUE(bridge.GetCameraRecords().Report(makeCam(1, 10.064)));
+    bridge.GetCameraRecords().AdvanceFrame();
+    ASSERT_TRUE(bridge.GetCameraRecords().Report(makeCam(0, 10.0)));
+    bridge.SetSubPassIndex(0);
+    fs25vr::NgxParameterImpl params;
+    params.Set(fs25vr::NVSDK_NGX_Parameter_Width, 1920u);
+    params.Set(fs25vr::NVSDK_NGX_Parameter_Height, 1080u);
+    params.Set(fs25vr::NVSDK_NGX_Parameter_Depth, reinterpret_cast<ID3D12Resource*>(static_cast<uintptr_t>(0x1)));
+    params.Set(fs25vr::NVSDK_NGX_Parameter_MotionVectors, reinterpret_cast<ID3D12Resource*>(static_cast<uintptr_t>(0x2)));
+    auto pfnCreate = &DummyNgx::Create;
+    auto pfnRelease = &DummyNgx::Release;
+    auto pfnEval = &DummyNgx::Eval;
+    fs25vr::NVSDK_NGX_Handle* ngxHandle = nullptr;
+    ASSERT_EQ(pfnCreate(nullptr, fs25vr::NVSDK_NGX_Feature_SuperSampling, &params, &ngxHandle),
+              fs25vr::NVSDK_NGX_Result_Success);
+
+    EXPECT_EQ(RunLuauString(L, R"(
+        assert(VRBridge.setDlssObjMotion(true) == true, "recovery must be active before any failure")
+    )"), 0);
+
+    pfnEval(reinterpret_cast<ID3D12GraphicsCommandList*>(static_cast<uintptr_t>(0x3)), ngxHandle, &params, nullptr);
+    ASSERT_FALSE(ngx->IsMvFixDisabledForSession());
+    ASSERT_FALSE(ngx->IsObjectMotionActive());
+    EXPECT_EQ(RunLuauString(L, R"(
+        assert(VRBridge.setDlssObjMotion(true) == false, "a recovery failure of the active upscaler must show in the answer")
+    )"), 0);
+
+    pfnRelease(ngxHandle);
+    ngx->Detach();
+    ASSERT_TRUE(ffx->AttachDirect(&DummyFfx::Create, &DummyFfx::Destroy));
+    EXPECT_FALSE(ngx->IsAttached());
+    EXPECT_TRUE(ffx->IsAttached());
+    EXPECT_EQ(RunLuauString(L, R"(
+        assert(VRBridge.setDlssObjMotion(true) == true, "an unattached NGX failure must not block the active FFX")
+    )"), 0);
+
+    ffx->DetachAll();
+}
+
 TEST_F(VrBridgeTest, ReportCameraRecordStampsTheRecordForTheEyeThatRendered) {
     fs25vr::VRBridge bridge(nullptr, nullptr);
     ASSERT_TRUE(bridge.Inject(L));
@@ -1605,6 +1786,7 @@ TEST_F(VrBridgeTest, ExposesAllExpectedBridgeKeysAndPreallocatesCapacity) {
         "setDlssSdpMvScale",
         "reportCameraRecord",
         "setDlssMvFix",
+        "setDlssObjMotion",
         "setDlssDepthModel",
         "setDlssNearClip",
         "getUpscalerStatus",

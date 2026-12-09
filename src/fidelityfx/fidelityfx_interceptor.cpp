@@ -100,6 +100,7 @@ const char* FidelityFxInterceptor::DescribeMvFixState() const {
 }
 
 bool FidelityFxInterceptor::ApplyMvCorrection(ffxDispatchDescUpscale& desc, uint32_t createFlags, uint32_t eye,
+                                              bool alternatesEyeContexts, bool discontinuity,
                                               uint64_t dispatchIndex, ffxApiResource& savedMv, const char*& state) {
     VRBridge* bridge = GetVRBridge();
     state = "off";
@@ -127,16 +128,26 @@ bool FidelityFxInterceptor::ApplyMvCorrection(ffxDispatchDescUpscale& desc, uint
             plan.current.farClip = conventions.farClip;
         }
     }
+    mvreproj::RenderRegion region;
+    region.width = desc.renderSize.width;
+    region.height = desc.renderSize.height;
     MvCorrectionRequest correctionRequest;
     const MvCorrectionRequest* correction = nullptr;
     if (BuildMvCorrectionRequest(plan, conventions.mvScaleX, conventions.mvScaleY,
                                  bridge->GetRenderingMode() == VRRenderingMode::AFR ? mvreproj::kAfrEyeStride : 1.0f,
                                  false, correctionRequest, state)) {
+        correctionRequest.region = region;
+        if (alternatesEyeContexts) {
+            correctionRequest.objectMotion = m_mvRunner.PlanObjectMotion(
+                bridge->GetRenderingMode() == VRRenderingMode::SequentialDualPass, eye, discontinuity, resolved);
+        }
         correction = &correctionRequest;
     }
 
     MvSelfCheckRequest checkRequest;
     const MvSelfCheckRequest* check = nullptr;
+    MvProjectionDiag projectionDiag;
+    bool logProjection = false;
     if (m_diag.IsArmed()) {
         std::string skipReason;
         if (BuildMvSelfCheckRequest(resolved, eye, dispatchIndex, conventions.mvScaleX, conventions.mvScaleY,
@@ -150,6 +161,7 @@ bool FidelityFxInterceptor::ApplyMvCorrection(ffxDispatchDescUpscale& desc, uint
                 checkRequest.current.farClip = conventions.farClip;
             }
             checkRequest.current.infiniteDepth = conventions.depthInfinite;
+            checkRequest.region = region;
             check = &checkRequest;
         } else {
             LogInfo(FormatMvSelfCheckSkipped("FidelityFxInterceptor", "Dispatch", eye, dispatchIndex, skipReason));
@@ -158,7 +170,7 @@ bool FidelityFxInterceptor::ApplyMvCorrection(ffxDispatchDescUpscale& desc, uint
                 std::to_string(eye) + ": " + state);
         if (resolved.current && m_diag.ConsumeProjectionLogFlag()) {
             const CameraRecord& rec = *resolved.current;
-            MvProjectionDiag diag;
+            MvProjectionDiag& diag = projectionDiag;
             diag.source = conventions.hasProjection ? "dispatch-desc" : "camera-record";
             diag.used = conventions.hasProjection
                             ? MvProjectionSide{conventions.nearClip, conventions.farClip,
@@ -166,16 +178,14 @@ bool FidelityFxInterceptor::ApplyMvCorrection(ffxDispatchDescUpscale& desc, uint
                             : MvProjectionSide{rec.nearClip, rec.farClip, rec.fovY};
             diag.projOffsetX = rec.projOffsetX;
             diag.projOffsetY = rec.projOffsetY;
-            diag.aspect = desc.renderSize.height
-                              ? static_cast<float>(desc.renderSize.width) / static_cast<float>(desc.renderSize.height)
-                              : 1.0f;
+            diag.aspect = 1.0f;
             diag.infinite = conventions.depthInfinite;
             diag.depthSource = "create-flags";
             diag.hasComparison = true;
             diag.dispatchRaw = {desc.cameraNear, desc.cameraFar, desc.cameraFovAngleVertical};
             diag.viewSpaceToMeters = desc.viewSpaceToMetersFactor;
             diag.record = {rec.nearClip, rec.farClip, rec.fovY};
-            LogInfo(FormatMvProjectionLine("FidelityFxInterceptor", "Dispatch", eye, dispatchIndex, diag));
+            logProjection = true;
         }
     }
 
@@ -187,6 +197,10 @@ bool FidelityFxInterceptor::ApplyMvCorrection(ffxDispatchDescUpscale& desc, uint
     inputs.correction = correction;
     std::vector<MvSelfCheckReport> reports;
     MvPassRunResult passResult = m_mvRunner.Run(inputs, reports);
+    if (logProjection) {
+        ApplyResolvedRegion(projectionDiag, passResult);
+        LogInfo(FormatMvProjectionLine("FidelityFxInterceptor", "Dispatch", eye, dispatchIndex, projectionDiag));
+    }
     for (const MvSelfCheckReport& report : reports) {
         LogSelfCheckReport("FidelityFxInterceptor", "Dispatch", m_diag, report);
     }
@@ -596,6 +610,7 @@ ffxReturnCode_t FidelityFxInterceptor::Intercept_Dispatch(ffxContext* context, c
     if (lastMode != -1 && lastMode != currentMode) {
         host->TriggerDiscontinuityFlush();
         host->ArmDiagnostics();
+        host->m_mvRunner.InvalidateObjectMotion();
     }
     bool isDualPass = bridge && bridge->GetRenderingMode() == VRRenderingMode::SequentialDualPass;
 
@@ -609,6 +624,7 @@ ffxReturnCode_t FidelityFxInterceptor::Intercept_Dispatch(ffxContext* context, c
         }
     }
     bool needReset = host->ConsumeDiscontinuity(contextIndex);
+    if (needReset) host->m_mvRunner.InvalidateObjectMotion();
     bool wroteReset = false;
     if (needReset && !upscale->reset) {
         upscale->reset = true;
@@ -619,8 +635,11 @@ ffxReturnCode_t FidelityFxInterceptor::Intercept_Dispatch(ffxContext* context, c
     ffxApiResource savedMv{};
     const char* mvState = "off";
     bool swappedMv = false;
-    if (!bypass) {
+    if (bypass) {
+        host->m_mvRunner.InvalidateObjectMotion();
+    } else {
         swappedMv = host->ApplyMvCorrection(*upscale, virtualContext->flags, contextIndex == 1 ? 1u : 0u,
+                                            virtualContext->right != nullptr, needReset,
                                             host->m_dispatchCount.load(), savedMv, mvState);
     }
 

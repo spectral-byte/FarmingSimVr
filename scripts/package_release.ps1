@@ -200,8 +200,8 @@ PERFORMANCE & SETTINGS
 
 - In-Game Console Commands (press ~ to open console). Commands that take
   arguments print their usage and current values when run without any. Every
-  command that changes a setting saves it; vrStatus only reads the VR state and
-  saves nothing:
+  command that changes a setting saves it, except vrDlssObjMotion; vrStatus only
+  reads the VR state and saves nothing:
   * vrStatus                             (print the VR state, one field per line, to paste into a bug report: versions,
                                           Stereo Presentation Mode, Pass-Through Mode, 2D Floating Window Mode, camera
                                           and Seat Offset, HUD Depth, Menu Distance, upscaler and controller profiles;
@@ -266,6 +266,9 @@ PERFORMANCE & SETTINGS
   * vrPointerLabels <on|off>             (Hover Labels: the text drawn above the end of the Pointer Ray naming what a pull would do;
                                           off by default)
   * vrFishCatch [ask|sell|release]       (answer the fish catch dialog of the Highlands Fishing DLC for you; ask by default)
+  * vrDlssObjMotion <on|off>             (compare the picture with and without the recovery of moving objects in the second
+                                          eye of Sequential Dual-Pass under DLSS/DLAA or FSR3, which needs vrDlssMvFix on;
+                                          on by default; not saved, it is on again at the next start)
 
 Settings are automatically saved in:
 Documents\My Games\FarmingSimulator2025\modSettings\FS25_VRCompanion\settings.xml

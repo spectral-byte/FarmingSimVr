@@ -75,7 +75,11 @@ struct MvPassRunResult {
     bool handled = false;
     bool swapped = false;
     ID3D12Resource* output = nullptr;
+    bool regionResolved = false;
+    mvreproj::RenderRegion region;
 };
+
+void ApplyResolvedRegion(MvProjectionDiag& diag, const MvPassRunResult& result);
 
 class UpscalerMvPassRunner {
 public:
@@ -96,6 +100,15 @@ public:
     MvPassRunResult Run(const MvPassInputs& inputs, std::vector<MvSelfCheckReport>& reports);
     void Disable(const std::string& reason);
 
+    void SetObjectMotionEnabled(bool enabled);
+    bool IsObjectMotionEnabled() const { return m_objectMotionEnabled.load(); }
+    bool IsObjectMotionActive() const;
+    bool IsObjectMotionDisabled() const { return m_objectMotionFailed.load(); }
+    std::string GetObjectMotionFailure() const;
+    void InvalidateObjectMotion();
+    ObjectMotionRequest PlanObjectMotion(bool sequentialDualPass, uint32_t eye, bool discontinuity,
+                                         const ResolvedCameras& resolved) const;
+
 private:
     const char* m_logPrefix;
     const char* m_upscalerName;
@@ -106,7 +119,13 @@ private:
     std::string m_disableReason;
     std::atomic<bool> m_enabled{kDefaultEnabled};
     std::atomic<bool> m_disabled{false};
+    std::string m_objectMotionFailure;
+    std::atomic<bool> m_objectMotionFailed{false};
+    std::atomic<bool> m_objectMotionEnabled{true};
 };
+
+ObjectMotionRequest PlanObjectMotion(bool sequentialDualPass, uint32_t eye, bool discontinuity,
+                                     const ResolvedCameras& resolved);
 
 bool BuildMvCorrectionRequest(const mvreproj::CorrectionPlan& plan, float mvScaleX, float mvScaleY,
                               float objectMotionFactor, bool gateNonStatic,

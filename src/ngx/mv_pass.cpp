@@ -55,8 +55,12 @@ const char* MvPassShaderSource() {
 Texture2D<float>  gDepth   : register(t0);
 Texture2D<float2> gMv      : register(t1);
 Texture2D<float2> gMvCorrected : register(t2);
+Texture2D<float2> gResidual : register(t3);
+Texture2D<float>  gCacheDepth : register(t4);
 RWTexture2D<float2> gOut   : register(u0);
 RWStructuredBuffer<uint4> gResults : register(u1);
+RWTexture2D<float2> gResidualOut : register(u2);
+RWTexture2D<float>  gCacheDepthOut : register(u3);
 
 cbuffer Constants : register(b0)
 {
@@ -69,9 +73,25 @@ cbuffer Constants : register(b0)
     float4 gS0; // rows of p_same = S * p + c: the same eye's previous camera
     float4 gS1;
     float4 gS2;
-    float4 gD;  // tanHalfFovY (same eye's previous camera), object motion factor, infinite far plane (1), unused
-    float4 gE;  // static gate: absolute px, relative fraction, enabled (1), unused
+    float4 gD;
+    float4 gE;
+    uint4  gBases;
 };
+
+static const uint kRecoveryHit = 1;
+static const uint kRecoveryDepthRejected = 2;
+static const uint kRecoveryOutOfSubrect = 3;
+static const uint kRecoveryOther = 4;
+
+bool IsStaticConsistent(float2 enginePixels, float2 predictedPixels)
+{
+    return length(enginePixels - predictedPixels) <= max(gE.x, gE.y * length(predictedPixels));
+}
+
+bool IsDepthConsistent(float captured, float predicted)
+{
+    return captured > 0.0 && abs(predicted - captured) <= gE.w * predicted;
+}
 
 // View-space depth of a reverse-Z depth value (mirrors ReverseZToViewDepth). With an infinite far plane it
 // is near / depth, and 100000 (kInfiniteSkyViewDepth) for the sky.
@@ -107,43 +127,126 @@ void main(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= gA.x || id.y >= gA.y)
         return;
-    gOut[id.xy] = gMv.Load(int3(id.xy, 0));
+    gOut[id.xy + gBases.xy] = gMv.Load(int3(id.xy + gBases.xy, 0));
 }
 
-[numthreads(8, 8, 1)]
-void correct(uint3 id : SV_DispatchThreadID)
+void CorrectPixel(uint3 id, uint mode)
 {
     if (id.x >= gA.x || id.y >= gA.y)
         return;
-    float2 mv = gMv.Load(int3(id.xy, 0));
-    float depth = max(gDepth.Load(int3(id.xy, 0)), 0.0);
+    float2 mv = gMv.Load(int3(id.xy + gBases.xy, 0));
+    float rawDepth = gDepth.Load(int3(id.xy + gBases.zw, 0));
+    float depth = max(rawDepth, 0.0);
     float z = ViewDepth(depth);
     float cx = (float)id.x + 0.5;
     float cy = (float)id.y + 0.5;
     float w = (float)gA.x;
     float h = (float)gA.y;
     float3 p = float3((2.0 * cx / w - 1.0) * gB.z * gB.w * z, (1.0 - 2.0 * cy / h) * gB.z * z, -z);
-    float2 prevPixel;
-    float2 samePixel;
-    bool ok = abs(gB.x) > 1e-6 && abs(gB.y) > 1e-6;
-    ok = ok && ProjectPixel(Transform(gR0, gR1, gR2, p), gC.w, prevPixel);
-    ok = ok && ProjectPixel(Transform(gS0, gS1, gS2, p), gD.x, samePixel);
-    if (ok && gE.z != 0.0)
+    float3 q = Transform(gR0, gR1, gR2, p);
+    float2 prevPixel = float2(0.0, 0.0);
+    float2 samePixel = float2(0.0, 0.0);
+    bool scaleOk = abs(gB.x) > 1e-6 && abs(gB.y) > 1e-6;
+    bool prevOk = scaleOk && ProjectPixel(q, gC.w, prevPixel);
+    bool ok = prevOk && ProjectPixel(Transform(gS0, gS1, gS2, p), gD.x, samePixel);
+    float2 d = prevPixel - float2(cx, cy);
+    bool staticOk = false;
+    if (prevOk)
     {
         // Static-consistency gate (mirrors IsStaticConsistent): a pixel whose vector disagrees with the static
         // prediction toward the previous frame's camera moves on its own (or with the camera): keep its vector.
-        float2 d = prevPixel - float2(cx, cy);
-        float2 e = mv * gB.xy;
-        ok = length(e - d) <= max(gE.x, gE.y * length(d));
+        staticOk = IsStaticConsistent(mv * gB.xy, d);
     }
+    if (ok && gE.z != 0.0)
+        ok = staticOk;
+    float2 result = mv;
     if (ok)
     {
         // Camera part: re-aim from the previous frame's camera at the same eye's. Object part (the engine's
         // vector less the static prediction toward the previous frame's camera) is scaled by gD.y.
-        float2 object = mv - (prevPixel - float2(cx, cy)) / gB.xy;
-        mv += (samePixel - prevPixel) / gB.xy + (gD.y - 1.0) * object;
+        float2 object = mv - d / gB.xy;
+        result += (samePixel - prevPixel) / gB.xy + (gD.y - 1.0) * object;
     }
-    gOut[id.xy] = mv;
+    if (mode == 1)
+    {
+        float2 residual = float2(0.0, 0.0);
+        if (rawDepth > 0.0 && prevOk && !staticOk)
+            residual = mv * gB.xy - d;
+        gResidualOut[id.xy] = residual;
+        gCacheDepthOut[id.xy] = rawDepth > 0.0 ? z : 0.0;
+    }
+    if (mode == 2 && ok && staticOk && rawDepth > 0.0)
+    {
+        if (prevPixel.x >= 0.0 && prevPixel.x < w && prevPixel.y >= 0.0 && prevPixel.y < h)
+        {
+            int3 texel = int3((int)prevPixel.x, (int)prevPixel.y, 0);
+            float captured = gCacheDepth.Load(texel);
+            float predicted = -q.z;
+            if (IsDepthConsistent(captured, predicted))
+                result += gResidual.Load(texel) * (gC.w / gB.z) / gB.xy;
+        }
+    }
+    gOut[id.xy + gBases.xy] = result;
+}
+
+[numthreads(8, 8, 1)]
+void correct(uint3 id : SV_DispatchThreadID)
+{
+    CorrectPixel(id, 0);
+}
+
+[numthreads(8, 8, 1)]
+void correctCapture(uint3 id : SV_DispatchThreadID)
+{
+    CorrectPixel(id, 1);
+}
+
+[numthreads(8, 8, 1)]
+void correctRecover(uint3 id : SV_DispatchThreadID)
+{
+    CorrectPixel(id, 2);
+}
+
+uint PackedDepth(float depth)
+{
+    return ((uint)min(max(depth, 0.0) * 64.0 + 0.5, 65535.0)) << 16;
+}
+
+float EngineMotionDifference(float3 p, float cx, float cy, int3 mvAt)
+{
+    bool toFirstEye = gE.z != 0.0;
+    float3 q = toFirstEye ? Transform(gS0, gS1, gS2, p) : Transform(gR0, gR1, gR2, p);
+    float2 pixel = float2(0.0, 0.0);
+    bool scaleOk = abs(gB.x) > 1e-6 && abs(gB.y) > 1e-6;
+    if (!(scaleOk && ProjectPixel(q, toFirstEye ? gD.x : gC.w, pixel)))
+        return -1.0;
+    return length(gMv.Load(mvAt) * gB.xy - (pixel - float2(cx, cy)));
+}
+
+uint MeasureRecovery(float3 p, float3 sameEyeQ, float cx, float cy, int3 mvAt, out float value)
+{
+    float2 prevPixel = float2(0.0, 0.0);
+    float2 samePixel = float2(0.0, 0.0);
+    bool scaleOk = abs(gB.x) > 1e-6 && abs(gB.y) > 1e-6;
+    float3 q = Transform(gS0, gS1, gS2, p);
+    value = 0.0;
+    if (!(scaleOk && ProjectPixel(sameEyeQ, gC.w, samePixel) && ProjectPixel(q, gD.x, prevPixel)))
+        return kRecoveryOther;
+    float2 d = prevPixel - float2(cx, cy);
+    if (!IsStaticConsistent(gMv.Load(mvAt) * gB.xy, d))
+        return kRecoveryOther;
+    if (!(prevPixel.x >= 0.0 && prevPixel.x < (float)gA.x && prevPixel.y >= 0.0 && prevPixel.y < (float)gA.y))
+        return kRecoveryOutOfSubrect;
+    int3 texel = int3((int)prevPixel.x, (int)prevPixel.y, 0);
+    float captured = gCacheDepth.Load(texel);
+    float predicted = -q.z;
+    if (IsDepthConsistent(captured, predicted))
+    {
+        value = length(gResidual.Load(texel) * (gD.x / gB.z));
+        return kRecoveryHit | PackedDepth(predicted);
+    }
+    value = captured > 0.0 ? (captured - predicted) / predicted : 1.0e9;
+    return kRecoveryDepthRejected | PackedDepth(predicted);
 }
 
 [numthreads(8, 8, 1)]
@@ -163,10 +266,14 @@ void selfcheck(uint3 id : SV_DispatchThreadID)
     uint4 extra0 = uint4(0, 0, 0, 0);
     uint4 extra1 = uint4(0, 0, 0, 0);
     uint4 extra2 = uint4(0, 0, 0, 0);
-    float depth = gDepth.Load(int3(px, py, 0));
+    uint recovery = 0;
+    float recoveryValue = 0.0;
+    float depth = gDepth.Load(int3(px + gBases.z, py + gBases.w, 0));
     if (!(depth > 0.0))
     {
         result.z = 1; // sky
+        if (gD.w != 0.0)
+            recovery = kRecoveryOther;
     }
     else
     {
@@ -176,6 +283,8 @@ void selfcheck(uint3 id : SV_DispatchThreadID)
         float3 p = float3((2.0 * cx / w - 1.0) * gB.z * gB.w * z, (1.0 - 2.0 * cy / h) * gB.z * z, -z);
         float3 q = float3(dot(gR0.xyz, p) + gR0.w, dot(gR1.xyz, p) + gR1.w, dot(gR2.xyz, p) + gR2.w);
         float zq = -q.z;
+        if (gD.w != 0.0)
+            recovery = MeasureRecovery(p, q, cx, cy, int3(px + gBases.x, py + gBases.y, 0), recoveryValue);
         float ppx = 0.0;
         float ppy = 0.0;
         bool onScreen = zq > 1e-6;
@@ -191,7 +300,8 @@ void selfcheck(uint3 id : SV_DispatchThreadID)
         }
         else
         {
-            float2 raw = gA.z != 0 ? gMvCorrected.Load(int3(px, py, 0)) : gMv.Load(int3(px, py, 0));
+            int3 mvAt = int3(px + gBases.x, py + gBases.y, 0);
+            float2 raw = gA.z != 0 ? gMvCorrected.Load(mvAt) : gMv.Load(mvAt);
             float2 mv = raw * gB.xy;
             float2 d = float2(ppx - cx, ppy - cy);
             result.x = asuint(length(mv - d));
@@ -206,7 +316,7 @@ void selfcheck(uint3 id : SV_DispatchThreadID)
                 float rx = (qr.x / (zr * gC.w * gB.w) * 0.5 + 0.5) * w - cx;
                 float ry = (0.5 - qr.y / (zr * gC.w) * 0.5) * h - cy;
                 extra1 = uint4(asuint(raw.x), asuint(raw.y), asuint(rx), asuint(ry));
-                extra2 = uint4(asuint(z), 0, 0, 0); // view depth at the assumed near (mirrors SampleResult::viewDepth)
+                extra2 = uint4(asuint(z), 0, asuint(EngineMotionDifference(p, cx, cy, mvAt)), 0);
             }
             else
             {
@@ -215,6 +325,8 @@ void selfcheck(uint3 id : SV_DispatchThreadID)
             }
         }
     }
+    extra2.y = recovery;
+    extra2.w = asuint(recoveryValue);
     uint index = (id.y * grid + id.x) * 4;
     gResults[index] = result;
     gResults[index + 1] = extra0;
@@ -282,25 +394,38 @@ bool MvPassCompileShader(std::string& bytecode, std::string& error, const char* 
 namespace {
 
 constexpr UINT kSlotCount = 64;       // descriptor sets in flight: two eyes per frame, a few frames deep
-constexpr UINT kDescriptorsPerSlot = 5; // depth SRV, motion vector SRV, corrected SRV, output UAV, self-check results UAV
-constexpr UINT kSelfCheckGrid = 32;     // samples per side of the self-check grid
+constexpr UINT kDescriptorsPerSlot = 9;
+constexpr DXGI_FORMAT kResidualFormat = DXGI_FORMAT_R16G16_FLOAT;
+constexpr DXGI_FORMAT kSnapshotFormat = DXGI_FORMAT_R32_FLOAT;
+constexpr UINT kSelfCheckGrid = 32;
 constexpr UINT kSelfCheckSamples = kSelfCheckGrid * kSelfCheckGrid;
 constexpr UINT kReadbackSlots = 8;      // self-checks in flight before a readback buffer is reused
 constexpr uint64_t kReadbackDelayCalls = 6;   // Records after which a self-check is read back (a few frames)
 constexpr uint64_t kReadbackGiveUpCalls = 64; // a readback that never shows the expected stamp is dropped
 constexpr UINT kTimingSlots = 32;               // `vrPerfTrace` timestamp pairs in flight
 constexpr uint64_t kTimingReadDelayCalls = 16;  // Records after which a timestamp pair is read (several frames)
-// Root constants, laid out as the shader's cbuffer (44 dwords).
+
 struct PassConstants {
-    uint32_t a[4];    // width, height, self-check reads the corrected output, sequence
+    uint32_t a[4];
     float b[4];       // mvScaleX, mvScaleY, tanHalfFovY (current), aspect
     float c[4];       // near, far, grid, tanHalfFovY (previous)
     float r[3][4];    // p_prev = R * p + c per row
     float s[3][4];    // p_same = S * p + c per row
     float d[4];       // tanHalfFovY (same eye's previous camera), object motion factor, infinite far plane
-    float e[4];       // static gate: absolute px, relative fraction, enabled, unused
+    float e[4];
+    uint32_t bases[4];
 };
-static_assert(sizeof(PassConstants) == 44 * sizeof(uint32_t), "root constants are 44 dwords");
+static_assert(sizeof(PassConstants) == 48 * sizeof(uint32_t), "root constants are 48 dwords");
+static_assert(sizeof(PassConstants) / sizeof(uint32_t) + 1 <= 64, "root signature allows 64 dwords");
+
+void FillRegionConstants(PassConstants& c, const mvreproj::RenderRegion& region) {
+    c.a[0] = region.width;
+    c.a[1] = region.height;
+    c.bases[0] = region.mvBaseX;
+    c.bases[1] = region.mvBaseY;
+    c.bases[2] = region.depthBaseX;
+    c.bases[3] = region.depthBaseY;
+}
 
 void FillTransform(float (&rows)[3][4], const mvreproj::RelativeTransform& t) {
     for (int row = 0; row < 3; ++row) {
@@ -380,6 +505,9 @@ public:
 
         const UINT width = static_cast<UINT>(mvDesc.Width);
         const UINT height = mvDesc.Height;
+        const mvreproj::RenderRegion region = mvreproj::ResolveRenderRegion(
+            in.correction ? in.correction->region : in.selfCheck->region, width, height,
+            static_cast<UINT>(depthDesc.Width), depthDesc.Height);
         if (!m_output || m_width != width || m_height != height || m_format != mvFormat) {
             std::string reason;
             if (!CreateOutput(width, height, mvFormat, reason)) {
@@ -390,6 +518,27 @@ public:
         ++m_calls;
         ReadTimings();
         ReleaseRetired();
+
+        MvPassResult ok;
+        ok.regionResolved = true;
+        ok.region = region;
+        ID3D12PipelineState* correctPso = m_correctPso.Get();
+        bool capturing = false;
+        if (in.correction && in.correction->objectMotion.mode != ObjectMotionMode::Off) {
+            const ObjectMotionRequest& motion = in.correction->objectMotion;
+            ok.objectMotion = ObjectMotionOutcome::Skipped;
+            if (motion.mode == ObjectMotionMode::Capture) {
+                if (EnsureObjectMotion(width, height, ok.objectMotionFailure)) {
+                    capturing = true;
+                    correctPso = m_capturePso.Get();
+                    ok.objectMotion = ObjectMotionOutcome::Captured;
+                }
+            } else if (m_cache.valid && m_cache.frame == motion.frame && m_cache.width == width &&
+                       m_cache.height == height && m_cache.region == region) {
+                correctPso = m_recoverPso.Get();
+                ok.objectMotion = ObjectMotionOutcome::Recovered;
+            }
+        }
 
         const UINT slot = static_cast<UINT>(m_calls % kSlotCount);
         const UINT inc = m_descriptorSize;
@@ -410,6 +559,12 @@ public:
         cpu.ptr += inc;
         device->CreateShaderResourceView(m_output.Get(), &srv, cpu);
         cpu.ptr += inc;
+        srv.Format = kResidualFormat;
+        device->CreateShaderResourceView(m_residual.Get(), &srv, cpu);
+        cpu.ptr += inc;
+        srv.Format = kSnapshotFormat;
+        device->CreateShaderResourceView(m_snapshot.Get(), &srv, cpu);
+        cpu.ptr += inc;
         D3D12_UNORDERED_ACCESS_VIEW_DESC uav = {};
         uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
         uav.Format = mvFormat;
@@ -421,6 +576,16 @@ public:
         resultsUav.Buffer.NumElements = kSelfCheckSamples * 4;
         resultsUav.Buffer.StructureByteStride = 4 * sizeof(uint32_t);
         device->CreateUnorderedAccessView(m_results.Get(), nullptr, &resultsUav, cpu);
+        cpu.ptr += inc;
+        D3D12_UNORDERED_ACCESS_VIEW_DESC residualUav = {};
+        residualUav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+        residualUav.Format = kResidualFormat;
+        device->CreateUnorderedAccessView(m_residual.Get(), nullptr, &residualUav, cpu);
+        cpu.ptr += inc;
+        D3D12_UNORDERED_ACCESS_VIEW_DESC snapshotUav = {};
+        snapshotUav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+        snapshotUav.Format = kSnapshotFormat;
+        device->CreateUnorderedAccessView(m_snapshot.Get(), nullptr, &snapshotUav, cpu);
 
         ID3D12GraphicsCommandList* cl = in.cmdList;
         const int timingSlot = BeginTiming(cl);
@@ -430,29 +595,45 @@ public:
         const bool correcting = in.correction != nullptr;
         if (correcting) {
             Transition(cl, m_output.Get(), m_outputState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            cl->SetPipelineState(m_correctPso.Get());
+            if (capturing) {
+                Transition(cl, m_residual.Get(), kUpscalerInputState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                Transition(cl, m_snapshot.Get(), kUpscalerInputState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            }
+            cl->SetPipelineState(correctPso);
             cl->SetComputeRootDescriptorTable(0, gpu);
             PassConstants constants = {};
-            constants.a[0] = width;
-            constants.a[1] = height;
-            FillCorrectionConstants(constants, *in.correction, width, height);
+            FillRegionConstants(constants, region);
+            FillCorrectionConstants(constants, *in.correction, region);
             cl->SetComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants, 0);
-            cl->Dispatch((width + 7) / 8, (height + 7) / 8, 1);
+            cl->Dispatch(mvreproj::DispatchGroupCount(region.width), mvreproj::DispatchGroupCount(region.height), 1);
             Transition(cl, m_output.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, kUpscalerInputState);
             m_outputState = kUpscalerInputState;
+            if (capturing) {
+                Transition(cl, m_residual.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, kUpscalerInputState);
+                Transition(cl, m_snapshot.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, kUpscalerInputState);
+                m_cache.valid = true;
+                m_cache.frame = in.correction->objectMotion.frame;
+                m_cache.width = width;
+                m_cache.height = height;
+                m_cache.region = region;
+            }
         }
 
         if (in.selfCheck && EnsureReadbackBuffers()) {
-            RecordSelfCheck(cl, *in.selfCheck, width, height, gpu, correcting && !in.selfCheck->nearEstimate, mvFormat);
+            const bool readingCorrection = correcting && !in.selfCheck->nearEstimate;
+            const bool measuringRecovery = readingCorrection && ok.objectMotion == ObjectMotionOutcome::Recovered;
+            RecordSelfCheck(cl, *in.selfCheck, region, gpu, readingCorrection, mvFormat,
+                            readingCorrection ? in.correction : nullptr, measuringRecovery);
         }
 
         EndTiming(cl, timingSlot);
 
-        MvPassResult ok;
         ok.ok = true;
         ok.output = correcting ? m_output.Get() : in.motionVectors;
         return ok;
     }
+
+    void InvalidateObjectMotion() override { m_cache.valid = false; }
 
     std::vector<MvSelfCheckReport> PollSelfCheck() override {
         if (m_calls == m_lastPollCall) {
@@ -612,11 +793,12 @@ private:
         return true;
     }
 
-    static void FillCorrectionConstants(PassConstants& c, const MvCorrectionRequest& req, UINT width, UINT height) {
+    static void FillCorrectionConstants(PassConstants& c, const MvCorrectionRequest& req,
+                                        const mvreproj::RenderRegion& region) {
         c.b[0] = req.mvScaleX;
         c.b[1] = req.mvScaleY;
         c.b[2] = req.current.tanHalfFovY;
-        c.b[3] = static_cast<float>(width) / static_cast<float>(height);
+        c.b[3] = mvreproj::RegionAspect(region);
         c.c[0] = req.current.nearClip;
         c.c[1] = req.current.farClip;
         c.c[3] = req.previousFrame.tanHalfFovY;
@@ -628,10 +810,12 @@ private:
         c.e[0] = mvreproj::kStaticGateAbsPx;
         c.e[1] = mvreproj::kStaticGateRelative;
         c.e[2] = req.gateNonStatic ? 1.0f : 0.0f;
+        c.e[3] = mvreproj::kObjectMotionDepthGate;
     }
 
-    void RecordSelfCheck(ID3D12GraphicsCommandList* cl, const MvSelfCheckRequest& req, UINT width, UINT height,
-                         D3D12_GPU_DESCRIPTOR_HANDLE gpu, bool readCorrected, DXGI_FORMAT mvFormat) {
+    void RecordSelfCheck(ID3D12GraphicsCommandList* cl, const MvSelfCheckRequest& req,
+                         const mvreproj::RenderRegion& region, D3D12_GPU_DESCRIPTOR_HANDLE gpu, bool readCorrected,
+                         DXGI_FORMAT mvFormat, const MvCorrectionRequest* firstEye, bool measureRecovery) {
         UINT slot = kReadbackSlots;
         for (UINT offset = 0; offset < kReadbackSlots; ++offset) {
             const UINT candidate = static_cast<UINT>((m_checks + offset) % kReadbackSlots);
@@ -647,20 +831,30 @@ private:
         const uint32_t sequence = m_sequence;
 
         PassConstants c = {};
-        c.a[0] = width;
-        c.a[1] = height;
+        FillRegionConstants(c, region);
         c.a[2] = readCorrected ? 1u : 0u;
         c.a[3] = sequence;
         c.b[0] = req.mvScaleX;
         c.b[1] = req.mvScaleY;
         c.b[2] = req.current.tanHalfFovY;
-        c.b[3] = static_cast<float>(width) / static_cast<float>(height);
+        c.b[3] = mvreproj::RegionAspect(region);
         c.c[0] = req.current.nearClip;
         c.c[1] = req.current.farClip;
         c.c[2] = static_cast<float>(kSelfCheckGrid);
         c.c[3] = req.previous.tanHalfFovY;
         c.d[2] = req.current.infiniteDepth ? 1.0f : 0.0f;
         FillTransform(c.r, req.toPrevious);
+        if (firstEye) {
+            FillTransform(c.s, firstEye->toPreviousFrame);
+            c.d[0] = firstEye->previousFrame.tanHalfFovY;
+            c.e[2] = 1.0f;
+        }
+        if (measureRecovery) {
+            c.d[3] = 1.0f;
+            c.e[0] = mvreproj::kStaticGateAbsPx;
+            c.e[1] = mvreproj::kStaticGateRelative;
+            c.e[3] = mvreproj::kObjectMotionDepthGate;
+        }
 
         cl->SetPipelineState(m_selfCheckPso.Get());
         cl->SetComputeRootDescriptorTable(0, gpu);
@@ -694,6 +888,87 @@ private:
         cl->ResourceBarrier(1, &b);
     }
 
+    bool EnsureObjectMotion(UINT width, UINT height, std::string& failure) {
+        if (m_objectMotionFailed) return false;
+        std::string reason;
+        if (!CreateObjectMotionResources(width, height, reason)) {
+            m_objectMotionFailed = true;
+            m_cache.valid = false;
+            m_capturePso.Reset();
+            m_recoverPso.Reset();
+            RetireCacheTextures();
+            failure = reason;
+            return false;
+        }
+        return true;
+    }
+
+    void RetireCacheTextures() {
+        if (m_residual) m_retired.emplace_back(std::move(m_residual), m_calls);
+        if (m_snapshot) m_retired.emplace_back(std::move(m_snapshot), m_calls);
+    }
+
+    bool CreateTexture(UINT width, UINT height, DXGI_FORMAT format, const wchar_t* name,
+                       ComPtr<ID3D12Resource>& out, std::string& reason) {
+        D3D12_HEAP_PROPERTIES props = {};
+        props.Type = D3D12_HEAP_TYPE_DEFAULT;
+        D3D12_RESOURCE_DESC desc = {};
+        desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        desc.Width = width;
+        desc.Height = height;
+        desc.DepthOrArraySize = 1;
+        desc.MipLevels = 1;
+        desc.Format = format;
+        desc.SampleDesc.Count = 1;
+        desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        HRESULT hr = m_device->CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc, kUpscalerInputState,
+                                                       nullptr, IID_PPV_ARGS(&out));
+        if (FAILED(hr)) {
+            reason = "object motion texture creation failed (" + HrString(hr) + ")";
+            return false;
+        }
+        out->SetName(name);
+        return true;
+    }
+
+    bool CreateObjectMotionResources(UINT width, UINT height, std::string& reason) {
+        if (!m_capturePso || !m_recoverPso) {
+            std::string captureBytecode, recoverBytecode, error;
+            if (!MvPassCompileShader(captureBytecode, error, "correctCapture") ||
+                !MvPassCompileShader(recoverBytecode, error, "correctRecover")) {
+                reason = error;
+                return false;
+            }
+            D3D12_COMPUTE_PIPELINE_STATE_DESC pso = {};
+            pso.pRootSignature = m_rootSignature.Get();
+            pso.CS.pShaderBytecode = captureBytecode.data();
+            pso.CS.BytecodeLength = captureBytecode.size();
+            HRESULT hr = m_device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&m_capturePso));
+            if (FAILED(hr)) {
+                reason = "object motion capture pipeline creation failed (" + HrString(hr) + ")";
+                return false;
+            }
+            pso.CS.pShaderBytecode = recoverBytecode.data();
+            pso.CS.BytecodeLength = recoverBytecode.size();
+            hr = m_device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&m_recoverPso));
+            if (FAILED(hr)) {
+                reason = "object motion recovery pipeline creation failed (" + HrString(hr) + ")";
+                return false;
+            }
+        }
+        if (!m_residual || !m_snapshot || m_cacheWidth != width || m_cacheHeight != height) {
+            m_cache.valid = false;
+            RetireCacheTextures();
+            if (!CreateTexture(width, height, kResidualFormat, L"FS25VR object motion residual", m_residual, reason) ||
+                !CreateTexture(width, height, kSnapshotFormat, L"FS25VR object motion depth", m_snapshot, reason)) {
+                return false;
+            }
+            m_cacheWidth = width;
+            m_cacheHeight = height;
+        }
+        return true;
+    }
+
     bool CreatePipeline(ID3D12Device* device, std::string& reason) {
         std::string correctBytecode, error;
         if (!MvPassCompileShader(correctBytecode, error, "correct")) {
@@ -703,13 +978,13 @@ private:
 
         D3D12_DESCRIPTOR_RANGE ranges[2] = {};
         ranges[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-        ranges[0].NumDescriptors = 3;
+        ranges[0].NumDescriptors = 5;
         ranges[0].BaseShaderRegister = 0;
         ranges[0].OffsetInDescriptorsFromTableStart = 0;
         ranges[1].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
-        ranges[1].NumDescriptors = 2;
+        ranges[1].NumDescriptors = 4;
         ranges[1].BaseShaderRegister = 0;
-        ranges[1].OffsetInDescriptorsFromTableStart = 3;
+        ranges[1].OffsetInDescriptorsFromTableStart = 5;
         D3D12_ROOT_PARAMETER params[2] = {};
         params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         params[0].DescriptorTable.NumDescriptorRanges = 2;
@@ -791,6 +1066,7 @@ private:
     }
 
     bool CreateOutput(UINT width, UINT height, DXGI_FORMAT format, std::string& reason) {
+        m_cache.valid = false;
         if (m_output) m_retired.emplace_back(std::move(m_output), m_calls);
 
         D3D12_HEAP_PROPERTIES props = {};
@@ -837,6 +1113,21 @@ private:
     ComPtr<ID3D12RootSignature> m_rootSignature;
     ComPtr<ID3D12PipelineState> m_correctPso;
     ComPtr<ID3D12PipelineState> m_selfCheckPso;
+    ComPtr<ID3D12PipelineState> m_capturePso;
+    ComPtr<ID3D12PipelineState> m_recoverPso;
+    ComPtr<ID3D12Resource> m_residual;
+    ComPtr<ID3D12Resource> m_snapshot;
+    UINT m_cacheWidth = 0;
+    UINT m_cacheHeight = 0;
+    bool m_objectMotionFailed = false;
+    struct ObjectMotionCache {
+        bool valid = false;
+        uint64_t frame = 0;
+        UINT width = 0;
+        UINT height = 0;
+        mvreproj::RenderRegion region;
+    };
+    ObjectMotionCache m_cache;
     ComPtr<ID3D12Resource> m_results;
     ComPtr<ID3D12Resource> m_readback[kReadbackSlots];
     PendingCheck m_pending[kReadbackSlots];
@@ -946,6 +1237,11 @@ std::string FormatMvProjectionLine(const char* logPrefix, const char* unit, uint
        << " fovY=" << d.used.fovY << " tanHalfFovY=" << std::tan(d.used.fovY * 0.5f)
        << " projOffset=(" << d.projOffsetX << ", " << d.projOffsetY << ") aspect=" << d.aspect
        << " depthModel=" << (d.infinite ? "infinite" : "finite") << " depthSource=" << d.depthSource;
+    if (d.hasRegion) {
+        ss << " subrect=" << d.region.width << "x" << d.region.height;
+        ss << " mvBase=(" << d.region.mvBaseX << ", " << d.region.mvBaseY << ") depthBase=(" << d.region.depthBaseX
+           << ", " << d.region.depthBaseY << ")";
+    }
     if (d.staticGate) {
         ss << std::setprecision(0) << " staticGate=on(" << mvreproj::kStaticGateAbsPx << " px or "
            << mvreproj::kStaticGateRelative * 100.0f << "% of the predicted motion; gated and inlier fractions are on the MvCheck lines)"
@@ -971,6 +1267,61 @@ std::string FormatMvProjectionLine(const char* logPrefix, const char* unit, uint
             ss << " recordMinusDispatch=n/a (dispatch fields unusable)";
         }
     }
+    return ss.str();
+}
+
+std::string FormatMvRecoveryReport(const char* logPrefix, const char* unit, const MvSelfCheckReport& report) {
+    const mvreproj::RecoveryStats& r = report.stats.recovery;
+    if (!r.measured || r.samples == 0) return {};
+    const double share = 100.0 / static_cast<double>(r.samples);
+    std::stringstream ss;
+    ss << std::fixed << std::setprecision(1)
+       << logPrefix << ": [Diag] MvCheck Recovery Eye=" << report.eye << " " << unit << " #" << report.evalIndex
+       << " hit=" << r.hit << " (" << r.hit * share << "%)"
+       << " depthRejected=" << r.depthRejected << " (" << r.depthRejected * share << "%)"
+       << " outOfSubrect=" << r.outOfSubrect << " (" << r.outOfSubrect * share << "%)"
+       << " other=" << r.other << " (" << r.other * share << "%)"
+       << " of " << r.samples << " measured samples (other: sky, not static-consistent or not projectable)";
+    return ss.str();
+}
+
+std::string FormatMvEngineMotionReport(const char* logPrefix, const char* unit, const MvSelfCheckReport& report) {
+    const mvreproj::EngineMotionStats& e = report.stats.engineMotion;
+    if (e.measured == 0) return {};
+    std::stringstream ss;
+    ss << std::fixed << std::setprecision(1)
+       << logPrefix << ": [Diag] MvCheck EngineMotion Eye=" << report.eye << " " << unit << " #" << report.evalIndex
+       << " offStatic=" << e.aboveFraction * 100.0 << "% (" << e.above << " of " << e.measured << ")"
+       << std::setprecision(3) << " mean=" << e.aboveMean << " px (engine vector more than "
+       << std::setprecision(1) << mvreproj::kEngineMotionThresholdPx
+       << " px from the static prediction toward the previous rendered frame)";
+    return ss.str();
+}
+
+std::string FormatMvObjectMotionReport(const char* logPrefix, const char* unit, const MvSelfCheckReport& report) {
+    const mvreproj::RecoveryStats& r = report.stats.recovery;
+    if (!r.measured || r.samples == 0) return {};
+    const mvreproj::RecoveryDetailStats& d = r.detail;
+    std::stringstream ss;
+    ss << std::fixed << std::setprecision(3)
+       << logPrefix << ": [Diag] MvCheck ObjMotion Eye=" << report.eye << " " << unit << " #" << report.evalIndex
+       << " added: hits=" << r.hit;
+    if (r.hit > 0) {
+        ss << " mean=" << d.addedMean << " px max=" << d.addedMax << " px >" << std::setprecision(1)
+           << mvreproj::kAddedMotionThresholdPx << "px=" << d.addedAbove << std::setprecision(3);
+    }
+    ss << " | rejected=" << r.depthRejected;
+    if (r.depthRejected > 0) {
+        ss << " 2-5%=" << d.errorBuckets[0] << " 5-10%=" << d.errorBuckets[1] << " 10-50%=" << d.errorBuckets[2]
+           << " >50%=" << d.errorBuckets[3] << " noDepth=" << d.noCapturedDepth << " nearer=" << d.nearer
+           << " farther=" << d.farther;
+    }
+    ss << std::setprecision(1) << " | median depth hit=";
+    if (r.hit > 0) ss << d.hitMedianDepth << " m";
+    else ss << "n/a";
+    ss << " rejected=";
+    if (r.depthRejected > 0) ss << d.rejectedMedianDepth << " m";
+    else ss << "n/a";
     return ss.str();
 }
 

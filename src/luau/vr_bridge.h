@@ -48,6 +48,8 @@ public:
     bool SetMvFixEnabled(bool enabled);
     bool IsMvFixEnabled() const;
     bool IsMvFixDisabledForSession() const;
+    void SetObjectMotionEnabled(bool enabled);
+    bool IsObjectMotionActive() const;
     const char* DescribeMvFixState() const;
 
     struct UpscalerStatus {
@@ -124,7 +126,15 @@ public:
     float GetMenuDistance() const { return m_menuDistance; }
     void SetMenuDistance(float metres);
 
-    void RequestEyeSnapshot() { m_eyeSnapshotRequests.store(0b11u); }
+    void RequestEyeSnapshot(uint64_t stamp) {
+        m_eyeSnapshotStamp.store(stamp);
+        m_eyeSnapshotRequests.store(0b11u);
+    }
+    static std::string EyeSnapshotStampText(uint64_t stamp);
+    static std::string EyeSnapshotFileName(uint32_t eyeIndex, uint64_t stamp);
+    std::string GetEyeSnapshotFileName(uint32_t eyeIndex) const {
+        return EyeSnapshotFileName(eyeIndex, m_eyeSnapshotStamp.load());
+    }
     bool ConsumeEyeSnapshotRequest(uint32_t eyeIndex) {
         const uint32_t bit = 1u << (eyeIndex & 1u);
         return (m_eyeSnapshotRequests.fetch_and(~bit) & bit) != 0;
@@ -174,6 +184,7 @@ public:
     static int Lua_SetDlssPreset(lua_State* L);
     static int Lua_DlssDiag(lua_State* L);
     static int Lua_SetDlssMvFix(lua_State* L);
+    static int Lua_SetDlssObjMotion(lua_State* L);
     static int Lua_SetDlssDepthModel(lua_State* L);
     static int Lua_SetDlssNearClip(lua_State* L);
     static int Lua_GetUpscalerStatus(lua_State* L);
@@ -270,6 +281,7 @@ public:
         {"setDlssSdpMvScale", &Lua_SetDlssSdpMvScale, CallKind::Occasional},
         {"reportCameraRecord", &Lua_ReportCameraRecord, CallKind::PerFrame},
         {"setDlssMvFix", &Lua_SetDlssMvFix, CallKind::Occasional},
+        {"setDlssObjMotion", &Lua_SetDlssObjMotion, CallKind::Occasional},
         {"setDlssDepthModel", &Lua_SetDlssDepthModel, CallKind::Occasional},
         {"setDlssNearClip", &Lua_SetDlssNearClip, CallKind::Occasional},
         {"getUpscalerStatus", &Lua_GetUpscalerStatus, CallKind::Occasional},
@@ -307,6 +319,7 @@ private:
     float m_fovOverscan = 0.0f;
     float m_menuDistance = OpenXrManager::kDefaultMenuQuadDistance;
     std::atomic<uint32_t> m_eyeSnapshotRequests{0};
+    std::atomic<uint64_t> m_eyeSnapshotStamp{0};
     void UpdateFovOverscanSuspension();
 
     std::atomic<VRRenderingMode> m_renderingMode{VRRenderingMode::SequentialDualPass};

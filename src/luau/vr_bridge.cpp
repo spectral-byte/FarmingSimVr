@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <vector>
 
 namespace fs25vr {
@@ -179,6 +180,19 @@ bool VRBridge::IsMvFixDisabledForSession() const {
     const bool ffxDisabled = ffx ? ffx->IsMvFixDisabledForSession() : false;
     return CombineUpscalerBackends(m_ngxInterceptor.get(), ffx, ngxDisabled, ffxDisabled,
                                    DualBackendCombine::ActiveAllInactiveAny);
+}
+
+void VRBridge::SetObjectMotionEnabled(bool enabled) {
+    if (m_ngxInterceptor) m_ngxInterceptor->SetObjectMotionEnabled(enabled);
+    if (FidelityFxInterceptor* ffx = ResolveFidelityFxInterceptor()) ffx->SetObjectMotionEnabled(enabled);
+}
+
+bool VRBridge::IsObjectMotionActive() const {
+    FidelityFxInterceptor* ffx = ResolveFidelityFxInterceptor();
+    const bool ngxActive = m_ngxInterceptor ? m_ngxInterceptor->IsObjectMotionActive() : false;
+    const bool ffxActive = ffx ? ffx->IsObjectMotionActive() : false;
+    return CombineUpscalerBackends(m_ngxInterceptor.get(), ffx, ngxActive, ffxActive,
+                                   DualBackendCombine::ActiveAnyInactiveAll);
 }
 
 const char* VRBridge::DescribeMvFixState() const {
@@ -1126,9 +1140,29 @@ int VRBridge::Lua_SnapshotEyes(lua_State* L) {
     VRBridge* self = &FromUpvalue(L);
 
     FS25VR_TRACE_THREAD("VRBridge.snapshotEyes");
-    self->RequestEyeSnapshot();
-    LogInfo("[VRBridge] Eye snapshot requested: the next stereo frame of each eye is written next to fs25_vr.log.");
-    return 0;
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+    localtime_s(&local, &now);
+    const uint64_t stamp = (local.tm_year + 1900ull) * 10000000000ull + (local.tm_mon + 1ull) * 100000000ull +
+                           local.tm_mday * 1000000ull + local.tm_hour * 10000ull + local.tm_min * 100ull +
+                           static_cast<uint64_t>(local.tm_sec);
+    self->RequestEyeSnapshot(stamp);
+    LogInfo("[VRBridge] Eye snapshot requested: the next stereo frame of each eye is written next to fs25_vr.log as " +
+            EyeSnapshotFileName(0, stamp) + " and " + EyeSnapshotFileName(1, stamp) + ".");
+    const std::string text = EyeSnapshotStampText(stamp);
+    lua_pushlstring(L, text.data(), text.size());
+    return 1;
+}
+
+std::string VRBridge::EyeSnapshotStampText(uint64_t stamp) {
+    char text[32];
+    std::snprintf(text, sizeof(text), "%08llu-%06llu", static_cast<unsigned long long>(stamp / 1000000ull),
+                  static_cast<unsigned long long>(stamp % 1000000ull));
+    return text;
+}
+
+std::string VRBridge::EyeSnapshotFileName(uint32_t eyeIndex, uint64_t stamp) {
+    return "fs25_vr_eye" + std::to_string(eyeIndex & 1u) + "_" + EyeSnapshotStampText(stamp) + ".bmp";
 }
 
 int VRBridge::Lua_SetMouseConfinement(lua_State* L) {
@@ -1402,6 +1436,14 @@ int VRBridge::Lua_SetDlssMvFix(lua_State* L) {
     bool enabled = lua_toboolean(L, 1) != 0;
     VRBridge* self = &FromUpvalue(L);
     lua_pushboolean(L, self->SetMvFixEnabled(enabled) ? 1 : 0);
+    return 1;
+}
+
+int VRBridge::Lua_SetDlssObjMotion(lua_State* L) {
+    bool enabled = lua_toboolean(L, 1) != 0;
+    VRBridge* self = &FromUpvalue(L);
+    self->SetObjectMotionEnabled(enabled);
+    lua_pushboolean(L, self->IsObjectMotionActive() ? 1 : 0);
     return 1;
 }
 

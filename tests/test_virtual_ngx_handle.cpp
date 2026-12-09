@@ -632,6 +632,10 @@ TEST_F(VirtualNgxHandleTest, CopyFromForeignParameterPreservesFloats64BitIntsAnd
     foreign.PutInt(NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset, 11);
     foreign.PutUint(NVSDK_NGX_Parameter_DLSS_Input_Depth_Subrect_Base_X, 64u);
     foreign.PutUint(NVSDK_NGX_Parameter_DLSS_Input_Depth_Subrect_Base_Y, 32u);
+    foreign.PutUint(NVSDK_NGX_Parameter_DLSS_Input_MV_Subrect_Base_X, 16u);
+    foreign.PutUint(NVSDK_NGX_Parameter_DLSS_Input_MV_Subrect_Base_Y, 8u);
+    foreign.PutUint(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, 1280u);
+    foreign.PutUint(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, 720u);
     foreign.PutUint(NVSDK_NGX_Parameter_DLSS_Output_Subrect_Base_X, 128u);
     foreign.PutUint(NVSDK_NGX_Parameter_DLSS_Output_Subrect_Base_Y, 96u);
     foreign.PutD3D12(NVSDK_NGX_Parameter_Color, fakeColor);
@@ -665,6 +669,16 @@ TEST_F(VirtualNgxHandleTest, CopyFromForeignParameterPreservesFloats64BitIntsAnd
     EXPECT_EQ(depthBaseY, 32u);
     EXPECT_EQ(outBaseX, 128u);
     EXPECT_EQ(outBaseY, 96u);
+
+    unsigned int mvBaseX = 0, mvBaseY = 0, renderW = 0, renderH = 0;
+    EXPECT_EQ(copied.Get(NVSDK_NGX_Parameter_DLSS_Input_MV_Subrect_Base_X, &mvBaseX), NVSDK_NGX_Result_Success);
+    EXPECT_EQ(copied.Get(NVSDK_NGX_Parameter_DLSS_Input_MV_Subrect_Base_Y, &mvBaseY), NVSDK_NGX_Result_Success);
+    EXPECT_EQ(copied.Get(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, &renderW), NVSDK_NGX_Result_Success);
+    EXPECT_EQ(copied.Get(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, &renderH), NVSDK_NGX_Result_Success);
+    EXPECT_EQ(mvBaseX, 16u);
+    EXPECT_EQ(mvBaseY, 8u);
+    EXPECT_EQ(renderW, 1280u);
+    EXPECT_EQ(renderH, 720u);
 
     ID3D12Resource* color = nullptr;
     EXPECT_EQ(copied.Get(NVSDK_NGX_Parameter_Color, &color), NVSDK_NGX_Result_Success);

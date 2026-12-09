@@ -83,11 +83,35 @@ constexpr KnownNgxKey kKnownNgxKeys[] = {
     {NVSDK_NGX_Parameter_Resource_Width, KnownNgxKeyType::Uint},
     {NVSDK_NGX_Parameter_Resource_Height, KnownNgxKeyType::Uint},
     {NVSDK_NGX_Parameter_DLSS_Enable_Output_Subrects, KnownNgxKeyType::Int},
+    {NVSDK_NGX_Parameter_DLSS_Input_MV_Subrect_Base_X, KnownNgxKeyType::Uint},
+    {NVSDK_NGX_Parameter_DLSS_Input_MV_Subrect_Base_Y, KnownNgxKeyType::Uint},
     {NVSDK_NGX_Parameter_DLSS_Input_Depth_Subrect_Base_X, KnownNgxKeyType::Uint},
     {NVSDK_NGX_Parameter_DLSS_Input_Depth_Subrect_Base_Y, KnownNgxKeyType::Uint},
     {NVSDK_NGX_Parameter_DLSS_Output_Subrect_Base_X, KnownNgxKeyType::Uint},
     {NVSDK_NGX_Parameter_DLSS_Output_Subrect_Base_Y, KnownNgxKeyType::Uint}
 };
+
+uint32_t ReadUintParameter(const NVSDK_NGX_Parameter* params, const char* key) {
+    unsigned int value = 0;
+    if (NVSDK_NGX_FAILED(params->Get(key, &value))) {
+        unsigned long long wide = 0;
+        if (NVSDK_NGX_FAILED(params->Get(key, &wide))) return 0;
+        return static_cast<uint32_t>(wide);
+    }
+    return value;
+}
+
+mvreproj::RenderRegion ReadRenderRegion(const NVSDK_NGX_Parameter* params) {
+    mvreproj::RenderRegion region;
+    if (!params) return region;
+    region.width = ReadUintParameter(params, NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width);
+    region.height = ReadUintParameter(params, NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height);
+    region.mvBaseX = ReadUintParameter(params, NVSDK_NGX_Parameter_DLSS_Input_MV_Subrect_Base_X);
+    region.mvBaseY = ReadUintParameter(params, NVSDK_NGX_Parameter_DLSS_Input_MV_Subrect_Base_Y);
+    region.depthBaseX = ReadUintParameter(params, NVSDK_NGX_Parameter_DLSS_Input_Depth_Subrect_Base_X);
+    region.depthBaseY = ReadUintParameter(params, NVSDK_NGX_Parameter_DLSS_Input_Depth_Subrect_Base_Y);
+    return region;
+}
 
 bool IsDataOrImageResourceLoad(DWORD dwFlags, HMODULE hMod) {
     constexpr DWORD kDataFlags =
@@ -1162,6 +1186,7 @@ NVSDK_NGX_Result NgxInterceptor::Intercept_EvaluateFeature(
     if (lastMode != -1 && lastMode != currentMode) {
         interceptor.TriggerDiscontinuityFlush();
         interceptor.ArmDiagnostics();
+        interceptor.m_mvRunner.InvalidateObjectMotion();
     }
 
     bool isDualPass = (bridge && bridge->GetRenderingMode() == VRRenderingMode::SequentialDualPass);
@@ -1174,6 +1199,7 @@ NVSDK_NGX_Result NgxInterceptor::Intercept_EvaluateFeature(
     if (bridge && (bridge->Is2DViewActive() || bridge->IsMenuVisible())) {
         target = vHandle->hLeft;
         contextIndex = 0;
+        interceptor.m_mvRunner.InvalidateObjectMotion();
     } else {
         target = (activeEye == 1 && vHandle->hRight) ? vHandle->hRight : vHandle->hLeft;
         contextIndex = (activeEye == 1 && vHandle->hRight) ? 1 : 0;
@@ -1183,7 +1209,10 @@ NVSDK_NGX_Result NgxInterceptor::Intercept_EvaluateFeature(
     if (!target) target = InFeatureHandle;
 
     bool needReset = interceptor.ConsumeDiscontinuity(contextIndex);
-    if (needReset) interceptor.ForgetNearEstimate();
+    if (needReset) {
+        interceptor.ForgetNearEstimate();
+        interceptor.m_mvRunner.InvalidateObjectMotion();
+    }
 
     int prevReset = 0;
     bool hadPrevReset = false;
@@ -1266,6 +1295,7 @@ NVSDK_NGX_Result NgxInterceptor::Intercept_EvaluateFeature(
             const float effScaleY = prevScaleY * scaleMulY;
             mvreproj::CorrectionPlan plan;
             if (resolvedCameras) plan = mvreproj::PlanCorrection(*resolvedCameras);
+            const mvreproj::RenderRegion region = ReadRenderRegion(mutableParams);
             MvCorrectionRequest correctionRequest;
             const MvCorrectionRequest* correction = nullptr;
             const bool infiniteDepth = interceptor.m_depthModelInfinite.load();
@@ -1282,6 +1312,11 @@ NVSDK_NGX_Result NgxInterceptor::Intercept_EvaluateFeature(
             if (BuildMvCorrectionRequest(plan, effScaleX, effScaleY,
                                          eyeStride ? mvreproj::kAfrEyeStride : 1.0f, true,
                                          correctionRequest, correctionState)) {
+                correctionRequest.region = region;
+                if (resolvedCameras) {
+                    correctionRequest.objectMotion = interceptor.m_mvRunner.PlanObjectMotion(
+                        isDualPass, activeEye, needReset, *resolvedCameras);
+                }
                 correction = &correctionRequest;
             }
             if (interceptor.m_diag.IsArmed()) {
@@ -1291,6 +1326,9 @@ NVSDK_NGX_Result NgxInterceptor::Intercept_EvaluateFeature(
 
             MvSelfCheckRequest checkRequest;
             const MvSelfCheckRequest* check = nullptr;
+            MvProjectionDiag projectionDiag;
+            uint64_t projectionIndex = 0;
+            bool logProjection = false;
             if (interceptor.m_diag.IsArmed()) {
                 const uint64_t evalIndex = interceptor.m_evalCount.load();
                 std::string skipReason;
@@ -1298,13 +1336,14 @@ NVSDK_NGX_Result NgxInterceptor::Intercept_EvaluateFeature(
                     BuildMvSelfCheckRequest(*resolvedCameras, activeEye, evalIndex, effScaleX, effScaleY,
                                             correction ? &plan : nullptr, checkRequest, skipReason)) {
                     checkRequest.current.infiniteDepth = infiniteDepth;
+                    checkRequest.region = region;
                     if (forcedNear > 0.0f) checkRequest.current.nearClip = checkRequest.previous.nearClip = forcedNear;
                     check = &checkRequest;
                     if (interceptor.m_diag.ConsumeProjectionLogFlag()) {
                         unsigned int renderW = 0, renderH = 0;
                         mutableParams->Get(NVSDK_NGX_Parameter_Width, &renderW);
                         mutableParams->Get(NVSDK_NGX_Parameter_Height, &renderH);
-                        MvProjectionDiag diag;
+                        MvProjectionDiag& diag = projectionDiag;
                         diag.source = nearOverride > 0.0f ? "override" : (autoNear > 0.0f ? "auto" : "camera-record");
                         diag.used = {forcedNear > 0.0f ? forcedNear : resolvedCameras->current->nearClip,
                                      resolvedCameras->current->farClip, resolvedCameras->current->fovY};
@@ -1317,7 +1356,8 @@ NVSDK_NGX_Result NgxInterceptor::Intercept_EvaluateFeature(
                         diag.infinite = infiniteDepth;
                         diag.staticGate = true;
                         diag.depthSource = "vrDlssDepthModel";
-                        LogInfo(FormatMvProjectionLine("NgxInterceptor", "Eval", activeEye, evalIndex, diag));
+                        projectionIndex = evalIndex;
+                        logProjection = true;
                     }
                 } else {
                     if (!bridge) skipReason = "no VR bridge";
@@ -1338,6 +1378,7 @@ NVSDK_NGX_Result NgxInterceptor::Intercept_EvaluateFeature(
                     if (BuildMvSelfCheckRequest(*resolvedCameras, activeEye, nearEvalIndex, effScaleX, effScaleY, nullptr,
                                                 nearRequest, skipReason)) {
                         nearRequest.current.infiniteDepth = infiniteDepth;
+                        nearRequest.region = region;
                         if (forcedNear > 0.0f) nearRequest.current.nearClip = nearRequest.previous.nearClip = forcedNear;
                         nearRequest.nearEstimate = true;
                         check = &nearRequest;
@@ -1352,6 +1393,10 @@ NVSDK_NGX_Result NgxInterceptor::Intercept_EvaluateFeature(
             passInputs.correction = correction;
             std::vector<MvSelfCheckReport> reports;
             MvPassRunResult passResult = interceptor.m_mvRunner.Run(passInputs, reports);
+            if (logProjection) {
+                ApplyResolvedRegion(projectionDiag, passResult);
+                LogInfo(FormatMvProjectionLine("NgxInterceptor", "Eval", activeEye, projectionIndex, projectionDiag));
+            }
             for (const MvSelfCheckReport& report : reports) {
                 if (report.nearEstimate) {
                     if (interceptor.m_depthModelInfinite.load()) {

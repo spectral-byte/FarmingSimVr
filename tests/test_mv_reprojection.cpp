@@ -5,6 +5,7 @@
 #include <d3d12.h>
 #include <dxgi1_4.h>
 #include <wrl/client.h>
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -390,6 +391,14 @@ RelativeTransform Aside(double x) {
     current.orientation[3] = 1.0;
     CameraRecord other = current;
     other.position[0] = x;
+    return MakeRelativeTransform(ComputeRelativeCamera(current, other));
+}
+
+RelativeTransform AlongZ(double z) {
+    CameraRecord current;
+    current.orientation[3] = 1.0;
+    CameraRecord other = current;
+    other.position[2] = z;
     return MakeRelativeTransform(ComputeRelativeCamera(current, other));
 }
 
@@ -1172,6 +1181,1107 @@ TEST(RobustNearTest, TheMvProjectionLineNamesTheStaticGateOnlyWhenItIsOn) {
 
 namespace {
 
+MvSelfCheckReport RecoveryReport() {
+    MvSelfCheckReport report;
+    report.eye = 1;
+    report.evalIndex = 42;
+    report.stats.total = 1024;
+    report.stats.valid = 900;
+    report.stats.recovery.measured = true;
+    report.stats.recovery.samples = 1000;
+    report.stats.recovery.hit = 500;
+    report.stats.recovery.depthRejected = 125;
+    report.stats.recovery.outOfSubrect = 60;
+    report.stats.recovery.other = 315;
+    return report;
+}
+
+}
+
+TEST(MvRecoveryLineTest, TheLineNamesTheHitRejectedAndOutOfSubrectCountsWithTheirShareOfTheGrid) {
+    const std::string line = FormatMvRecoveryReport("NgxInterceptor", "Eval", RecoveryReport());
+    EXPECT_NE(line.find("NgxInterceptor: [Diag] MvCheck Recovery Eye=1 Eval #42"), std::string::npos) << line;
+    EXPECT_NE(line.find("hit=500 (50.0%)"), std::string::npos) << line;
+    EXPECT_NE(line.find("depthRejected=125 (12.5%)"), std::string::npos) << line;
+    EXPECT_NE(line.find("outOfSubrect=60 (6.0%)"), std::string::npos) << line;
+    EXPECT_NE(line.find("other=315 (31.5%)"), std::string::npos) << line;
+    EXPECT_NE(line.find("of 1000 measured samples"), std::string::npos) << line;
+}
+
+TEST(MvRecoveryLineTest, TheUnitAndPrefixFollowTheUpscaler) {
+    const std::string line = FormatMvRecoveryReport("FidelityFxInterceptor", "Dispatch", RecoveryReport());
+    EXPECT_NE(line.find("FidelityFxInterceptor: [Diag] MvCheck Recovery Eye=1 Dispatch #42"), std::string::npos) << line;
+}
+
+TEST(MvRecoveryLineTest, AReportWithoutRecoveryHasNoRecoveryLine) {
+    MvSelfCheckReport report = RecoveryReport();
+    report.stats.recovery = RecoveryStats{};
+    EXPECT_TRUE(FormatMvRecoveryReport("NgxInterceptor", "Eval", report).empty());
+}
+
+TEST(MvRecoveryLineTest, TheMvCheckLineItselfIsTheSameWithOrWithoutRecovery) {
+    MvSelfCheckReport withRecovery = RecoveryReport();
+    MvSelfCheckReport without = RecoveryReport();
+    without.stats.recovery = RecoveryStats{};
+    EXPECT_EQ(FormatMvSelfCheckReport("NgxInterceptor", "Eval", withRecovery),
+              FormatMvSelfCheckReport("NgxInterceptor", "Eval", without));
+}
+
+namespace {
+
+constexpr float kSentinelDepth = 0.123f;
+constexpr float kSentinelMv = 7777.0f;
+constexpr float kDepthZ2 = 0.45f;
+constexpr float kDepthZ4 = 0.175f;
+
+struct RegionScene {
+    uint32_t texW = 200;
+    uint32_t texH = 100;
+    RenderRegion region;
+    std::vector<float> depth;
+    std::vector<float> mv;
+    std::vector<float> out;
+
+    RegionScene(const RenderRegion& r, uint32_t splitX, float leftDepth, float leftMv, float rightDepth, float rightMv)
+        : region(r),
+          depth(static_cast<size_t>(texW) * texH, kSentinelDepth),
+          mv(static_cast<size_t>(texW) * texH * 2, kSentinelMv),
+          out(static_cast<size_t>(texW) * texH * 2, kSentinelMv) {
+        for (uint32_t y = 0; y < r.height; ++y) {
+            for (uint32_t x = 0; x < r.width; ++x) {
+                const bool left = x < splitX;
+                depth[static_cast<size_t>(y + r.depthBaseY) * texW + x + r.depthBaseX] = left ? leftDepth : rightDepth;
+                const size_t m = (static_cast<size_t>(y + r.mvBaseY) * texW + x + r.mvBaseX) * 2;
+                mv[m] = left ? leftMv : rightMv;
+                mv[m + 1] = 0.0f;
+            }
+        }
+    }
+
+    void Correct(float objectMotionFactor = 1.0f, bool gate = false) {
+        Projection wrongAspect = TestProjection();
+        wrongAspect.aspect = 1.0f;
+        CorrectMotionVectorRegion(region, depth.data(), texW, mv.data(), texW, out.data(), 1.0f, 1.0f, wrongAspect,
+                                  wrongAspect, wrongAspect, Aside(1.0), Aside(0.0), objectMotionFactor, gate);
+    }
+
+    float OutX(uint32_t x, uint32_t y) const {
+        return out[(static_cast<size_t>(y + region.mvBaseY) * texW + x + region.mvBaseX) * 2];
+    }
+    float OutY(uint32_t x, uint32_t y) const {
+        return out[(static_cast<size_t>(y + region.mvBaseY) * texW + x + region.mvBaseX) * 2 + 1];
+    }
+
+    void ExpectOutsideUntouched() const {
+        for (uint32_t y = 0; y < texH; ++y) {
+            for (uint32_t x = 0; x < texW; ++x) {
+                const bool inside = x >= region.mvBaseX && x < region.mvBaseX + region.width && y >= region.mvBaseY &&
+                                    y < region.mvBaseY + region.height;
+                if (inside) continue;
+                const size_t i = (static_cast<size_t>(y) * texW + x) * 2;
+                ASSERT_EQ(out[i], kSentinelMv) << x << "," << y;
+                ASSERT_EQ(out[i + 1], kSentinelMv) << x << "," << y;
+            }
+        }
+    }
+
+    void ExpectRegionCorrectedToZero() const {
+        for (uint32_t y = 0; y < region.height; ++y) {
+            for (uint32_t x = 0; x < region.width; ++x) {
+                ASSERT_NEAR(OutX(x, y), 0.0f, 2e-3f) << x << "," << y;
+                ASSERT_NEAR(OutY(x, y), 0.0f, 2e-3f) << x << "," << y;
+            }
+        }
+    }
+};
+
+RenderRegion MakeRegion(uint32_t w, uint32_t h, uint32_t mvX, uint32_t mvY, uint32_t depthX, uint32_t depthY) {
+    RenderRegion r;
+    r.width = w;
+    r.height = h;
+    r.mvBaseX = mvX;
+    r.mvBaseY = mvY;
+    r.depthBaseX = depthX;
+    r.depthBaseY = depthY;
+    return r;
+}
+
+}
+
+TEST(MvRenderSubrectTest, ACroppedSubrectCorrectsAtTheSubrectsScaleAndLeavesTheRestAlone) {
+    RegionScene scene(MakeRegion(100, 50, 0, 0, 0, 0), 100, kDepthZ2, -12.5f, kDepthZ2, -12.5f);
+    scene.Correct();
+    scene.ExpectRegionCorrectedToZero();
+    scene.ExpectOutsideUntouched();
+}
+
+TEST(MvRenderSubrectTest, AnOffsetSubrectReadsAndWritesAtItsBase) {
+    RegionScene scene(MakeRegion(100, 50, 60, 30, 60, 30), 100, kDepthZ2, -12.5f, kDepthZ2, -12.5f);
+    scene.Correct();
+    scene.ExpectRegionCorrectedToZero();
+    scene.ExpectOutsideUntouched();
+}
+
+TEST(MvRenderSubrectTest, DepthAndMotionVectorBasesAreAppliedIndependently) {
+    RegionScene scene(MakeRegion(100, 50, 10, 20, 50, 5), 50, kDepthZ2, -12.5f, kDepthZ4, -6.25f);
+    scene.Correct();
+    scene.ExpectRegionCorrectedToZero();
+    scene.ExpectOutsideUntouched();
+}
+
+TEST(MvRenderSubrectTest, TheStaticGateKeepsAMovingObjectsVectorAtSubrectPixels) {
+    RegionScene scene(MakeRegion(100, 50, 10, 20, 50, 5), 50, kDepthZ2, -12.5f, kDepthZ2, -4.5f);
+    scene.Correct(1.0f, true);
+    EXPECT_NEAR(scene.OutX(10, 10), 0.0f, 2e-3f);
+    EXPECT_FLOAT_EQ(scene.OutX(80, 10), -4.5f);
+}
+
+TEST(MvRenderSubrectTest, ObjectMotionBelowTheGateSurvivesTheCorrectionAtSubrectPixels) {
+    RegionScene scene(MakeRegion(100, 50, 10, 20, 50, 5), 50, kDepthZ2, -12.5f, kDepthZ2, -11.5f);
+    scene.Correct(1.0f, true);
+    EXPECT_NEAR(scene.OutX(10, 10), 0.0f, 2e-3f);
+    EXPECT_NEAR(scene.OutX(80, 10), 1.0f, 2e-3f);
+}
+
+TEST(MvRenderSubrectTest, AFullTextureSubrectMatchesThePerPixelCorrection) {
+    RegionScene scene(MakeRegion(200, 100, 0, 0, 0, 0), 100, kDepthZ2, -25.0f, kDepthZ4, -12.5f);
+    scene.Correct();
+    const uint32_t xs[] = {0, 7, 99, 100, 150, 199};
+    const uint32_t ys[] = {0, 25, 99};
+    for (uint32_t y : ys) {
+        for (uint32_t x : xs) {
+            const bool left = x < 100;
+            float ex = 0.0f, ey = 0.0f;
+            ASSERT_TRUE(CorrectMotionVector(x, y, left ? kDepthZ2 : kDepthZ4, left ? -25.0f : -12.5f, 0.0f, 1.0f, 1.0f,
+                                            200, 100, TestProjection(), TestProjection(), TestProjection(), Aside(1.0),
+                                            Aside(0.0), ex, ey));
+            EXPECT_FLOAT_EQ(scene.OutX(x, y), ex) << x << "," << y;
+            EXPECT_FLOAT_EQ(scene.OutY(x, y), ey) << x << "," << y;
+        }
+    }
+}
+
+TEST(MvRenderSubrectTest, TheSelfCheckGridSpansTheSubrectAndReadsAtBothBases) {
+    RegionScene scene(MakeRegion(100, 50, 10, 20, 50, 5), 50, kDepthZ2, -12.5f, kDepthZ4, -6.25f);
+    Projection wrongAspect = TestProjection();
+    wrongAspect.aspect = 1.0f;
+    const uint32_t expectedX[] = {12, 37, 62, 87};
+    const uint32_t expectedY[] = {6, 18, 31, 43};
+    for (uint32_t gy = 0; gy < 4; ++gy) {
+        for (uint32_t gx = 0; gx < 4; ++gx) {
+            const SampleResult s = EvaluateRegionSample(scene.region, gx, gy, 4, scene.depth.data(), scene.texW,
+                                                        scene.mv.data(), scene.texW, 1.0f, 1.0f, wrongAspect,
+                                                        wrongAspect, Aside(1.0));
+            ASSERT_EQ(s.status, static_cast<uint32_t>(SampleStatus::Valid)) << gx << "," << gy;
+            const bool left = expectedX[gx] < 50;
+            EXPECT_NEAR(s.viewDepth, left ? 2.0f : 4.0f, 1e-3f) << gx << "," << gy;
+            EXPECT_FLOAT_EQ(s.rawX, left ? -12.5f : -6.25f);
+            EXPECT_NEAR(s.predictedX, left ? -12.5f : -6.25f, 1e-3f);
+            EXPECT_NEAR(s.errToPrevious, 0.0f, 1e-3f);
+            const SampleResult direct = EvaluateSample(expectedX[gx], expectedY[gy], left ? kDepthZ2 : kDepthZ4,
+                                                       left ? -12.5f : -6.25f, 0.0f, 1.0f, 1.0f, 100, 50,
+                                                       TestProjection(), TestProjection(), Aside(1.0));
+            EXPECT_FLOAT_EQ(s.predictedY, direct.predictedY);
+            EXPECT_FLOAT_EQ(s.rotationX, direct.rotationX);
+        }
+    }
+}
+
+TEST(MvRenderSubrectTest, TheSelfCheckScoresOnlyTheSubrectSoTheSurroundingTextureCannotSpoilIt) {
+    RegionScene scene(MakeRegion(100, 50, 60, 30, 60, 30), 100, kDepthZ2, -12.5f, kDepthZ2, -12.5f);
+    std::vector<SampleResult> samples;
+    for (uint32_t gy = 0; gy < 8; ++gy) {
+        for (uint32_t gx = 0; gx < 8; ++gx) {
+            samples.push_back(EvaluateRegionSample(scene.region, gx, gy, 8, scene.depth.data(), scene.texW,
+                                                   scene.mv.data(), scene.texW, 1.0f, 1.0f, TestProjection(),
+                                                   TestProjection(), Aside(1.0)));
+        }
+    }
+    const SelfCheckStats stats = Summarize(samples.data(), samples.size());
+    EXPECT_EQ(stats.skipped, 8u);
+    EXPECT_EQ(stats.valid, 56u);
+    EXPECT_LT(stats.meanToPrevious, 1e-2);
+    EXPECT_NEAR(stats.k, 1.0, 1e-3);
+}
+
+TEST(MvRenderSubrectTest, TheRegionAspectIsTheSubrectsWidthOverHeight) {
+    EXPECT_FLOAT_EQ(RegionAspect(MakeRegion(100, 50, 0, 0, 0, 0)), 2.0f);
+    EXPECT_FLOAT_EQ(RegionAspect(MakeRegion(1920, 1080, 4, 4, 0, 0)), 1920.0f / 1080.0f);
+}
+
+TEST(MvRenderSubrectTest, ADispatchCoversOnlyTheSubrectInEightByEightGroups) {
+    EXPECT_EQ(DispatchGroupCount(100), 13u);
+    EXPECT_EQ(DispatchGroupCount(50), 7u);
+    EXPECT_EQ(DispatchGroupCount(64), 8u);
+    EXPECT_EQ(DispatchGroupCount(1), 1u);
+}
+
+TEST(MvRenderSubrectTest, AZeroSizeFallsBackToTheFullTextureAndAnAbsentBaseToZero) {
+    const RenderRegion full = ResolveRenderRegion(MakeRegion(0, 0, 0, 0, 0, 0), 200, 100, 200, 100);
+    EXPECT_EQ(full.width, 200u);
+    EXPECT_EQ(full.height, 100u);
+    EXPECT_EQ(full.mvBaseX, 0u);
+    EXPECT_EQ(full.depthBaseY, 0u);
+
+    const RenderRegion halfZero = ResolveRenderRegion(MakeRegion(100, 0, 0, 0, 0, 0), 200, 100, 200, 100);
+    EXPECT_EQ(halfZero.width, 200u);
+    EXPECT_EQ(halfZero.height, 100u);
+}
+
+TEST(MvRenderSubrectTest, AZeroSizeTakesTheFullTextureWithZeroBasesWhateverBasesWereGiven) {
+    const RenderRegion noSize = ResolveRenderRegion(MakeRegion(0, 0, 16, 8, 32, 24), 200, 100, 200, 100);
+    EXPECT_EQ(noSize, MakeRegion(200, 100, 0, 0, 0, 0));
+    const RenderRegion noHeight = ResolveRenderRegion(MakeRegion(100, 0, 16, 8, 32, 24), 200, 100, 200, 100);
+    EXPECT_EQ(noHeight, MakeRegion(200, 100, 0, 0, 0, 0));
+    const RenderRegion noWidth = ResolveRenderRegion(MakeRegion(0, 50, 16, 8, 32, 24), 200, 100, 200, 100);
+    EXPECT_EQ(noWidth, MakeRegion(200, 100, 0, 0, 0, 0));
+}
+
+TEST(MvRenderSubrectTest, ASizeGivenTakesEachBaseAsGivenAndAZeroBaseIsJustZero) {
+    const RenderRegion r = ResolveRenderRegion(MakeRegion(100, 50, 0, 8, 32, 0), 200, 100, 200, 100);
+    EXPECT_EQ(r, MakeRegion(100, 50, 0, 8, 32, 0));
+}
+
+TEST(MvRenderSubrectTest, ASubrectThatFitsIsKeptAsIs) {
+    const RenderRegion r = ResolveRenderRegion(MakeRegion(100, 50, 10, 20, 50, 5), 200, 100, 200, 100);
+    EXPECT_EQ(r.width, 100u);
+    EXPECT_EQ(r.height, 50u);
+    EXPECT_EQ(r.mvBaseX, 10u);
+    EXPECT_EQ(r.mvBaseY, 20u);
+    EXPECT_EQ(r.depthBaseX, 50u);
+    EXPECT_EQ(r.depthBaseY, 5u);
+}
+
+TEST(MvRenderSubrectTest, ASubrectThatOverrunsATextureIsClippedToWhatBothTexturesHold) {
+    const RenderRegion r = ResolveRenderRegion(MakeRegion(150, 80, 10, 20, 100, 5), 200, 100, 200, 100);
+    EXPECT_EQ(r.width, 100u);
+    EXPECT_EQ(r.height, 80u);
+    EXPECT_EQ(r.mvBaseX, 10u);
+    EXPECT_EQ(r.depthBaseX, 100u);
+}
+
+TEST(MvRenderSubrectTest, ASizeLargerThanTheTexturesFallsBackToTheFullTexture) {
+    const RenderRegion wider = ResolveRenderRegion(MakeRegion(300, 50, 0, 0, 0, 0), 200, 100, 200, 100);
+    EXPECT_EQ(wider.width, 200u);
+    EXPECT_EQ(wider.height, 100u);
+    const RenderRegion taller = ResolveRenderRegion(MakeRegion(100, 150, 0, 0, 0, 0), 200, 100, 200, 100);
+    EXPECT_EQ(taller.width, 200u);
+    EXPECT_EQ(taller.height, 100u);
+    const RenderRegion both = ResolveRenderRegion(MakeRegion(400, 300, 0, 0, 0, 0), 200, 100, 200, 100);
+    EXPECT_EQ(both.width, 200u);
+    EXPECT_EQ(both.height, 100u);
+}
+
+TEST(MvRenderSubrectTest, ABaseOutsideATextureFallsBackToTheFullTexture) {
+    const RenderRegion r = ResolveRenderRegion(MakeRegion(100, 50, 200, 0, 0, 0), 200, 100, 200, 100);
+    EXPECT_EQ(r.width, 200u);
+    EXPECT_EQ(r.height, 100u);
+    EXPECT_EQ(r.mvBaseX, 0u);
+    EXPECT_EQ(r.depthBaseX, 0u);
+}
+
+TEST(MvObjectMotionCaptureTest, AStaticPixelLeavesNoResidualAndRecordsItsViewDepth) {
+    const ObjectMotionTexel t = CaptureObjectMotion(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, 1.0f, 200, 100,
+                                                   TestProjection(), TestProjection(), Aside(1.0));
+    EXPECT_EQ(t.residualX, 0.0f);
+    EXPECT_EQ(t.residualY, 0.0f);
+    EXPECT_NEAR(t.viewDepth, 2.0f, 1e-4f);
+}
+
+TEST(MvObjectMotionCaptureTest, AMovingPixelKeepsTheEnginesVectorLessTheStaticPredictionInPixels) {
+    const ObjectMotionTexel t = CaptureObjectMotion(150, 25, DepthAtMetres2(), -17.0f, 3.0f, 1.0f, 1.0f, 200, 100,
+                                                   TestProjection(), TestProjection(), Aside(1.0));
+    EXPECT_NEAR(t.residualX, 8.0f, 1e-3f);
+    EXPECT_NEAR(t.residualY, 3.0f, 1e-3f);
+    EXPECT_NEAR(t.viewDepth, 2.0f, 1e-4f);
+}
+
+TEST(MvObjectMotionCaptureTest, TheResidualIsInPixelsWhateverTheMotionVectorScale) {
+    const ObjectMotionTexel t = CaptureObjectMotion(150, 25, DepthAtMetres2(), -8.5f, 1.5f, 2.0f, 2.0f, 200, 100,
+                                                   TestProjection(), TestProjection(), Aside(1.0));
+    EXPECT_NEAR(t.residualX, 8.0f, 1e-3f);
+    EXPECT_NEAR(t.residualY, 3.0f, 1e-3f);
+}
+
+TEST(MvObjectMotionCaptureTest, MotionInsideTheStaticGateIsZeroed) {
+    const ObjectMotionTexel t = CaptureObjectMotion(150, 25, DepthAtMetres2(), -24.0f, 1.0f, 1.0f, 1.0f, 200, 100,
+                                                   TestProjection(), TestProjection(), Aside(1.0));
+    EXPECT_EQ(t.residualX, 0.0f);
+    EXPECT_EQ(t.residualY, 0.0f);
+}
+
+TEST(MvObjectMotionCaptureTest, TheSkyHasNoResidualAndNoDepth) {
+    const ObjectMotionTexel t = CaptureObjectMotion(150, 25, 0.0f, 4.0f, 0.0f, 1.0f, 1.0f, 200, 100, TestProjection(),
+                                                   TestProjection(), Aside(1.0));
+    EXPECT_EQ(t.residualX, 0.0f);
+    EXPECT_EQ(t.residualY, 0.0f);
+    EXPECT_EQ(t.viewDepth, 0.0f);
+}
+
+TEST(MvObjectMotionCaptureTest, TheViewDepthFollowsTheInfiniteReverseZModel) {
+    const ObjectMotionTexel t = CaptureObjectMotion(150, 25, 0.5f, -25.0f, 0.0f, 1.0f, 1.0f, 200, 100,
+                                                   InfiniteProjection(), TestProjection(), Aside(1.0));
+    EXPECT_NEAR(t.viewDepth, 2.0f, 1e-4f);
+    EXPECT_EQ(t.residualX, 0.0f);
+}
+
+TEST(MvObjectMotionCaptureTest, APixelBehindThePreviousCameraLeavesNoResidual) {
+    RelativeTransform behind = Identity();
+    behind.c[2] = 5.0f;
+    const ObjectMotionTexel t = CaptureObjectMotion(150, 25, DepthAtMetres2(), -2.0f, 0.0f, 1.0f, 1.0f, 200, 100,
+                                                   TestProjection(), TestProjection(), behind);
+    EXPECT_EQ(t.residualX, 0.0f);
+    EXPECT_NEAR(t.viewDepth, 2.0f, 1e-4f);
+}
+
+namespace {
+
+std::vector<ObjectMotionTexel> EmptyObjectMotionCache() {
+    return std::vector<ObjectMotionTexel>(static_cast<size_t>(kW) * static_cast<size_t>(kH));
+}
+
+void PutTexel(std::vector<ObjectMotionTexel>& cache, uint32_t x, uint32_t y, float rx, float ry, float viewDepth) {
+    ObjectMotionTexel& t = cache[static_cast<size_t>(y) * 200 + x];
+    t.residualX = rx;
+    t.residualY = ry;
+    t.viewDepth = viewDepth;
+}
+
+struct Recovered {
+    RecoveryOutcome outcome;
+    float x, y;
+};
+
+Recovered Recover(uint32_t px, uint32_t py, float depth, float mvX, float mvY, float scale,
+                  const std::vector<ObjectMotionTexel>& cache, const RelativeTransform& toPrev,
+                  const Projection& current = TestProjection(), const Projection& previous = TestProjection()) {
+    Recovered r = {};
+    r.outcome = RecoverObjectMotion(px, py, depth, mvX, mvY, scale, scale, 200, 100, current, previous, toPrev,
+                                    cache.data(), r.x, r.y);
+    return r;
+}
+
+float DepthAtMetres6() { return 5.0f / 60.0f; }
+
+}
+
+TEST(MvObjectMotionRecoveryTest, AStaticBackgroundPixelGainsNothing) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 0.0f, 0.0f, 2.0f);
+    const Recovered r = Recover(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, cache, Aside(1.0));
+    EXPECT_EQ(r.outcome, RecoveryOutcome::Applied);
+    EXPECT_EQ(r.x, 0.0f);
+    EXPECT_EQ(r.y, 0.0f);
+}
+
+TEST(MvObjectMotionRecoveryTest, AMovingForegroundPixelGainsTheOtherEyesResidual) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 8.0f, -4.0f, 2.0f);
+    const Recovered r = Recover(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, cache, Aside(1.0));
+    EXPECT_EQ(r.outcome, RecoveryOutcome::Applied);
+    EXPECT_NEAR(r.x, 8.0f, 1e-4f);
+    EXPECT_NEAR(r.y, -4.0f, 1e-4f);
+}
+
+TEST(MvObjectMotionRecoveryTest, TheResidualIsReturnedInTheMotionVectorsUnits) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 8.0f, -4.0f, 2.0f);
+    const Recovered r = Recover(150, 25, DepthAtMetres2(), -12.5f, 0.0f, 2.0f, cache, Aside(1.0));
+    EXPECT_EQ(r.outcome, RecoveryOutcome::Applied);
+    EXPECT_NEAR(r.x, 4.0f, 1e-4f);
+    EXPECT_NEAR(r.y, -2.0f, 1e-4f);
+}
+
+TEST(MvObjectMotionRecoveryTest, TheResidualIsScaledByTheRatioOfTheTwoEyesFields) {
+    Projection otherEye = TestProjection();
+    otherEye.tanHalfFovY = 2.0f;
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 112, 37, 3.0f, -1.0f, 2.0f);
+    const Recovered r = Recover(150, 25, DepthAtMetres2(), -37.5f, 12.5f, 1.0f, cache, Aside(1.0), TestProjection(),
+                                otherEye);
+    EXPECT_EQ(r.outcome, RecoveryOutcome::Applied);
+    EXPECT_NEAR(r.x, 6.0f, 1e-4f);
+    EXPECT_NEAR(r.y, -2.0f, 1e-4f);
+}
+
+TEST(MvObjectMotionRecoveryTest, ADisoccludedBackgroundPixelGetsNoForegroundMotion) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 142, 25, 8.0f, -4.0f, 2.0f);
+    const Recovered r = Recover(150, 25, DepthAtMetres6(), -8.3333f, 0.0f, 1.0f, cache, Aside(1.0));
+    EXPECT_EQ(r.outcome, RecoveryOutcome::DepthRejected);
+    EXPECT_EQ(r.x, 0.0f);
+    EXPECT_EQ(r.y, 0.0f);
+}
+
+TEST(MvObjectMotionRecoveryTest, TheBackgroundItselfStillMatchesItsOwnDepthBehindTheObject) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 142, 25, 0.0f, 0.0f, 6.0f);
+    const Recovered r = Recover(150, 25, DepthAtMetres6(), -8.3333f, 0.0f, 1.0f, cache, Aside(1.0));
+    EXPECT_EQ(r.outcome, RecoveryOutcome::Applied);
+}
+
+TEST(MvObjectMotionRecoveryTest, TheDepthGateIsTwoPercentOfThePredictedDepth) {
+    EXPECT_FLOAT_EQ(kObjectMotionDepthGate, 0.02f);
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 8.0f, 0.0f, 2.03f);
+    EXPECT_EQ(Recover(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, cache, Aside(1.0)).outcome,
+              RecoveryOutcome::Applied);
+    PutTexel(cache, 125, 25, 8.0f, 0.0f, 2.05f);
+    EXPECT_EQ(Recover(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, cache, Aside(1.0)).outcome,
+              RecoveryOutcome::DepthRejected);
+    PutTexel(cache, 125, 25, 8.0f, 0.0f, 1.97f);
+    EXPECT_EQ(Recover(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, cache, Aside(1.0)).outcome,
+              RecoveryOutcome::Applied);
+    PutTexel(cache, 125, 25, 8.0f, 0.0f, 1.95f);
+    EXPECT_EQ(Recover(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, cache, Aside(1.0)).outcome,
+              RecoveryOutcome::DepthRejected);
+}
+
+TEST(MvObjectMotionRecoveryTest, AnEyeZeroPixelBeyondTheRightEdgeGetsNothing) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 199, 25, 8.0f, 0.0f, 2.0f);
+    const Recovered r = Recover(190, 25, DepthAtMetres2(), 25.0f, 0.0f, 1.0f, cache, Aside(-1.0));
+    EXPECT_EQ(r.outcome, RecoveryOutcome::OutsideSubrect);
+    EXPECT_EQ(r.x, 0.0f);
+}
+
+TEST(MvObjectMotionRecoveryTest, AnEyeZeroPixelBeforeTheLeftEdgeGetsNothing) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 0, 25, 8.0f, 0.0f, 2.0f);
+    const Recovered r = Recover(3, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, cache, Aside(1.0));
+    EXPECT_EQ(r.outcome, RecoveryOutcome::OutsideSubrect);
+}
+
+TEST(MvObjectMotionRecoveryTest, TheEyeZeroPixelIsFoundInsideTheSubrectNotTheTexture) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 103, 25, 8.0f, 0.0f, 2.0f);
+    float x = 0, y = 0;
+    EXPECT_EQ(RecoverObjectMotion(90, 25, DepthAtMetres2(), 12.5f, 0.0f, 1.0f, 1.0f, 100, 100, TestProjection(),
+                                  TestProjection(), Aside(-1.0), cache.data(), x, y),
+              RecoveryOutcome::OutsideSubrect);
+}
+
+TEST(MvObjectMotionRecoveryTest, ASkyPixelGetsNothing) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 150, 25, 8.0f, 0.0f, 2.0f);
+    const Recovered r = Recover(150, 25, 0.0f, 0.0f, 0.0f, 1.0f, cache, Identity());
+    EXPECT_EQ(r.outcome, RecoveryOutcome::Sky);
+    EXPECT_EQ(r.x, 0.0f);
+}
+
+TEST(MvObjectMotionRecoveryTest, AForegroundPixelThatLandsOnTheOtherEyesSkyGetsNothing) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 8.0f, 0.0f, 0.0f);
+    const Recovered r = Recover(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, cache, Aside(1.0));
+    EXPECT_EQ(r.outcome, RecoveryOutcome::DepthRejected);
+}
+
+TEST(MvObjectMotionRecoveryTest, InfiniteReverseZMatchesTheFiniteSceneAndMixesWithIt) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 8.0f, -4.0f, 2.0f);
+    const Recovered infinite = Recover(150, 25, 0.5f, -25.0f, 0.0f, 1.0f, cache, Aside(1.0), InfiniteProjection(),
+                                       TestProjection());
+    EXPECT_EQ(infinite.outcome, RecoveryOutcome::Applied);
+    EXPECT_NEAR(infinite.x, 8.0f, 1e-4f);
+    const ObjectMotionTexel captured = CaptureObjectMotion(125, 25, 0.5f, 33.0f, -4.0f, 1.0f, 1.0f, 200, 100,
+                                                          InfiniteProjection(), TestProjection(), Aside(-1.0));
+    EXPECT_NEAR(captured.viewDepth, 2.0f, 1e-4f);
+    EXPECT_NEAR(captured.residualX, 8.0f, 1e-3f);
+    EXPECT_NEAR(captured.residualY, -4.0f, 1e-3f);
+    PutTexel(cache, 125, 25, captured.residualX, captured.residualY, captured.viewDepth);
+    const Recovered mixed = Recover(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, cache, Aside(1.0));
+    EXPECT_EQ(mixed.outcome, RecoveryOutcome::Applied);
+}
+
+TEST(MvObjectMotionRecoveryTest, ASkyAtInfiniteDepthIsNotRecovered) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 150, 25, 8.0f, 0.0f, kInfiniteSkyViewDepth);
+    EXPECT_EQ(Recover(150, 25, 0.0f, 0.0f, 0.0f, 1.0f, cache, Identity(), InfiniteProjection()).outcome,
+              RecoveryOutcome::Sky);
+}
+
+TEST(MvObjectMotionRecoveryTest, ACameraAttachedPixelIsNotStaticConsistentSoItIsLeftAlone) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 30.0f, 0.0f, 2.0f);
+    const Recovered r = Recover(150, 25, DepthAtMetres2(), 0.0f, 0.0f, 1.0f, cache, Aside(1.0));
+    EXPECT_EQ(r.outcome, RecoveryOutcome::NotStatic);
+    EXPECT_EQ(r.x, 0.0f);
+    EXPECT_EQ(r.y, 0.0f);
+}
+
+TEST(MvObjectMotionRecoveryTest, APixelBehindTheOtherEyeIsUnavailable) {
+    RelativeTransform behind = Identity();
+    behind.c[2] = 5.0f;
+    auto cache = EmptyObjectMotionCache();
+    EXPECT_EQ(Recover(150, 25, DepthAtMetres2(), 0.0f, 0.0f, 1.0f, cache, behind).outcome,
+              RecoveryOutcome::Unavailable);
+}
+
+namespace {
+
+Recovered Final(uint32_t px, uint32_t py, float depth, float mvX, float mvY, const std::vector<ObjectMotionTexel>& cache,
+                bool gateNonStatic) {
+    Recovered r = {};
+    r.outcome = CorrectMotionVectorWithRecovery(px, py, depth, mvX, mvY, 1.0f, 1.0f, 200, 100, TestProjection(),
+                                                TestProjection(), TestProjection(), Aside(1.0), Aside(0.0),
+                                                cache.data(), r.x, r.y, 1.0f, gateNonStatic);
+    return r;
+}
+
+float FinalWithoutRecovery(uint32_t px, uint32_t py, float depth, float mvX, float mvY, bool gateNonStatic,
+                           float& outY) {
+    float x = 0, y = 0;
+    CorrectMotionVector(px, py, depth, mvX, mvY, 1.0f, 1.0f, 200, 100, TestProjection(), TestProjection(),
+                        TestProjection(), Aside(1.0), Aside(0.0), x, y, 1.0f, gateNonStatic);
+    outY = y;
+    return x;
+}
+
+}
+
+TEST(MvObjectMotionRecoveryTest, AMovingObjectEndsUpWithItsOwnMotionOnTopOfTheCameraCorrection) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 8.0f, -4.0f, 2.0f);
+    for (bool gated : {true, false}) {
+        const Recovered r = Final(150, 25, DepthAtMetres2(), -25.0f, 0.0f, cache, gated);
+        EXPECT_EQ(r.outcome, RecoveryOutcome::Applied);
+        EXPECT_NEAR(r.x, 8.0f, 1e-3f);
+        EXPECT_NEAR(r.y, -4.0f, 1e-3f);
+    }
+}
+
+TEST(MvObjectMotionRecoveryTest, ACameraAttachedPixelEndsNoFurtherFromItsSameEyePreviousPositionThanWithoutRecovery) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 30.0f, -12.0f, 2.0f);
+    for (bool gated : {true, false}) {
+        float offY = 0.0f;
+        const float offX = FinalWithoutRecovery(150, 25, DepthAtMetres2(), 0.0f, 0.0f, gated, offY);
+        const Recovered on = Final(150, 25, DepthAtMetres2(), 0.0f, 0.0f, cache, gated);
+        EXPECT_LE(std::hypot(on.x, on.y), std::hypot(offX, offY) + 1e-4f) << gated;
+        EXPECT_EQ(on.x, offX);
+        EXPECT_EQ(on.y, offY);
+    }
+}
+
+TEST(MvObjectMotionRecoveryTest, ADisoccludedBackgroundEndsExactlyWhereTheCameraCorrectionPutsIt) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 142, 25, 8.0f, -4.0f, 2.0f);
+    float offY = 0.0f;
+    const float offX = FinalWithoutRecovery(150, 25, DepthAtMetres6(), -8.3333f, 0.0f, true, offY);
+    const Recovered on = Final(150, 25, DepthAtMetres6(), -8.3333f, 0.0f, cache, true);
+    EXPECT_EQ(on.x, offX);
+    EXPECT_EQ(on.y, offY);
+}
+
+TEST(MvObjectMotionRecoveryTest, AGatedPixelTheCorrectionKeepsIsNotRecovered) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 8.0f, 0.0f, 2.0f);
+    const Recovered r = Final(150, 25, DepthAtMetres2(), -10.0f, 0.0f, cache, true);
+    EXPECT_EQ(r.outcome, RecoveryOutcome::Unavailable);
+    EXPECT_EQ(r.x, -10.0f);
+}
+
+namespace {
+
+RecoveryClass ClassOf(uint32_t px, uint32_t py, float depth, float mvX, float mvY,
+                      const std::vector<ObjectMotionTexel>& cache, const RelativeTransform& toPrev) {
+    return ClassifyRecovery(Recover(px, py, depth, mvX, mvY, 1.0f, cache, toPrev).outcome);
+}
+
+SampleResult SampleOf(RecoveryClass c) {
+    SampleResult s;
+    s.recovery = static_cast<uint32_t>(c);
+    return s;
+}
+
+}
+
+TEST(MvRecoveryClassTest, TheClassValuesAreWhatTheShaderWritesIntoTheSpareElement) {
+    EXPECT_EQ(static_cast<uint32_t>(RecoveryClass::NotMeasured), 0u);
+    EXPECT_EQ(static_cast<uint32_t>(RecoveryClass::Hit), 1u);
+    EXPECT_EQ(static_cast<uint32_t>(RecoveryClass::DepthRejected), 2u);
+    EXPECT_EQ(static_cast<uint32_t>(RecoveryClass::OutOfSubrect), 3u);
+    EXPECT_EQ(static_cast<uint32_t>(RecoveryClass::Other), 4u);
+}
+
+TEST(MvRecoveryClassTest, EveryOutcomeOfTheRecoveryMapsToOneClass) {
+    EXPECT_EQ(ClassifyRecovery(RecoveryOutcome::Applied), RecoveryClass::Hit);
+    EXPECT_EQ(ClassifyRecovery(RecoveryOutcome::DepthRejected), RecoveryClass::DepthRejected);
+    EXPECT_EQ(ClassifyRecovery(RecoveryOutcome::OutsideSubrect), RecoveryClass::OutOfSubrect);
+    EXPECT_EQ(ClassifyRecovery(RecoveryOutcome::Unavailable), RecoveryClass::Other);
+    EXPECT_EQ(ClassifyRecovery(RecoveryOutcome::NotStatic), RecoveryClass::Other);
+    EXPECT_EQ(ClassifyRecovery(RecoveryOutcome::Sky), RecoveryClass::Other);
+}
+
+TEST(MvRecoveryClassTest, AMovingForegroundPixelThatMatchesTheOtherEyesDepthIsAHit) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 8.0f, -4.0f, 2.0f);
+    EXPECT_EQ(ClassOf(150, 25, DepthAtMetres2(), -25.0f, 0.0f, cache, Aside(1.0)), RecoveryClass::Hit);
+}
+
+TEST(MvRecoveryClassTest, AStaticBackgroundPixelThatMatchesTheOtherEyesDepthIsAlsoAHit) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 142, 25, 0.0f, 0.0f, 6.0f);
+    EXPECT_EQ(ClassOf(150, 25, DepthAtMetres6(), -8.3333f, 0.0f, cache, Aside(1.0)), RecoveryClass::Hit);
+}
+
+TEST(MvRecoveryClassTest, ADisoccludedBackgroundPixelIsDepthRejected) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 142, 25, 8.0f, -4.0f, 2.0f);
+    EXPECT_EQ(ClassOf(150, 25, DepthAtMetres6(), -8.3333f, 0.0f, cache, Aside(1.0)), RecoveryClass::DepthRejected);
+}
+
+TEST(MvRecoveryClassTest, APixelWhoseOtherEyePixelHasNoCapturedDepthIsDepthRejected) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 8.0f, 0.0f, 0.0f);
+    EXPECT_EQ(ClassOf(150, 25, DepthAtMetres2(), -25.0f, 0.0f, cache, Aside(1.0)), RecoveryClass::DepthRejected);
+}
+
+TEST(MvRecoveryClassTest, APixelWhoseOtherEyePixelIsBeyondEitherEdgeIsOutOfSubrect) {
+    auto cache = EmptyObjectMotionCache();
+    EXPECT_EQ(ClassOf(190, 25, DepthAtMetres2(), 25.0f, 0.0f, cache, Aside(-1.0)), RecoveryClass::OutOfSubrect);
+    EXPECT_EQ(ClassOf(3, 25, DepthAtMetres2(), -25.0f, 0.0f, cache, Aside(1.0)), RecoveryClass::OutOfSubrect);
+}
+
+TEST(MvRecoveryClassTest, SkyCameraAttachedAndUnprojectablePixelsAreInNoneOfTheThree) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 30.0f, 0.0f, 2.0f);
+    EXPECT_EQ(ClassOf(150, 25, 0.0f, 0.0f, 0.0f, cache, Identity()), RecoveryClass::Other);
+    EXPECT_EQ(ClassOf(150, 25, DepthAtMetres2(), 0.0f, 0.0f, cache, Aside(1.0)), RecoveryClass::Other);
+    RelativeTransform behind = Identity();
+    behind.c[2] = 5.0f;
+    EXPECT_EQ(ClassOf(150, 25, DepthAtMetres2(), 0.0f, 0.0f, cache, behind), RecoveryClass::Other);
+}
+
+TEST(MvRecoverySummaryTest, TheSummaryCountsEachClassOverTheMeasuredSamples) {
+    std::vector<SampleResult> samples;
+    for (int i = 0; i < 5; ++i) samples.push_back(SampleOf(RecoveryClass::Hit));
+    for (int i = 0; i < 3; ++i) samples.push_back(SampleOf(RecoveryClass::DepthRejected));
+    for (int i = 0; i < 2; ++i) samples.push_back(SampleOf(RecoveryClass::OutOfSubrect));
+    for (int i = 0; i < 4; ++i) samples.push_back(SampleOf(RecoveryClass::Other));
+    for (int i = 0; i < 6; ++i) samples.push_back(SampleOf(RecoveryClass::NotMeasured));
+    const SelfCheckStats stats = Summarize(samples.data(), samples.size());
+    EXPECT_TRUE(stats.recovery.measured);
+    EXPECT_EQ(stats.recovery.samples, 14u);
+    EXPECT_EQ(stats.recovery.hit, 5u);
+    EXPECT_EQ(stats.recovery.depthRejected, 3u);
+    EXPECT_EQ(stats.recovery.outOfSubrect, 2u);
+    EXPECT_EQ(stats.recovery.other, 4u);
+}
+
+TEST(MvRecoverySummaryTest, SamplesThatWereNeverMeasuredLeaveTheSummaryUnmeasured) {
+    std::vector<SampleResult> samples(16);
+    const SelfCheckStats stats = Summarize(samples.data(), samples.size());
+    EXPECT_FALSE(stats.recovery.measured);
+    EXPECT_EQ(stats.recovery.samples, 0u);
+    EXPECT_EQ(stats.recovery.hit, 0u);
+}
+
+TEST(MvRecoverySummaryTest, TheSpareElementOfAGpuSampleCarriesTheClassAfterTheViewDepth) {
+    SampleResult s;
+    s.viewDepth = 2.0f;
+    s.recovery = 3;
+    const uint32_t* words = reinterpret_cast<const uint32_t*>(&s);
+    EXPECT_EQ(words[12], 0x40000000u);
+    EXPECT_EQ(words[13], 3u);
+}
+
+TEST(MvRecoverySummaryTest, TheLastTwoWordsOfAGpuSampleCarryTheEngineDifferenceAndTheRecoveryValue) {
+    SampleResult s;
+    s.engineDiff = 1.0f;
+    s.recoveryValue = 2.0f;
+    const uint32_t* words = reinterpret_cast<const uint32_t*>(&s);
+    EXPECT_EQ(words[14], 0x3F800000u);
+    EXPECT_EQ(words[15], 0x40000000u);
+}
+
+TEST(MvEngineMotionTest, AStaticPixelDiffersFromTheStaticPredictionByNothing) {
+    EXPECT_NEAR(EngineMotionDifference(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, 1.0f, 200, 100,
+                                       TestProjection(), TestProjection(), Aside(1.0)),
+                0.0f, 1e-3f);
+}
+
+TEST(MvEngineMotionTest, AMovingPixelDiffersByTheDistanceFromThePredictionInPixels) {
+    EXPECT_NEAR(EngineMotionDifference(150, 25, DepthAtMetres2(), -21.0f, 3.0f, 1.0f, 1.0f, 200, 100,
+                                       TestProjection(), TestProjection(), Aside(1.0)),
+                5.0f, 1e-3f);
+}
+
+TEST(MvEngineMotionTest, TheDifferenceIsInPixelsWhateverTheMotionVectorScale) {
+    EXPECT_NEAR(EngineMotionDifference(150, 25, DepthAtMetres2(), -10.5f, 1.5f, 2.0f, 2.0f, 200, 100,
+                                       TestProjection(), TestProjection(), Aside(1.0)),
+                5.0f, 1e-3f);
+}
+
+TEST(MvEngineMotionTest, TheSkyAnAbsentScaleAndAPointBehindThePreviousCameraAreNotMeasured) {
+    EXPECT_EQ(EngineMotionDifference(150, 25, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 200, 100, TestProjection(),
+                                     TestProjection(), Aside(1.0)),
+              kNotMeasuredPx);
+    EXPECT_EQ(EngineMotionDifference(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 0.0f, 0.0f, 200, 100,
+                                     TestProjection(), TestProjection(), Aside(1.0)),
+              kNotMeasuredPx);
+    RelativeTransform behind = Identity();
+    behind.c[2] = 5.0f;
+    EXPECT_EQ(EngineMotionDifference(150, 25, DepthAtMetres2(), 0.0f, 0.0f, 1.0f, 1.0f, 200, 100,
+                                     TestProjection(), TestProjection(), behind),
+              kNotMeasuredPx);
+}
+
+TEST(MvEngineMotionTest, ThePredictionIsTowardThePreviousFramesCameraAtItsOwnFieldOfView) {
+    Projection wide = TestProjection();
+    wide.tanHalfFovY = 2.0f;
+    const float narrow = EngineMotionDifference(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, 1.0f, 200, 100,
+                                                TestProjection(), TestProjection(), Aside(1.0));
+    const float other = EngineMotionDifference(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, 1.0f, 200, 100,
+                                               TestProjection(), wide, Aside(1.0));
+    EXPECT_NEAR(narrow, 0.0f, 1e-3f);
+    EXPECT_GT(other, 1.0f);
+}
+
+namespace {
+
+SampleResult EngineSample(float diff, SampleStatus status = SampleStatus::Valid) {
+    SampleResult s;
+    s.status = static_cast<uint32_t>(status);
+    s.engineDiff = diff;
+    return s;
+}
+
+}
+
+TEST(MvEngineMotionSummaryTest, TheSummaryCountsValidSamplesAboveHalfAPixelAndTheirMean) {
+    EXPECT_FLOAT_EQ(kEngineMotionThresholdPx, 0.5f);
+    std::vector<SampleResult> samples = {EngineSample(0.0f), EngineSample(0.2f), EngineSample(0.5f),
+                                         EngineSample(0.6f), EngineSample(2.0f), EngineSample(3.0f),
+                                         EngineSample(9.0f, SampleStatus::OffScreen),
+                                         EngineSample(kNotMeasuredPx)};
+    const SelfCheckStats stats = Summarize(samples.data(), samples.size());
+    EXPECT_EQ(stats.engineMotion.measured, 6u);
+    EXPECT_EQ(stats.engineMotion.above, 3u);
+    EXPECT_NEAR(stats.engineMotion.aboveFraction, 0.5, 1e-9);
+    EXPECT_NEAR(stats.engineMotion.aboveMean, (0.6 + 2.0 + 3.0) / 3.0, 1e-6);
+}
+
+TEST(MvEngineMotionSummaryTest, AGridWithNothingAboveTheThresholdHasAZeroMean) {
+    std::vector<SampleResult> samples = {EngineSample(0.1f), EngineSample(0.4f)};
+    const SelfCheckStats stats = Summarize(samples.data(), samples.size());
+    EXPECT_EQ(stats.engineMotion.measured, 2u);
+    EXPECT_EQ(stats.engineMotion.above, 0u);
+    EXPECT_EQ(stats.engineMotion.aboveMean, 0.0);
+}
+
+TEST(MvEngineMotionSummaryTest, SamplesThatWereNeverMeasuredLeaveTheSummaryUnmeasured) {
+    std::vector<SampleResult> samples(16);
+    const SelfCheckStats stats = Summarize(samples.data(), samples.size());
+    EXPECT_EQ(stats.engineMotion.measured, 0u);
+    EXPECT_EQ(stats.engineMotion.above, 0u);
+}
+
+namespace {
+
+struct Detailed {
+    RecoveryOutcome outcome;
+    RecoveryDetail detail;
+};
+
+Detailed RecoverWithDetail(uint32_t px, uint32_t py, float depth, float mvX, float mvY, float scale,
+                           const std::vector<ObjectMotionTexel>& cache, const RelativeTransform& toPrev,
+                           const Projection& previous = TestProjection()) {
+    Detailed d = {};
+    float addX = 0.0f, addY = 0.0f;
+    d.outcome = RecoverObjectMotion(px, py, depth, mvX, mvY, scale, scale, 200, 100, TestProjection(), previous,
+                                    toPrev, cache.data(), addX, addY, &d.detail);
+    return d;
+}
+
+}
+
+TEST(MvRecoveryDetailTest, AHitReportsTheAddedMotionInPixelsAndThePredictedDepth) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 3.0f, 4.0f, 2.0f);
+    const Detailed d = RecoverWithDetail(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, cache, Aside(1.0));
+    ASSERT_EQ(d.outcome, RecoveryOutcome::Applied);
+    EXPECT_NEAR(d.detail.addedPx, 5.0f, 1e-4f);
+    EXPECT_NEAR(d.detail.predictedDepth, 2.0f, 1e-3f);
+}
+
+TEST(MvRecoveryDetailTest, TheAddedMotionIsInPixelsWhateverTheMotionVectorScale) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 3.0f, 4.0f, 2.0f);
+    const Detailed d = RecoverWithDetail(150, 25, DepthAtMetres2(), -12.5f, 0.0f, 2.0f, cache, Aside(1.0));
+    ASSERT_EQ(d.outcome, RecoveryOutcome::Applied);
+    EXPECT_NEAR(d.detail.addedPx, 5.0f, 1e-4f);
+}
+
+TEST(MvRecoveryDetailTest, TheAddedMotionIsScaledByTheRatioOfTheTwoEyesFields) {
+    Projection otherEye = TestProjection();
+    otherEye.tanHalfFovY = 2.0f;
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 112, 37, 3.0f, -1.0f, 2.0f);
+    const Detailed d = RecoverWithDetail(150, 25, DepthAtMetres2(), -37.5f, 12.5f, 1.0f, cache, Aside(1.0), otherEye);
+    ASSERT_EQ(d.outcome, RecoveryOutcome::Applied);
+    EXPECT_NEAR(d.detail.addedPx, std::hypot(6.0f, -2.0f), 1e-4f);
+}
+
+TEST(MvRecoveryDetailTest, AStaticHitAddsNothing) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 0.0f, 0.0f, 2.0f);
+    const Detailed d = RecoverWithDetail(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, cache, Aside(1.0));
+    ASSERT_EQ(d.outcome, RecoveryOutcome::Applied);
+    EXPECT_EQ(d.detail.addedPx, 0.0f);
+}
+
+TEST(MvRecoveryDetailTest, ARejectionWhereTheOtherEyeSawANearerSurfaceHasANegativeRelativeError) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 8.0f, 0.0f, 1.0f);
+    const Detailed d = RecoverWithDetail(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, cache, Aside(1.0));
+    ASSERT_EQ(d.outcome, RecoveryOutcome::DepthRejected);
+    EXPECT_NEAR(d.detail.depthError, -0.5f, 1e-3f);
+    EXPECT_NEAR(d.detail.predictedDepth, 2.0f, 1e-3f);
+    EXPECT_EQ(d.detail.addedPx, 0.0f);
+}
+
+TEST(MvRecoveryDetailTest, ARejectionWhereTheOtherEyeSawAFartherSurfaceHasAPositiveRelativeError) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 0.0f, 0.0f, 6.0f);
+    const Detailed d = RecoverWithDetail(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, cache, Aside(1.0));
+    ASSERT_EQ(d.outcome, RecoveryOutcome::DepthRejected);
+    EXPECT_NEAR(d.detail.depthError, 2.0f, 1e-3f);
+}
+
+TEST(MvRecoveryDetailTest, ARejectionJustPastTheGateKeepsItsSmallRelativeError) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 0.0f, 0.0f, 2.06f);
+    const Detailed d = RecoverWithDetail(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, cache, Aside(1.0));
+    ASSERT_EQ(d.outcome, RecoveryOutcome::DepthRejected);
+    EXPECT_NEAR(d.detail.depthError, 0.03f, 1e-3f);
+}
+
+TEST(MvRecoveryDetailTest, ARejectionWhereTheOtherEyeCapturedNoDepthSaysSo) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 8.0f, 0.0f, 0.0f);
+    const Detailed d = RecoverWithDetail(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, cache, Aside(1.0));
+    ASSERT_EQ(d.outcome, RecoveryOutcome::DepthRejected);
+    EXPECT_EQ(d.detail.depthError, kNoCapturedDepth);
+    EXPECT_NEAR(d.detail.predictedDepth, 2.0f, 1e-3f);
+}
+
+TEST(MvRecoveryDetailTest, OutcomesThatNeverReachTheDepthGateLeaveTheDetailEmpty) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 8.0f, 0.0f, 2.0f);
+    const Detailed sky = RecoverWithDetail(150, 25, 0.0f, 0.0f, 0.0f, 1.0f, cache, Identity());
+    EXPECT_EQ(sky.outcome, RecoveryOutcome::Sky);
+    EXPECT_EQ(sky.detail.predictedDepth, 0.0f);
+    const Detailed notStatic = RecoverWithDetail(150, 25, DepthAtMetres2(), 0.0f, 0.0f, 1.0f, cache, Aside(1.0));
+    EXPECT_EQ(notStatic.outcome, RecoveryOutcome::NotStatic);
+    EXPECT_EQ(notStatic.detail.predictedDepth, 0.0f);
+    const Detailed outside = RecoverWithDetail(190, 25, DepthAtMetres2(), 25.0f, 0.0f, 1.0f, cache, Aside(-1.0));
+    EXPECT_EQ(outside.outcome, RecoveryOutcome::OutsideSubrect);
+    EXPECT_EQ(outside.detail.predictedDepth, 0.0f);
+}
+
+TEST(MvRecoveryDetailTest, TheDetailDoesNotChangeWhatTheRecoveryAdds) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 8.0f, -4.0f, 2.0f);
+    float withX = 0.0f, withY = 0.0f, withoutX = 0.0f, withoutY = 0.0f;
+    RecoveryDetail detail;
+    EXPECT_EQ(RecoverObjectMotion(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, 1.0f, 200, 100, TestProjection(),
+                                  TestProjection(), Aside(1.0), cache.data(), withX, withY, &detail),
+              RecoverObjectMotion(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, 1.0f, 200, 100, TestProjection(),
+                                  TestProjection(), Aside(1.0), cache.data(), withoutX, withoutY));
+    EXPECT_EQ(withX, withoutX);
+    EXPECT_EQ(withY, withoutY);
+}
+
+TEST(MvRecoveryPackTest, TheClassSurvivesPackingAndTheDepthIsKeptInSixtyFourthsOfAMetreForHitsAndRejections) {
+    EXPECT_EQ(UnpackRecoveryClass(PackRecovery(RecoveryClass::Hit, 6.5f)), RecoveryClass::Hit);
+    EXPECT_EQ(UnpackRecoveryClass(PackRecovery(RecoveryClass::DepthRejected, 6.5f)), RecoveryClass::DepthRejected);
+    EXPECT_FLOAT_EQ(UnpackPredictedDepth(PackRecovery(RecoveryClass::Hit, 6.5f)), 6.5f);
+    EXPECT_NEAR(UnpackPredictedDepth(PackRecovery(RecoveryClass::DepthRejected, 12.3f)), 12.3f, 1.0f / 64.0f);
+}
+
+TEST(MvRecoveryPackTest, OtherClassesCarryNoDepthAndTheDepthSaturates) {
+    EXPECT_EQ(PackRecovery(RecoveryClass::Other, 5.0f), static_cast<uint32_t>(RecoveryClass::Other));
+    EXPECT_EQ(PackRecovery(RecoveryClass::OutOfSubrect, 5.0f), static_cast<uint32_t>(RecoveryClass::OutOfSubrect));
+    EXPECT_EQ(UnpackPredictedDepth(PackRecovery(RecoveryClass::Hit, 0.0f)), 0.0f);
+    EXPECT_NEAR(UnpackPredictedDepth(PackRecovery(RecoveryClass::Hit, 5000.0f)), 65535.0f / 64.0f, 1e-3f);
+    EXPECT_EQ(UnpackRecoveryClass(PackRecovery(RecoveryClass::Hit, 5000.0f)), RecoveryClass::Hit);
+}
+
+namespace {
+
+SampleResult HitSample(float addedPx, float depth) {
+    SampleResult s;
+    s.recovery = PackRecovery(RecoveryClass::Hit, depth);
+    s.recoveryValue = addedPx;
+    return s;
+}
+
+SampleResult RejectedSample(float relativeError, float depth) {
+    SampleResult s;
+    s.recovery = PackRecovery(RecoveryClass::DepthRejected, depth);
+    s.recoveryValue = relativeError;
+    return s;
+}
+
+}
+
+TEST(MvRecoveryDetailSummaryTest, TheAddedMotionOfTheHitsIsSummarisedInPixels) {
+    EXPECT_FLOAT_EQ(kAddedMotionThresholdPx, 0.5f);
+    std::vector<SampleResult> samples = {HitSample(0.0f, 4.0f), HitSample(0.4f, 6.0f), HitSample(0.6f, 8.0f),
+                                         HitSample(12.0f, 10.0f)};
+    const SelfCheckStats stats = Summarize(samples.data(), samples.size());
+    EXPECT_EQ(stats.recovery.hit, 4u);
+    EXPECT_NEAR(stats.recovery.detail.addedMean, 3.25, 1e-6);
+    EXPECT_NEAR(stats.recovery.detail.addedMax, 12.0, 1e-6);
+    EXPECT_EQ(stats.recovery.detail.addedAbove, 2u);
+    EXPECT_NEAR(stats.recovery.detail.hitMedianDepth, 7.0, 1.0 / 64.0);
+}
+
+TEST(MvRecoveryDetailSummaryTest, TheRejectionsAreBucketedByRelativeDepthErrorAndSplitNearerFromFarther) {
+    std::vector<SampleResult> samples = {RejectedSample(-0.03f, 3.0f), RejectedSample(0.07f, 5.0f),
+                                         RejectedSample(-0.3f, 7.0f),   RejectedSample(0.9f, 9.0f),
+                                         RejectedSample(-0.6f, 11.0f),  RejectedSample(kNoCapturedDepth, 13.0f)};
+    const SelfCheckStats stats = Summarize(samples.data(), samples.size());
+    EXPECT_EQ(stats.recovery.depthRejected, 6u);
+    EXPECT_EQ(stats.recovery.detail.errorBuckets[0], 1u);
+    EXPECT_EQ(stats.recovery.detail.errorBuckets[1], 1u);
+    EXPECT_EQ(stats.recovery.detail.errorBuckets[2], 1u);
+    EXPECT_EQ(stats.recovery.detail.errorBuckets[3], 2u);
+    EXPECT_EQ(stats.recovery.detail.noCapturedDepth, 1u);
+    EXPECT_EQ(stats.recovery.detail.nearer, 3u);
+    EXPECT_EQ(stats.recovery.detail.farther, 2u);
+    EXPECT_NEAR(stats.recovery.detail.rejectedMedianDepth, 8.0, 1.0 / 64.0);
+}
+
+TEST(MvRecoveryDetailSummaryTest, AnErrorOfExactlyHalfIsInTheLastBucket) {
+    std::vector<SampleResult> samples = {RejectedSample(0.5f, 4.0f), RejectedSample(-0.5f, 4.0f)};
+    const SelfCheckStats stats = Summarize(samples.data(), samples.size());
+    EXPECT_EQ(stats.recovery.detail.errorBuckets[2], 0u);
+    EXPECT_EQ(stats.recovery.detail.errorBuckets[3], 2u);
+}
+
+TEST(MvRecoveryDetailSummaryTest, HitsAndRejectionsKeepTheirOwnMedians) {
+    std::vector<SampleResult> samples = {HitSample(0.0f, 2.0f), RejectedSample(0.2f, 20.0f),
+                                         RejectedSample(0.2f, 30.0f)};
+    const SelfCheckStats stats = Summarize(samples.data(), samples.size());
+    EXPECT_NEAR(stats.recovery.detail.hitMedianDepth, 2.0, 1.0 / 64.0);
+    EXPECT_NEAR(stats.recovery.detail.rejectedMedianDepth, 25.0, 1.0 / 64.0);
+}
+
+TEST(MvRecoveryDetailSummaryTest, TheClassCountsStillWorkWhenThePredictedDepthIsPackedInTheSameWord) {
+    std::vector<SampleResult> samples = {HitSample(0.0f, 9.0f), RejectedSample(0.2f, 9.0f), SampleOf(RecoveryClass::Other)};
+    const SelfCheckStats stats = Summarize(samples.data(), samples.size());
+    EXPECT_EQ(stats.recovery.hit, 1u);
+    EXPECT_EQ(stats.recovery.depthRejected, 1u);
+    EXPECT_EQ(stats.recovery.other, 1u);
+}
+
+TEST(MvRecoveryDetailSummaryTest, ASummaryWithoutHitsOrRejectionsHasEmptyDetail) {
+    std::vector<SampleResult> samples(8);
+    const SelfCheckStats stats = Summarize(samples.data(), samples.size());
+    EXPECT_EQ(stats.recovery.detail.addedMax, 0.0);
+    EXPECT_EQ(stats.recovery.detail.hitMedianDepth, 0.0);
+    EXPECT_EQ(stats.recovery.detail.rejectedMedianDepth, 0.0);
+    EXPECT_EQ(stats.recovery.detail.nearer, 0u);
+}
+
+TEST(MvEngineMotionLineTest, TheLineNamesTheShareOfValidSamplesOffTheStaticPredictionAndTheirMean) {
+    MvSelfCheckReport report;
+    report.eye = 1;
+    report.evalIndex = 42;
+    report.stats.engineMotion.measured = 800;
+    report.stats.engineMotion.above = 100;
+    report.stats.engineMotion.aboveFraction = 0.125;
+    report.stats.engineMotion.aboveMean = 3.25;
+    EXPECT_EQ(FormatMvEngineMotionReport("NgxInterceptor", "Eval", report),
+              "NgxInterceptor: [Diag] MvCheck EngineMotion Eye=1 Eval #42 offStatic=12.5% (100 of 800) mean=3.250 px "
+              "(engine vector more than 0.5 px from the static prediction toward the previous rendered frame)");
+}
+
+TEST(MvEngineMotionLineTest, TheUnitAndPrefixFollowTheUpscaler) {
+    MvSelfCheckReport report;
+    report.stats.engineMotion.measured = 10;
+    EXPECT_NE(FormatMvEngineMotionReport("FidelityFxInterceptor", "Dispatch", report)
+                  .find("FidelityFxInterceptor: [Diag] MvCheck EngineMotion Eye=0 Dispatch #0"),
+              std::string::npos);
+}
+
+TEST(MvEngineMotionLineTest, AReportThatMeasuredNothingHasNoLine) {
+    MvSelfCheckReport report;
+    EXPECT_TRUE(FormatMvEngineMotionReport("NgxInterceptor", "Eval", report).empty());
+}
+
+namespace {
+
+MvSelfCheckReport ObjectMotionReport() {
+    MvSelfCheckReport report;
+    report.eye = 1;
+    report.evalIndex = 42;
+    report.stats.recovery.measured = true;
+    report.stats.recovery.samples = 1000;
+    report.stats.recovery.hit = 304;
+    report.stats.recovery.depthRejected = 220;
+    RecoveryDetailStats& d = report.stats.recovery.detail;
+    d.addedMean = 0.412;
+    d.addedMax = 18.3;
+    d.addedAbove = 37;
+    d.errorBuckets[0] = 100;
+    d.errorBuckets[1] = 60;
+    d.errorBuckets[2] = 40;
+    d.errorBuckets[3] = 15;
+    d.noCapturedDepth = 5;
+    d.nearer = 130;
+    d.farther = 85;
+    d.hitMedianDepth = 6.9;
+    d.rejectedMedianDepth = 7.5;
+    return report;
+}
+
+}
+
+TEST(MvObjectMotionLineTest, TheLineCarriesTheAddedMotionTheRejectionBucketsAndTheMedianDepths) {
+    EXPECT_EQ(FormatMvObjectMotionReport("NgxInterceptor", "Eval", ObjectMotionReport()),
+              "NgxInterceptor: [Diag] MvCheck ObjMotion Eye=1 Eval #42 added: hits=304 mean=0.412 px max=18.300 px "
+              ">0.5px=37 | rejected=220 2-5%=100 5-10%=60 10-50%=40 >50%=15 noDepth=5 nearer=130 farther=85 "
+              "| median depth hit=6.9 m rejected=7.5 m");
+}
+
+TEST(MvObjectMotionLineTest, TheUnitAndPrefixFollowTheUpscaler) {
+    EXPECT_NE(FormatMvObjectMotionReport("FidelityFxInterceptor", "Dispatch", ObjectMotionReport())
+                  .find("FidelityFxInterceptor: [Diag] MvCheck ObjMotion Eye=1 Dispatch #42"),
+              std::string::npos);
+}
+
+TEST(MvObjectMotionLineTest, AReportWithoutRecoveryHasNoLine) {
+    MvSelfCheckReport report = ObjectMotionReport();
+    report.stats.recovery = RecoveryStats{};
+    EXPECT_TRUE(FormatMvObjectMotionReport("NgxInterceptor", "Eval", report).empty());
+}
+
+TEST(MvObjectMotionLineTest, WithoutHitsOrRejectionsTheLineSaysSoInsteadOfPrintingEmptyStatistics) {
+    MvSelfCheckReport report = ObjectMotionReport();
+    report.stats.recovery.hit = 0;
+    report.stats.recovery.depthRejected = 0;
+    report.stats.recovery.detail = RecoveryDetailStats{};
+    EXPECT_EQ(FormatMvObjectMotionReport("NgxInterceptor", "Eval", report),
+              "NgxInterceptor: [Diag] MvCheck ObjMotion Eye=1 Eval #42 added: hits=0 | rejected=0 "
+              "| median depth hit=n/a rejected=n/a");
+}
+
+TEST(MvObjectMotionLineTest, TheRecoveryLineAndTheMvCheckLineAreUntouched) {
+    MvSelfCheckReport withDetail = ObjectMotionReport();
+    MvSelfCheckReport without = ObjectMotionReport();
+    without.stats.recovery.detail = RecoveryDetailStats{};
+    without.stats.engineMotion = EngineMotionStats{};
+    EXPECT_EQ(FormatMvRecoveryReport("NgxInterceptor", "Eval", withDetail),
+              FormatMvRecoveryReport("NgxInterceptor", "Eval", without));
+    EXPECT_EQ(FormatMvSelfCheckReport("NgxInterceptor", "Eval", withDetail),
+              FormatMvSelfCheckReport("NgxInterceptor", "Eval", without));
+}
+
+namespace {
+
 using Microsoft::WRL::ComPtr;
 
 class SpyGraphicsCommandList final : public ID3D12GraphicsCommandList {
@@ -1179,6 +2289,7 @@ public:
     explicit SpyGraphicsCommandList(ID3D12GraphicsCommandList* inner) : m_inner(inner) {}
 
     uint32_t dispatchCount = 0;
+    std::vector<std::array<UINT, 3>> dispatchSizes;
     std::vector<ID3D12Resource*> copyDestinations;
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject) override {
@@ -1211,6 +2322,7 @@ public:
     }
     void STDMETHODCALLTYPE Dispatch(UINT x, UINT y, UINT z) override {
         ++dispatchCount;
+        dispatchSizes.push_back({x, y, z});
         m_inner->Dispatch(x, y, z);
     }
     void STDMETHODCALLTYPE CopyBufferRegion(ID3D12Resource* dst, UINT64 dstOff, ID3D12Resource* src, UINT64 srcOff, UINT64 n) override {
@@ -1381,6 +2493,96 @@ struct WarpMvPassContext {
         return res;
     }
 
+    ComPtr<ID3D12Resource> CreateBuffer(D3D12_HEAP_TYPE type, UINT64 size, D3D12_RESOURCE_STATES state) {
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = type;
+        D3D12_RESOURCE_DESC desc{};
+        desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        desc.Width = size;
+        desc.Height = 1;
+        desc.DepthOrArraySize = 1;
+        desc.MipLevels = 1;
+        desc.Format = DXGI_FORMAT_UNKNOWN;
+        desc.SampleDesc.Count = 1;
+        desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        ComPtr<ID3D12Resource> res;
+        device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state, nullptr, IID_PPV_ARGS(&res));
+        return res;
+    }
+
+    void Barrier(ID3D12Resource* res, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to) {
+        D3D12_RESOURCE_BARRIER b{};
+        b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        b.Transition.pResource = res;
+        b.Transition.StateBefore = from;
+        b.Transition.StateAfter = to;
+        b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        cmdList->ResourceBarrier(1, &b);
+    }
+
+    static constexpr D3D12_RESOURCE_STATES kShaderRead =
+        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+
+    void UploadTexels(ID3D12Resource* tex, const std::vector<float>& texels) {
+        const D3D12_RESOURCE_DESC desc = tex->GetDesc();
+        const UINT floatsPerPixel = desc.Format == DXGI_FORMAT_R32G32_FLOAT ? 2 : 1;
+        const UINT rowBytes = static_cast<UINT>(desc.Width) * floatsPerPixel * sizeof(float);
+        const UINT pitch = (rowBytes + 255u) & ~255u;
+        ComPtr<ID3D12Resource> upload = CreateBuffer(D3D12_HEAP_TYPE_UPLOAD, UINT64(pitch) * desc.Height,
+                                                     D3D12_RESOURCE_STATE_GENERIC_READ);
+        ASSERT_TRUE(upload);
+        uint8_t* mapped = nullptr;
+        ASSERT_TRUE(SUCCEEDED(upload->Map(0, nullptr, reinterpret_cast<void**>(&mapped))));
+        for (UINT y = 0; y < desc.Height; ++y) {
+            memcpy(mapped + UINT64(y) * pitch, reinterpret_cast<const uint8_t*>(texels.data()) + UINT64(y) * rowBytes,
+                   rowBytes);
+        }
+        upload->Unmap(0, nullptr);
+        Barrier(tex, kShaderRead, D3D12_RESOURCE_STATE_COPY_DEST);
+        D3D12_TEXTURE_COPY_LOCATION dst{};
+        dst.pResource = tex;
+        dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        D3D12_TEXTURE_COPY_LOCATION src{};
+        src.pResource = upload.Get();
+        src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        src.PlacedFootprint.Footprint = {desc.Format, static_cast<UINT>(desc.Width), desc.Height, 1, pitch};
+        cmdList->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+        Barrier(tex, D3D12_RESOURCE_STATE_COPY_DEST, kShaderRead);
+        ExecuteAndWait();
+    }
+
+    std::vector<float> ReadTexels(ID3D12Resource* tex) {
+        const D3D12_RESOURCE_DESC desc = tex->GetDesc();
+        const UINT floatsPerPixel = desc.Format == DXGI_FORMAT_R32G32_FLOAT ? 2 : 1;
+        const UINT rowBytes = static_cast<UINT>(desc.Width) * floatsPerPixel * sizeof(float);
+        const UINT pitch = (rowBytes + 255u) & ~255u;
+        ComPtr<ID3D12Resource> readback = CreateBuffer(D3D12_HEAP_TYPE_READBACK, UINT64(pitch) * desc.Height,
+                                                       D3D12_RESOURCE_STATE_COPY_DEST);
+        std::vector<float> texels;
+        if (!readback) return texels;
+        Barrier(tex, kShaderRead, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        D3D12_TEXTURE_COPY_LOCATION dst{};
+        dst.pResource = readback.Get();
+        dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        dst.PlacedFootprint.Footprint = {desc.Format, static_cast<UINT>(desc.Width), desc.Height, 1, pitch};
+        D3D12_TEXTURE_COPY_LOCATION src{};
+        src.pResource = tex;
+        src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        cmdList->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+        Barrier(tex, D3D12_RESOURCE_STATE_COPY_SOURCE, kShaderRead);
+        ExecuteAndWait();
+        uint8_t* mapped = nullptr;
+        if (FAILED(readback->Map(0, nullptr, reinterpret_cast<void**>(&mapped)))) return texels;
+        texels.resize(static_cast<size_t>(desc.Width) * desc.Height * floatsPerPixel);
+        for (UINT y = 0; y < desc.Height; ++y) {
+            memcpy(reinterpret_cast<uint8_t*>(texels.data()) + UINT64(y) * rowBytes, mapped + UINT64(y) * pitch,
+                   rowBytes);
+        }
+        D3D12_RANGE none{0, 0};
+        readback->Unmap(0, &none);
+        return texels;
+    }
+
     void ExecuteAndWait() {
         ASSERT_TRUE(SUCCEEDED(cmdList->Close()));
         ID3D12CommandList* lists[] = {cmdList.Get()};
@@ -1523,4 +2725,816 @@ TEST(D3D12MotionVectorPassTest, RecordSelfCheckGuardsActiveReadbackSlotsAgainstO
     MvPassResult afterDrainRes = pass->Record(afterDrainInputs);
     ASSERT_TRUE(afterDrainRes.ok) << afterDrainRes.failureReason;
     EXPECT_EQ(spy.copyDestinations.size(), 9u);
+}
+
+namespace {
+
+MvCorrectionRequest MakeCorrectionRequest(const RenderRegion& region) {
+    MvCorrectionRequest req;
+    req.current = TestProjection();
+    req.previousFrame = TestProjection();
+    req.sameEye = TestProjection();
+    req.toPreviousFrame = Aside(1.0);
+    req.toSameEye = Aside(0.0);
+    req.region = region;
+    return req;
+}
+
+}
+
+TEST(D3D12MotionVectorPassTest, CorrectionDispatchesOnlyOverTheSubrect) {
+    WarpMvPassContext gpu;
+    ASSERT_TRUE(gpu.Init());
+
+    auto pass = CreateD3D12MotionVectorPass();
+    auto mv = gpu.CreateTex2D(200, 100, DXGI_FORMAT_R32G32_FLOAT);
+    auto depth = gpu.CreateTex2D(200, 100, DXGI_FORMAT_R32_FLOAT);
+    ASSERT_TRUE(mv && depth);
+
+    SpyGraphicsCommandList spy(gpu.cmdList.Get());
+    MvCorrectionRequest correction = MakeCorrectionRequest(MakeRegion(100, 50, 10, 20, 50, 5));
+    MvPassInputs inputs;
+    inputs.cmdList = &spy;
+    inputs.depth = depth.Get();
+    inputs.motionVectors = mv.Get();
+    inputs.correction = &correction;
+    MvPassResult res = pass->Record(inputs);
+    ASSERT_TRUE(res.ok) << res.failureReason;
+    ASSERT_EQ(spy.dispatchSizes.size(), 1u);
+    EXPECT_EQ(spy.dispatchSizes[0][0], 13u);
+    EXPECT_EQ(spy.dispatchSizes[0][1], 7u);
+}
+
+TEST(D3D12MotionVectorPassTest, ASubrectLargerThanTheTexturesDispatchesOverTheWholeTexture) {
+    WarpMvPassContext gpu;
+    ASSERT_TRUE(gpu.Init());
+
+    auto pass = CreateD3D12MotionVectorPass();
+    auto mv = gpu.CreateTex2D(200, 100, DXGI_FORMAT_R32G32_FLOAT);
+    auto depth = gpu.CreateTex2D(200, 100, DXGI_FORMAT_R32_FLOAT);
+    ASSERT_TRUE(mv && depth);
+
+    SpyGraphicsCommandList spy(gpu.cmdList.Get());
+    MvCorrectionRequest correction = MakeCorrectionRequest(MakeRegion(1280, 1440, 0, 0, 0, 0));
+    MvPassInputs inputs;
+    inputs.cmdList = &spy;
+    inputs.depth = depth.Get();
+    inputs.motionVectors = mv.Get();
+    inputs.correction = &correction;
+    MvPassResult res = pass->Record(inputs);
+    ASSERT_TRUE(res.ok) << res.failureReason;
+    ASSERT_EQ(spy.dispatchSizes.size(), 1u);
+    EXPECT_EQ(spy.dispatchSizes[0][0], 25u);
+    EXPECT_EQ(spy.dispatchSizes[0][1], 13u);
+}
+
+TEST(D3D12MotionVectorPassTest, AnUnsetSubrectDispatchesOverTheWholeTexture) {
+    WarpMvPassContext gpu;
+    ASSERT_TRUE(gpu.Init());
+
+    auto pass = CreateD3D12MotionVectorPass();
+    auto mv = gpu.CreateTex2D(200, 100, DXGI_FORMAT_R32G32_FLOAT);
+    auto depth = gpu.CreateTex2D(200, 100, DXGI_FORMAT_R32_FLOAT);
+    ASSERT_TRUE(mv && depth);
+
+    SpyGraphicsCommandList spy(gpu.cmdList.Get());
+    MvCorrectionRequest correction = MakeCorrectionRequest(RenderRegion{});
+    MvPassInputs inputs;
+    inputs.cmdList = &spy;
+    inputs.depth = depth.Get();
+    inputs.motionVectors = mv.Get();
+    inputs.correction = &correction;
+    MvPassResult res = pass->Record(inputs);
+    ASSERT_TRUE(res.ok) << res.failureReason;
+    ASSERT_EQ(spy.dispatchSizes.size(), 1u);
+    EXPECT_EQ(spy.dispatchSizes[0][0], 25u);
+    EXPECT_EQ(spy.dispatchSizes[0][1], 13u);
+}
+
+TEST(D3D12MotionVectorPassTest, TheCorrectShaderMatchesTheCpuMirrorOnAnOffsetSubrectWithDifferentBases) {
+    WarpMvPassContext gpu;
+    ASSERT_TRUE(gpu.Init());
+
+    auto pass = CreateD3D12MotionVectorPass();
+    auto mv = gpu.CreateTex2D(200, 100, DXGI_FORMAT_R32G32_FLOAT);
+    auto depth = gpu.CreateTex2D(200, 100, DXGI_FORMAT_R32_FLOAT);
+    ASSERT_TRUE(mv && depth);
+    RegionScene scene(MakeRegion(100, 50, 10, 20, 50, 5), 50, kDepthZ2, -12.5f, kDepthZ4, -6.25f);
+    gpu.UploadTexels(depth.Get(), scene.depth);
+    gpu.UploadTexels(mv.Get(), scene.mv);
+
+    SpyGraphicsCommandList spy(gpu.cmdList.Get());
+    MvCorrectionRequest correction = MakeCorrectionRequest(scene.region);
+    MvPassInputs inputs;
+    inputs.cmdList = &spy;
+    inputs.depth = depth.Get();
+    inputs.motionVectors = mv.Get();
+    inputs.correction = &correction;
+    MvPassResult res = pass->Record(inputs);
+    ASSERT_TRUE(res.ok) << res.failureReason;
+    ASSERT_NE(res.output, mv.Get());
+
+    const std::vector<float> corrected = gpu.ReadTexels(res.output);
+    ASSERT_EQ(corrected.size(), scene.out.size());
+    scene.out = corrected;
+    scene.ExpectRegionCorrectedToZero();
+}
+
+TEST(D3D12MotionVectorPassTest, TheSelfCheckShaderScoresTheSubrectAtBothBases) {
+    WarpMvPassContext gpu;
+    ASSERT_TRUE(gpu.Init());
+
+    auto pass = CreateD3D12MotionVectorPass();
+    auto mv = gpu.CreateTex2D(200, 100, DXGI_FORMAT_R32G32_FLOAT);
+    auto depth = gpu.CreateTex2D(200, 100, DXGI_FORMAT_R32_FLOAT);
+    ASSERT_TRUE(mv && depth);
+    RegionScene scene(MakeRegion(100, 50, 10, 20, 50, 5), 50, kDepthZ2, -12.5f, kDepthZ4, -6.25f);
+    gpu.UploadTexels(depth.Get(), scene.depth);
+    gpu.UploadTexels(mv.Get(), scene.mv);
+
+    SpyGraphicsCommandList spy(gpu.cmdList.Get());
+    MvSelfCheckRequest check = MakeSelfCheckRequest(1);
+    check.toPrevious = Aside(1.0);
+    check.region = scene.region;
+    MvPassInputs inputs;
+    inputs.cmdList = &spy;
+    inputs.depth = depth.Get();
+    inputs.motionVectors = mv.Get();
+    inputs.selfCheck = &check;
+    MvPassResult res = pass->Record(inputs);
+    ASSERT_TRUE(res.ok) << res.failureReason;
+    gpu.ExecuteAndWait();
+
+    std::vector<MvSelfCheckReport> reports;
+    for (int poll = 0; poll < 10 && reports.empty(); ++poll) reports = pass->PollSelfCheck();
+    ASSERT_EQ(reports.size(), 1u);
+
+    std::vector<SampleResult> expected;
+    for (uint32_t gy = 0; gy < 32; ++gy) {
+        for (uint32_t gx = 0; gx < 32; ++gx) {
+            expected.push_back(EvaluateRegionSample(scene.region, gx, gy, 32, scene.depth.data(), scene.texW,
+                                                    scene.mv.data(), scene.texW, 1.0f, 1.0f, TestProjection(),
+                                                    TestProjection(), Aside(1.0)));
+        }
+    }
+    const SelfCheckStats want = Summarize(expected.data(), expected.size());
+    const SelfCheckStats& got = reports[0].stats;
+    EXPECT_EQ(got.valid, want.valid);
+    EXPECT_EQ(got.skipped, want.skipped);
+    EXPECT_NEAR(got.meanToPrevious, want.meanToPrevious, 1e-3);
+    EXPECT_NEAR(got.k, want.k, 1e-3);
+    EXPECT_NEAR(got.rawMinX, -12.5, 1e-6);
+    EXPECT_NEAR(got.rawMaxX, -6.25, 1e-6);
+}
+
+namespace {
+
+constexpr float kStereoShift = 0.9f;
+constexpr float kStaticShiftZ2 = 11.25f;
+constexpr float kStaticShiftZ6 = 3.75f;
+constexpr float kHalfFloatResidualTolerance = 1e-2f;
+
+struct ObjectMotionGpuScene {
+    uint32_t texW = 200;
+    uint32_t texH = 100;
+    RenderRegion region = MakeRegion(100, 50, 10, 20, 50, 5);
+    std::vector<float> depth0;
+    std::vector<float> mv0;
+    std::vector<float> depth1;
+    std::vector<float> mv1;
+
+    ObjectMotionGpuScene()
+        : depth0(static_cast<size_t>(texW) * texH, kSentinelDepth),
+          mv0(static_cast<size_t>(texW) * texH * 2, kSentinelMv),
+          depth1(static_cast<size_t>(texW) * texH, kSentinelDepth),
+          mv1(static_cast<size_t>(texW) * texH * 2, kSentinelMv) {
+        for (uint32_t y = 0; y < region.height; ++y) {
+            for (uint32_t x = 0; x < region.width; ++x) {
+                const bool sky = x < 5;
+                const bool moving = x >= 30 && x < 60 && y >= 10 && y < 30;
+                Put0(x, y, sky ? 0.0f : kDepthZ2, sky ? 0.0f : (moving ? kStaticShiftZ2 + 8.0f : kStaticShiftZ2),
+                     moving ? -4.0f : 0.0f);
+                const bool background = x >= 60 && x < 70;
+                const bool cab = x >= 45 && x < 55 && y >= 15 && y < 25;
+                Put1(x, y, background ? DepthAtMetres6Gpu() : kDepthZ2,
+                     cab ? 0.0f : (background ? -kStaticShiftZ6 : -kStaticShiftZ2));
+            }
+        }
+    }
+
+    static float DepthAtMetres6Gpu() { return 5.0f / 60.0f; }
+
+    void Put0(uint32_t x, uint32_t y, float depth, float mvX, float mvY) {
+        depth0[static_cast<size_t>(y + region.depthBaseY) * texW + x + region.depthBaseX] = depth;
+        const size_t m = (static_cast<size_t>(y + region.mvBaseY) * texW + x + region.mvBaseX) * 2;
+        mv0[m] = mvX;
+        mv0[m + 1] = mvY;
+    }
+
+    void Put1(uint32_t x, uint32_t y, float depth, float mvX) {
+        depth1[static_cast<size_t>(y + region.depthBaseY) * texW + x + region.depthBaseX] = depth;
+        const size_t m = (static_cast<size_t>(y + region.mvBaseY) * texW + x + region.mvBaseX) * 2;
+        mv1[m] = mvX;
+        mv1[m + 1] = 0.0f;
+    }
+
+    MvCorrectionRequest Request(const RelativeTransform& toPrevious, ObjectMotionMode mode, uint64_t frame,
+                                const RelativeTransform& toSameEye = Aside(0.0)) const {
+        MvCorrectionRequest req = MakeCorrectionRequest(region);
+        req.toPreviousFrame = toPrevious;
+        req.toSameEye = toSameEye;
+        req.gateNonStatic = true;
+        req.objectMotion.mode = mode;
+        req.objectMotion.frame = frame;
+        return req;
+    }
+
+    std::vector<ObjectMotionTexel> Cache() const {
+        Projection proj = TestProjection();
+        proj.aspect = RegionAspect(region);
+        std::vector<ObjectMotionTexel> cache(static_cast<size_t>(region.width) * region.height);
+        for (uint32_t y = 0; y < region.height; ++y) {
+            for (uint32_t x = 0; x < region.width; ++x) {
+                const size_t m = (static_cast<size_t>(y + region.mvBaseY) * texW + x + region.mvBaseX) * 2;
+                const float d = depth0[static_cast<size_t>(y + region.depthBaseY) * texW + x + region.depthBaseX];
+                cache[static_cast<size_t>(y) * region.width + x] = CaptureObjectMotion(
+                    x, y, d, mv0[m], mv0[m + 1], 1.0f, 1.0f, region.width, region.height, proj, proj,
+                    Aside(-kStereoShift));
+            }
+        }
+        return cache;
+    }
+
+    std::vector<float> Expected(bool recover) const {
+        Projection proj = TestProjection();
+        proj.aspect = RegionAspect(region);
+        const std::vector<ObjectMotionTexel> cache = Cache();
+        std::vector<ObjectMotionTexel> none(cache.size());
+        std::vector<float> out(static_cast<size_t>(texW) * texH * 2, kSentinelMv);
+        for (uint32_t y = 0; y < region.height; ++y) {
+            for (uint32_t x = 0; x < region.width; ++x) {
+                const size_t m = (static_cast<size_t>(y + region.mvBaseY) * texW + x + region.mvBaseX) * 2;
+                const float d = depth1[static_cast<size_t>(y + region.depthBaseY) * texW + x + region.depthBaseX];
+                CorrectMotionVectorWithRecovery(x, y, d, mv1[m], mv1[m + 1], 1.0f, 1.0f, region.width, region.height,
+                                                proj, proj, proj, Aside(kStereoShift), Aside(0.0),
+                                                recover ? cache.data() : none.data(), out[m], out[m + 1], 1.0f, true);
+            }
+        }
+        return out;
+    }
+
+    float At(const std::vector<float>& texels, uint32_t x, uint32_t y, uint32_t axis) const {
+        return texels[(static_cast<size_t>(y + region.mvBaseY) * texW + x + region.mvBaseX) * 2 + axis];
+    }
+
+    void ExpectRegionNear(const std::vector<float>& got, const std::vector<float>& want) const {
+        ASSERT_EQ(got.size(), want.size());
+        for (uint32_t y = 0; y < region.height; ++y) {
+            for (uint32_t x = 0; x < region.width; ++x) {
+                for (uint32_t axis = 0; axis < 2; ++axis) {
+                    ASSERT_NEAR(At(got, x, y, axis), At(want, x, y, axis), kHalfFloatResidualTolerance) << x << "," << y << "," << axis;
+                }
+            }
+        }
+    }
+};
+
+struct ObjectMotionGpuRig {
+    WarpMvPassContext gpu;
+    std::unique_ptr<IMotionVectorPass> pass = CreateD3D12MotionVectorPass();
+    ComPtr<ID3D12Resource> mv0, depth0, mv1, depth1;
+    std::unique_ptr<SpyGraphicsCommandList> spy;
+
+    bool Init(const ObjectMotionGpuScene& scene) {
+        if (!gpu.Init()) return false;
+        mv0 = gpu.CreateTex2D(scene.texW, scene.texH, DXGI_FORMAT_R32G32_FLOAT);
+        depth0 = gpu.CreateTex2D(scene.texW, scene.texH, DXGI_FORMAT_R32_FLOAT);
+        mv1 = gpu.CreateTex2D(scene.texW, scene.texH, DXGI_FORMAT_R32G32_FLOAT);
+        depth1 = gpu.CreateTex2D(scene.texW, scene.texH, DXGI_FORMAT_R32_FLOAT);
+        if (!mv0 || !depth0 || !mv1 || !depth1) return false;
+        gpu.UploadTexels(mv0.Get(), scene.mv0);
+        gpu.UploadTexels(depth0.Get(), scene.depth0);
+        gpu.UploadTexels(mv1.Get(), scene.mv1);
+        gpu.UploadTexels(depth1.Get(), scene.depth1);
+        spy = std::make_unique<SpyGraphicsCommandList>(gpu.cmdList.Get());
+        return true;
+    }
+
+    MvPassResult RecordEye(int eye, const MvCorrectionRequest& request) {
+        MvPassInputs inputs;
+        inputs.cmdList = spy.get();
+        inputs.depth = eye == 0 ? depth0.Get() : depth1.Get();
+        inputs.motionVectors = eye == 0 ? mv0.Get() : mv1.Get();
+        inputs.correction = &request;
+        return pass->Record(inputs);
+    }
+};
+
+}
+
+TEST(D3D12MotionVectorPassTest, TheCaptureAndRecoveryShadersMatchTheCpuMirrorOnAnOffsetSubrect) {
+    ObjectMotionGpuScene scene;
+    ObjectMotionGpuRig rig;
+    ASSERT_TRUE(rig.Init(scene));
+
+    const MvCorrectionRequest capture = scene.Request(Aside(-kStereoShift), ObjectMotionMode::Capture, 7);
+    MvPassResult first = rig.RecordEye(0, capture);
+    ASSERT_TRUE(first.ok) << first.failureReason;
+    EXPECT_EQ(first.objectMotion, ObjectMotionOutcome::Captured);
+    EXPECT_TRUE(first.objectMotionFailure.empty());
+    EXPECT_EQ(rig.spy->dispatchCount, 1u);
+
+    const MvCorrectionRequest recover = scene.Request(Aside(kStereoShift), ObjectMotionMode::Recover, 7);
+    MvPassResult second = rig.RecordEye(1, recover);
+    ASSERT_TRUE(second.ok) << second.failureReason;
+    EXPECT_EQ(second.objectMotion, ObjectMotionOutcome::Recovered);
+    EXPECT_EQ(rig.spy->dispatchCount, 2u);
+
+    const std::vector<float> got = rig.gpu.ReadTexels(second.output);
+    scene.ExpectRegionNear(got, scene.Expected(true));
+    EXPECT_NEAR(scene.At(got, 42, 12, 0), 8.0f, kHalfFloatResidualTolerance);
+    EXPECT_NEAR(scene.At(got, 42, 12, 1), -4.0f, kHalfFloatResidualTolerance);
+    EXPECT_NEAR(scene.At(got, 30, 35, 0), 0.0f, 3e-3f);
+    EXPECT_NEAR(scene.At(got, 65, 20, 0), 0.0f, 3e-3f);
+    EXPECT_NEAR(scene.At(got, 50, 20, 0), 0.0f, 3e-3f);
+}
+
+TEST(D3D12MotionVectorPassTest, TheResultNamesTheRegionTheDispatchUsed) {
+    ObjectMotionGpuScene scene;
+    ObjectMotionGpuRig rig;
+    ASSERT_TRUE(rig.Init(scene));
+
+    const struct {
+        RenderRegion requested;
+        RenderRegion used;
+    } cases[] = {
+        {MakeRegion(100, 50, 10, 20, 50, 5), MakeRegion(100, 50, 10, 20, 50, 5)},
+        {MakeRegion(0, 0, 0, 0, 0, 0), MakeRegion(200, 100, 0, 0, 0, 0)},
+        {MakeRegion(0, 0, 16, 8, 32, 24), MakeRegion(200, 100, 0, 0, 0, 0)},
+        {MakeRegion(5000, 3000, 0, 0, 0, 0), MakeRegion(200, 100, 0, 0, 0, 0)},
+        {MakeRegion(0, 3000, 0, 0, 0, 0), MakeRegion(200, 100, 0, 0, 0, 0)},
+    };
+    for (const auto& c : cases) {
+        MvCorrectionRequest request = scene.Request(Aside(kStereoShift), ObjectMotionMode::Off, 0);
+        request.region = c.requested;
+        MvPassResult res = rig.RecordEye(1, request);
+        ASSERT_TRUE(res.ok) << res.failureReason;
+        EXPECT_TRUE(res.regionResolved);
+        EXPECT_EQ(res.region, c.used) << c.requested.width << "x" << c.requested.height;
+    }
+
+    MvSelfCheckRequest check = MakeSelfCheckRequest(1);
+    check.region = MakeRegion(5000, 3000, 0, 0, 0, 0);
+    MvPassInputs inputs;
+    inputs.cmdList = rig.spy.get();
+    inputs.depth = rig.depth0.Get();
+    inputs.motionVectors = rig.mv0.Get();
+    inputs.selfCheck = &check;
+    MvPassResult checked = rig.pass->Record(inputs);
+    ASSERT_TRUE(checked.ok) << checked.failureReason;
+    EXPECT_TRUE(checked.regionResolved);
+    EXPECT_EQ(checked.region, MakeRegion(200, 100, 0, 0, 0, 0));
+}
+
+TEST(D3D12MotionVectorPassTest, ARecordThatResolvedNoRegionSaysSo) {
+    ObjectMotionGpuScene scene;
+    ObjectMotionGpuRig rig;
+    ASSERT_TRUE(rig.Init(scene));
+    MvPassInputs inputs;
+    inputs.cmdList = rig.spy.get();
+    inputs.depth = rig.depth0.Get();
+    inputs.motionVectors = rig.mv0.Get();
+    MvPassResult res = rig.pass->Record(inputs);
+    ASSERT_TRUE(res.ok) << res.failureReason;
+    EXPECT_FALSE(res.regionResolved);
+}
+
+TEST(D3D12MotionVectorPassTest, RecoveryOffLeavesTheCameraCorrectionAlone) {
+    ObjectMotionGpuScene scene;
+    ObjectMotionGpuRig rig;
+    ASSERT_TRUE(rig.Init(scene));
+    MvPassResult res = rig.RecordEye(1, scene.Request(Aside(kStereoShift), ObjectMotionMode::Off, 0));
+    ASSERT_TRUE(res.ok) << res.failureReason;
+    EXPECT_EQ(res.objectMotion, ObjectMotionOutcome::None);
+    scene.ExpectRegionNear(rig.gpu.ReadTexels(res.output), scene.Expected(false));
+}
+
+TEST(D3D12MotionVectorPassTest, ARecoveryWithoutACaptureOfTheSameFrameIsSkipped) {
+    ObjectMotionGpuScene scene;
+    ObjectMotionGpuRig rig;
+    ASSERT_TRUE(rig.Init(scene));
+
+    MvPassResult none = rig.RecordEye(1, scene.Request(Aside(kStereoShift), ObjectMotionMode::Recover, 7));
+    ASSERT_TRUE(none.ok) << none.failureReason;
+    EXPECT_EQ(none.objectMotion, ObjectMotionOutcome::Skipped);
+
+    ASSERT_TRUE(rig.RecordEye(0, scene.Request(Aside(-kStereoShift), ObjectMotionMode::Capture, 7)).ok);
+    MvPassResult otherFrame = rig.RecordEye(1, scene.Request(Aside(kStereoShift), ObjectMotionMode::Recover, 9));
+    ASSERT_TRUE(otherFrame.ok) << otherFrame.failureReason;
+    EXPECT_EQ(otherFrame.objectMotion, ObjectMotionOutcome::Skipped);
+    scene.ExpectRegionNear(rig.gpu.ReadTexels(otherFrame.output), scene.Expected(false));
+}
+
+TEST(D3D12MotionVectorPassTest, InvalidatingTheCacheStopsTheRecovery) {
+    ObjectMotionGpuScene scene;
+    ObjectMotionGpuRig rig;
+    ASSERT_TRUE(rig.Init(scene));
+    ASSERT_TRUE(rig.RecordEye(0, scene.Request(Aside(-kStereoShift), ObjectMotionMode::Capture, 7)).ok);
+    rig.pass->InvalidateObjectMotion();
+    MvPassResult res = rig.RecordEye(1, scene.Request(Aside(kStereoShift), ObjectMotionMode::Recover, 7));
+    ASSERT_TRUE(res.ok) << res.failureReason;
+    EXPECT_EQ(res.objectMotion, ObjectMotionOutcome::Skipped);
+}
+
+TEST(D3D12MotionVectorPassTest, ASubrectThatChangedBetweenTheCaptureAndTheRecoveryStopsIt) {
+    ObjectMotionGpuScene scene;
+    ObjectMotionGpuRig rig;
+    ASSERT_TRUE(rig.Init(scene));
+    ASSERT_TRUE(rig.RecordEye(0, scene.Request(Aside(-kStereoShift), ObjectMotionMode::Capture, 7)).ok);
+    MvCorrectionRequest smaller = scene.Request(Aside(kStereoShift), ObjectMotionMode::Recover, 7);
+    smaller.region = MakeRegion(80, 40, 10, 20, 50, 5);
+    MvPassResult res = rig.RecordEye(1, smaller);
+    ASSERT_TRUE(res.ok) << res.failureReason;
+    EXPECT_EQ(res.objectMotion, ObjectMotionOutcome::Skipped);
+}
+
+TEST(D3D12MotionVectorPassTest, ATextureSizeChangeDropsTheCache) {
+    ObjectMotionGpuScene scene;
+    ObjectMotionGpuRig rig;
+    ASSERT_TRUE(rig.Init(scene));
+    ASSERT_TRUE(rig.RecordEye(0, scene.Request(Aside(-kStereoShift), ObjectMotionMode::Capture, 7)).ok);
+
+    auto smallMv = rig.gpu.CreateTex2D(128, 64, DXGI_FORMAT_R32G32_FLOAT);
+    auto smallDepth = rig.gpu.CreateTex2D(128, 64, DXGI_FORMAT_R32_FLOAT);
+    ASSERT_TRUE(smallMv && smallDepth);
+    MvCorrectionRequest request = scene.Request(Aside(kStereoShift), ObjectMotionMode::Recover, 7);
+    request.region = RenderRegion{};
+    MvPassInputs inputs;
+    inputs.cmdList = rig.spy.get();
+    inputs.depth = smallDepth.Get();
+    inputs.motionVectors = smallMv.Get();
+    inputs.correction = &request;
+    MvPassResult res = rig.pass->Record(inputs);
+    ASSERT_TRUE(res.ok) << res.failureReason;
+    EXPECT_EQ(res.objectMotion, ObjectMotionOutcome::Skipped);
+
+    MvPassInputs back = inputs;
+    back.depth = rig.depth1.Get();
+    back.motionVectors = rig.mv1.Get();
+    request.region = scene.region;
+    MvPassResult after = rig.pass->Record(back);
+    ASSERT_TRUE(after.ok) << after.failureReason;
+    EXPECT_EQ(after.objectMotion, ObjectMotionOutcome::Skipped);
+}
+
+TEST(D3D12MotionVectorPassTest, ACaptureAddsNoDispatchBesideTheCorrection) {
+    ObjectMotionGpuScene scene;
+    ObjectMotionGpuRig rig;
+    ASSERT_TRUE(rig.Init(scene));
+    MvSelfCheckRequest check = MakeSelfCheckRequest(1);
+    check.region = scene.region;
+    const MvCorrectionRequest capture = scene.Request(Aside(-kStereoShift), ObjectMotionMode::Capture, 7);
+    MvPassInputs inputs;
+    inputs.cmdList = rig.spy.get();
+    inputs.depth = rig.depth0.Get();
+    inputs.motionVectors = rig.mv0.Get();
+    inputs.correction = &capture;
+    ASSERT_TRUE(rig.pass->Record(inputs).ok);
+    EXPECT_EQ(rig.spy->dispatchCount, 1u);
+    inputs.selfCheck = &check;
+    ASSERT_TRUE(rig.pass->Record(inputs).ok);
+    EXPECT_EQ(rig.spy->dispatchCount, 3u);
+}
+
+namespace {
+
+MvSelfCheckRequest SubPassOneCheck(const ObjectMotionGpuScene& scene) {
+    MvSelfCheckRequest check = MakeSelfCheckRequest(5);
+    check.eye = 1;
+    check.region = scene.region;
+    return check;
+}
+
+bool RecordWithCheck(ObjectMotionGpuRig& rig, int eye, const MvCorrectionRequest* correction,
+                     const MvSelfCheckRequest& check, MvPassResult& result) {
+    MvPassInputs inputs;
+    inputs.cmdList = rig.spy.get();
+    inputs.depth = eye == 0 ? rig.depth0.Get() : rig.depth1.Get();
+    inputs.motionVectors = eye == 0 ? rig.mv0.Get() : rig.mv1.Get();
+    inputs.correction = correction;
+    inputs.selfCheck = &check;
+    result = rig.pass->Record(inputs);
+    return result.ok;
+}
+
+std::vector<MvSelfCheckReport> PollReports(ObjectMotionGpuRig& rig) {
+    rig.gpu.ExecuteAndWait();
+    std::vector<MvSelfCheckReport> reports;
+    for (int poll = 0; poll < 10 && reports.empty(); ++poll) reports = rig.pass->PollSelfCheck();
+    return reports;
+}
+
+RecoveryStats ExpectedRecoveryOnTheGrid(const ObjectMotionGpuScene& scene,
+                                        const RelativeTransform& toSameEye = Aside(0.0)) {
+    Projection proj = TestProjection();
+    const std::vector<ObjectMotionTexel> cache = scene.Cache();
+    RecoveryStats stats;
+    for (uint32_t gy = 0; gy < 32; ++gy) {
+        for (uint32_t gx = 0; gx < 32; ++gx) {
+            const RecoveryClass c = EvaluateRegionRecovery(
+                scene.region, gx, gy, 32, scene.depth1.data(), scene.texW, scene.mv1.data(), scene.texW, 1.0f, 1.0f,
+                proj, proj, proj, Aside(kStereoShift), toSameEye, cache.data(), true);
+            ++stats.samples;
+            if (c == RecoveryClass::Hit) ++stats.hit;
+            else if (c == RecoveryClass::DepthRejected) ++stats.depthRejected;
+            else if (c == RecoveryClass::OutOfSubrect) ++stats.outOfSubrect;
+            else ++stats.other;
+        }
+    }
+    stats.measured = true;
+    return stats;
+}
+
+}
+
+TEST(D3D12MotionVectorPassTest, TheSelfCheckShaderClassifiesRecoveryLikeTheCpuMirrorOnTheGrid) {
+    ObjectMotionGpuScene scene;
+    ObjectMotionGpuRig rig;
+    ASSERT_TRUE(rig.Init(scene));
+    ASSERT_TRUE(rig.RecordEye(0, scene.Request(Aside(-kStereoShift), ObjectMotionMode::Capture, 7)).ok);
+
+    const MvCorrectionRequest recover = scene.Request(Aside(kStereoShift), ObjectMotionMode::Recover, 7);
+    MvPassResult result;
+    ASSERT_TRUE(RecordWithCheck(rig, 1, &recover, SubPassOneCheck(scene), result)) << result.failureReason;
+    ASSERT_EQ(result.objectMotion, ObjectMotionOutcome::Recovered);
+    const std::vector<MvSelfCheckReport> reports = PollReports(rig);
+    ASSERT_EQ(reports.size(), 1u);
+
+    const RecoveryStats want = ExpectedRecoveryOnTheGrid(scene);
+    const RecoveryStats& got = reports[0].stats.recovery;
+    EXPECT_TRUE(got.measured);
+    EXPECT_EQ(got.samples, 1024u);
+    EXPECT_EQ(got.hit, want.hit);
+    EXPECT_EQ(got.depthRejected, want.depthRejected);
+    EXPECT_EQ(got.outOfSubrect, want.outOfSubrect);
+    EXPECT_EQ(got.other, want.other);
+    EXPECT_GT(got.hit, 0u);
+    EXPECT_GT(got.depthRejected, 0u);
+    EXPECT_GT(got.outOfSubrect, 0u);
+    EXPECT_GT(got.other, 0u);
+}
+
+TEST(D3D12MotionVectorPassTest, TheSelfCheckShaderCountsNoHitWhereTheSameEyeCameraCannotProjectThePoint) {
+    for (const double sameEyeZ : {-3.0, -7.0}) {
+        ObjectMotionGpuScene scene;
+        ObjectMotionGpuRig rig;
+        ASSERT_TRUE(rig.Init(scene));
+        ASSERT_TRUE(rig.RecordEye(0, scene.Request(Aside(-kStereoShift), ObjectMotionMode::Capture, 7)).ok);
+
+        const RelativeTransform sameEye = AlongZ(sameEyeZ);
+        const MvCorrectionRequest recover =
+            scene.Request(Aside(kStereoShift), ObjectMotionMode::Recover, 7, sameEye);
+        MvSelfCheckRequest check = SubPassOneCheck(scene);
+        check.toPrevious = sameEye;
+        MvPassResult result;
+        ASSERT_TRUE(RecordWithCheck(rig, 1, &recover, check, result)) << result.failureReason;
+        ASSERT_EQ(result.objectMotion, ObjectMotionOutcome::Recovered);
+        const std::vector<MvSelfCheckReport> reports = PollReports(rig);
+        ASSERT_EQ(reports.size(), 1u);
+
+        const RecoveryStats want = ExpectedRecoveryOnTheGrid(scene, sameEye);
+        EXPECT_GT(want.other, ExpectedRecoveryOnTheGrid(scene).other) << sameEyeZ;
+        const RecoveryStats& got = reports[0].stats.recovery;
+        EXPECT_TRUE(got.measured);
+        EXPECT_EQ(got.hit, want.hit) << sameEyeZ;
+        EXPECT_EQ(got.depthRejected, want.depthRejected) << sameEyeZ;
+        EXPECT_EQ(got.outOfSubrect, want.outOfSubrect) << sameEyeZ;
+        EXPECT_EQ(got.other, want.other) << sameEyeZ;
+    }
+}
+
+TEST(D3D12MotionVectorPassTest, TheSelfCheckKeepsItsSameEyeSampleAccountingWhileItMeasuresRecovery) {
+    ObjectMotionGpuScene scene;
+    ObjectMotionGpuRig rig;
+    ASSERT_TRUE(rig.Init(scene));
+    const MvSelfCheckRequest check = SubPassOneCheck(scene);
+
+    MvPassResult plain;
+    const MvCorrectionRequest off = scene.Request(Aside(kStereoShift), ObjectMotionMode::Off, 0);
+    ASSERT_TRUE(RecordWithCheck(rig, 1, &off, check, plain));
+    const std::vector<MvSelfCheckReport> without = PollReports(rig);
+    ASSERT_EQ(without.size(), 1u);
+
+    ASSERT_TRUE(rig.RecordEye(0, scene.Request(Aside(-kStereoShift), ObjectMotionMode::Capture, 7)).ok);
+    const MvCorrectionRequest recover = scene.Request(Aside(kStereoShift), ObjectMotionMode::Recover, 7);
+    MvPassResult recovered;
+    ASSERT_TRUE(RecordWithCheck(rig, 1, &recover, check, recovered));
+    const std::vector<MvSelfCheckReport> with = PollReports(rig);
+    ASSERT_EQ(with.size(), 1u);
+    EXPECT_EQ(with[0].stats.valid, without[0].stats.valid);
+    EXPECT_EQ(with[0].stats.skipped, without[0].stats.skipped);
+    EXPECT_NEAR(with[0].stats.predictedMean, without[0].stats.predictedMean, 1e-6);
+}
+
+namespace {
+
+SelfCheckStats ExpectedDiagnosticsOnTheGrid(const ObjectMotionGpuScene& scene, const float* depth, const float* mv,
+                                            const RelativeTransform& toPreviousFrame, const RelativeTransform& toSameEye,
+                                            const ObjectMotionTexel* cache) {
+    Projection proj = TestProjection();
+    std::vector<SampleResult> samples;
+    for (uint32_t gy = 0; gy < 32; ++gy) {
+        for (uint32_t gx = 0; gx < 32; ++gx) {
+            samples.push_back(EvaluateRegionSelfCheck(scene.region, gx, gy, 32, depth, scene.texW, mv, scene.texW,
+                                                      1.0f, 1.0f, proj, proj, proj, toPreviousFrame, toSameEye, cache,
+                                                      true));
+        }
+    }
+    return Summarize(samples.data(), samples.size());
+}
+
+void ExpectEngineMotionMatches(const EngineMotionStats& got, const EngineMotionStats& want) {
+    EXPECT_EQ(got.measured, want.measured);
+    EXPECT_EQ(got.above, want.above);
+    EXPECT_NEAR(got.aboveFraction, want.aboveFraction, 1e-6);
+    EXPECT_NEAR(got.aboveMean, want.aboveMean, 1e-2);
+}
+
+}
+
+TEST(D3D12MotionVectorPassTest, TheSelfCheckShaderMeasuresEngineMotionAndRecoveryDetailLikeTheCpuMirrorOnTheGrid) {
+    ObjectMotionGpuScene scene;
+    ObjectMotionGpuRig rig;
+    ASSERT_TRUE(rig.Init(scene));
+    ASSERT_TRUE(rig.RecordEye(0, scene.Request(Aside(-kStereoShift), ObjectMotionMode::Capture, 7)).ok);
+
+    const MvCorrectionRequest recover = scene.Request(Aside(kStereoShift), ObjectMotionMode::Recover, 7);
+    MvPassResult result;
+    ASSERT_TRUE(RecordWithCheck(rig, 1, &recover, SubPassOneCheck(scene), result)) << result.failureReason;
+    ASSERT_EQ(result.objectMotion, ObjectMotionOutcome::Recovered);
+    const std::vector<MvSelfCheckReport> reports = PollReports(rig);
+    ASSERT_EQ(reports.size(), 1u);
+
+    const std::vector<ObjectMotionTexel> cache = scene.Cache();
+    const SelfCheckStats want = ExpectedDiagnosticsOnTheGrid(scene, scene.depth1.data(), scene.mv1.data(),
+                                                             Aside(kStereoShift), Aside(0.0), cache.data());
+    const SelfCheckStats& got = reports[0].stats;
+    ExpectEngineMotionMatches(got.engineMotion, want.engineMotion);
+    EXPECT_GT(got.engineMotion.measured, 0u);
+    EXPECT_GT(got.engineMotion.above, 0u);
+
+    const RecoveryDetailStats& g = got.recovery.detail;
+    const RecoveryDetailStats& w = want.recovery.detail;
+    EXPECT_EQ(got.recovery.hit, want.recovery.hit);
+    EXPECT_EQ(got.recovery.depthRejected, want.recovery.depthRejected);
+    EXPECT_NEAR(g.addedMean, w.addedMean, kHalfFloatResidualTolerance);
+    EXPECT_NEAR(g.addedMax, w.addedMax, kHalfFloatResidualTolerance);
+    EXPECT_EQ(g.addedAbove, w.addedAbove);
+    for (size_t i = 0; i < kDepthErrorBuckets; ++i) EXPECT_EQ(g.errorBuckets[i], w.errorBuckets[i]) << i;
+    EXPECT_EQ(g.noCapturedDepth, w.noCapturedDepth);
+    EXPECT_EQ(g.nearer, w.nearer);
+    EXPECT_EQ(g.farther, w.farther);
+    EXPECT_NEAR(g.hitMedianDepth, w.hitMedianDepth, 2.0 / kRecoveryDepthStepsPerMetre);
+    EXPECT_NEAR(g.rejectedMedianDepth, w.rejectedMedianDepth, 2.0 / kRecoveryDepthStepsPerMetre);
+    EXPECT_GT(g.addedMax, 1.0);
+    EXPECT_GT(g.addedAbove, 0u);
+    EXPECT_GT(got.recovery.depthRejected, 0u);
+    EXPECT_EQ(g.nearer + g.farther + g.noCapturedDepth, got.recovery.depthRejected);
+    EXPECT_GT(g.nearer + g.farther, 0u);
+}
+
+TEST(D3D12MotionVectorPassTest, TheSelfCheckShaderMeasuresEngineMotionInTheFirstSubPassAgainstThePreviousRenderedFrame) {
+    ObjectMotionGpuScene scene;
+    ObjectMotionGpuRig rig;
+    ASSERT_TRUE(rig.Init(scene));
+    const MvCorrectionRequest capture = scene.Request(Aside(-kStereoShift), ObjectMotionMode::Capture, 7);
+    MvSelfCheckRequest check = SubPassOneCheck(scene);
+    check.eye = 0;
+    MvPassResult result;
+    ASSERT_TRUE(RecordWithCheck(rig, 0, &capture, check, result)) << result.failureReason;
+    const std::vector<MvSelfCheckReport> reports = PollReports(rig);
+    ASSERT_EQ(reports.size(), 1u);
+
+    const SelfCheckStats want = ExpectedDiagnosticsOnTheGrid(scene, scene.depth0.data(), scene.mv0.data(),
+                                                             Aside(-kStereoShift), Aside(0.0), nullptr);
+    ExpectEngineMotionMatches(reports[0].stats.engineMotion, want.engineMotion);
+    EXPECT_GT(reports[0].stats.engineMotion.measured, 0u);
+    EXPECT_GT(reports[0].stats.engineMotion.above, 0u);
+    EXPECT_FALSE(reports[0].stats.recovery.measured);
+}
+
+TEST(D3D12MotionVectorPassTest, TheEngineMotionOfAStaticSceneIsBelowTheThresholdWhereTheCameraPredictsIt) {
+    ObjectMotionGpuScene scene;
+    ObjectMotionGpuRig rig;
+    ASSERT_TRUE(rig.Init(scene));
+    const MvCorrectionRequest off = scene.Request(Aside(kStereoShift), ObjectMotionMode::Off, 0);
+    MvPassResult result;
+    ASSERT_TRUE(RecordWithCheck(rig, 1, &off, SubPassOneCheck(scene), result));
+    const std::vector<MvSelfCheckReport> reports = PollReports(rig);
+    ASSERT_EQ(reports.size(), 1u);
+    const EngineMotionStats& e = reports[0].stats.engineMotion;
+    EXPECT_GT(e.measured, 0u);
+    EXPECT_GT(e.above, 0u);
+    EXPECT_LT(e.aboveFraction, 0.2);
+    EXPECT_FALSE(reports[0].stats.recovery.measured);
+}
+
+TEST(D3D12MotionVectorPassTest, ACheckWithoutACorrectionMeasuresEngineMotionAgainstItsOwnPreviousCamera) {
+    ObjectMotionGpuScene scene;
+    ObjectMotionGpuRig rig;
+    ASSERT_TRUE(rig.Init(scene));
+    MvSelfCheckRequest check = SubPassOneCheck(scene);
+    check.toPrevious = Aside(kStereoShift);
+    MvPassResult result;
+    ASSERT_TRUE(RecordWithCheck(rig, 1, nullptr, check, result)) << result.failureReason;
+    const std::vector<MvSelfCheckReport> reports = PollReports(rig);
+    ASSERT_EQ(reports.size(), 1u);
+
+    const SelfCheckStats want = ExpectedDiagnosticsOnTheGrid(scene, scene.depth1.data(), scene.mv1.data(),
+                                                             Aside(kStereoShift), Aside(kStereoShift), nullptr);
+    ExpectEngineMotionMatches(reports[0].stats.engineMotion, want.engineMotion);
+    EXPECT_GT(reports[0].stats.engineMotion.measured, 0u);
+}
+
+TEST(D3D12MotionVectorPassTest, ANearEstimateCheckMeasuresEngineMotionAgainstItsOwnPreviousCameraNotTheCorrections) {
+    ObjectMotionGpuScene scene;
+    ObjectMotionGpuRig rig;
+    ASSERT_TRUE(rig.Init(scene));
+    const MvCorrectionRequest off = scene.Request(Aside(-kStereoShift), ObjectMotionMode::Off, 0);
+    MvSelfCheckRequest check = SubPassOneCheck(scene);
+    check.nearEstimate = true;
+    check.toPrevious = Aside(kStereoShift);
+    MvPassResult result;
+    ASSERT_TRUE(RecordWithCheck(rig, 1, &off, check, result)) << result.failureReason;
+    const std::vector<MvSelfCheckReport> reports = PollReports(rig);
+    ASSERT_EQ(reports.size(), 1u);
+
+    const SelfCheckStats want = ExpectedDiagnosticsOnTheGrid(scene, scene.depth1.data(), scene.mv1.data(),
+                                                             Aside(kStereoShift), Aside(kStereoShift), nullptr);
+    ExpectEngineMotionMatches(reports[0].stats.engineMotion, want.engineMotion);
+}
+
+TEST(D3D12MotionVectorPassTest, ASubPassZeroCaptureMeasuresNoRecovery) {
+    ObjectMotionGpuScene scene;
+    ObjectMotionGpuRig rig;
+    ASSERT_TRUE(rig.Init(scene));
+    const MvCorrectionRequest capture = scene.Request(Aside(-kStereoShift), ObjectMotionMode::Capture, 7);
+    MvPassResult result;
+    ASSERT_TRUE(RecordWithCheck(rig, 0, &capture, SubPassOneCheck(scene), result));
+    const std::vector<MvSelfCheckReport> reports = PollReports(rig);
+    ASSERT_EQ(reports.size(), 1u);
+    EXPECT_FALSE(reports[0].stats.recovery.measured);
+    EXPECT_EQ(reports[0].stats.recovery.samples, 0u);
+}
+
+TEST(D3D12MotionVectorPassTest, RecoveryOffMeasuresNoRecovery) {
+    ObjectMotionGpuScene scene;
+    ObjectMotionGpuRig rig;
+    ASSERT_TRUE(rig.Init(scene));
+    const MvCorrectionRequest off = scene.Request(Aside(kStereoShift), ObjectMotionMode::Off, 0);
+    MvPassResult result;
+    ASSERT_TRUE(RecordWithCheck(rig, 1, &off, SubPassOneCheck(scene), result));
+    const std::vector<MvSelfCheckReport> reports = PollReports(rig);
+    ASSERT_EQ(reports.size(), 1u);
+    EXPECT_FALSE(reports[0].stats.recovery.measured);
+}
+
+TEST(D3D12MotionVectorPassTest, AMissingCacheMeasuresNoRecovery) {
+    ObjectMotionGpuScene scene;
+    ObjectMotionGpuRig rig;
+    ASSERT_TRUE(rig.Init(scene));
+    const MvCorrectionRequest recover = scene.Request(Aside(kStereoShift), ObjectMotionMode::Recover, 7);
+    MvPassResult result;
+    ASSERT_TRUE(RecordWithCheck(rig, 1, &recover, SubPassOneCheck(scene), result));
+    EXPECT_EQ(result.objectMotion, ObjectMotionOutcome::Skipped);
+    const std::vector<MvSelfCheckReport> reports = PollReports(rig);
+    ASSERT_EQ(reports.size(), 1u);
+    EXPECT_FALSE(reports[0].stats.recovery.measured);
+}
+
+TEST(D3D12MotionVectorPassTest, ACheckWithoutACorrectionMeasuresNoRecovery) {
+    ObjectMotionGpuScene scene;
+    ObjectMotionGpuRig rig;
+    ASSERT_TRUE(rig.Init(scene));
+    ASSERT_TRUE(rig.RecordEye(0, scene.Request(Aside(-kStereoShift), ObjectMotionMode::Capture, 7)).ok);
+    MvPassResult result;
+    ASSERT_TRUE(RecordWithCheck(rig, 1, nullptr, SubPassOneCheck(scene), result));
+    const std::vector<MvSelfCheckReport> reports = PollReports(rig);
+    ASSERT_EQ(reports.size(), 1u);
+    EXPECT_FALSE(reports[0].stats.recovery.measured);
+}
+
+TEST(D3D12MotionVectorPassTest, ANearEstimateCheckMeasuresNoRecovery) {
+    ObjectMotionGpuScene scene;
+    ObjectMotionGpuRig rig;
+    ASSERT_TRUE(rig.Init(scene));
+    ASSERT_TRUE(rig.RecordEye(0, scene.Request(Aside(-kStereoShift), ObjectMotionMode::Capture, 7)).ok);
+    MvSelfCheckRequest check = SubPassOneCheck(scene);
+    check.nearEstimate = true;
+    const MvCorrectionRequest recover = scene.Request(Aside(kStereoShift), ObjectMotionMode::Recover, 7);
+    MvPassResult result;
+    ASSERT_TRUE(RecordWithCheck(rig, 1, &recover, check, result));
+    const std::vector<MvSelfCheckReport> reports = PollReports(rig);
+    ASSERT_EQ(reports.size(), 1u);
+    EXPECT_FALSE(reports[0].stats.recovery.measured);
 }

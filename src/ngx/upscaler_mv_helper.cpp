@@ -125,16 +125,62 @@ void UpscalerMvPassRunner::Reset() {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_pass.reset();
         m_disableReason.clear();
+        m_objectMotionFailure.clear();
         m_factory = [](ID3D12GraphicsCommandList*) { return CreateD3D12MotionVectorPass(); };
     }
     m_enabled.store(kDefaultEnabled);
     m_disabled.store(false);
+    m_objectMotionFailed.store(false);
+    m_objectMotionEnabled.store(true);
 }
 
 void UpscalerMvPassRunner::SetFactory(MotionVectorPassFactory factory) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_pass.reset();
+    m_objectMotionFailure.clear();
+    m_objectMotionFailed.store(false);
     m_factory = std::move(factory);
+}
+
+void UpscalerMvPassRunner::InvalidateObjectMotion() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_pass) m_pass->InvalidateObjectMotion();
+}
+
+void UpscalerMvPassRunner::SetObjectMotionEnabled(bool enabled) {
+    if (m_objectMotionEnabled.exchange(enabled) != enabled) {
+        LogInfo(std::string(m_logPrefix) + ": Object motion recovery (vrDlssObjMotion) " + (enabled ? "on" : "off"));
+    }
+}
+
+bool UpscalerMvPassRunner::IsObjectMotionActive() const {
+    return m_objectMotionEnabled.load() && !m_objectMotionFailed.load() && m_enabled.load() && !m_disabled.load();
+}
+
+std::string UpscalerMvPassRunner::GetObjectMotionFailure() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_objectMotionFailure;
+}
+
+ObjectMotionRequest UpscalerMvPassRunner::PlanObjectMotion(bool sequentialDualPass, uint32_t eye, bool discontinuity,
+                                                          const ResolvedCameras& resolved) const {
+    if (!m_objectMotionEnabled.load() || m_objectMotionFailed.load()) return {};
+    return fs25vr::PlanObjectMotion(sequentialDualPass, eye, discontinuity, resolved);
+}
+
+ObjectMotionRequest PlanObjectMotion(bool sequentialDualPass, uint32_t eye, bool discontinuity,
+                                     const ResolvedCameras& resolved) {
+    ObjectMotionRequest request;
+    if (!sequentialDualPass || !resolved.current) return request;
+    if (eye == 0) {
+        request.mode = ObjectMotionMode::Capture;
+        request.frame = resolved.current->frame;
+    } else if (!discontinuity && resolved.previousFrame && resolved.previousFrame->eye == 0 &&
+               resolved.previousFrame->frame + 1 == resolved.current->frame) {
+        request.mode = ObjectMotionMode::Recover;
+        request.frame = resolved.previousFrame->frame;
+    }
+    return request;
 }
 
 bool UpscalerMvPassRunner::SetEnabled(bool enabled) {
@@ -199,12 +245,26 @@ MvPassRunResult UpscalerMvPassRunner::Run(const MvPassInputs& inputs, std::vecto
         Disable(result.failureReason.empty() ? std::string("the pass reported a failure") : result.failureReason);
         return {};
     }
+    if (!result.objectMotionFailure.empty() && !m_objectMotionFailed.exchange(true)) {
+        m_objectMotionFailure = result.objectMotionFailure;
+        LogWarn(std::string(m_logPrefix) + ": Object motion recovery is off for this session: " +
+                result.objectMotionFailure + ". Per-eye motion vector correction continues.");
+    }
     reports = m_pass->PollSelfCheck();
     MvPassRunResult res;
     res.handled = true;
     res.swapped = (result.output != inputs.motionVectors);
     res.output = result.output;
+    res.regionResolved = result.regionResolved;
+    res.region = result.region;
     return res;
+}
+
+void ApplyResolvedRegion(MvProjectionDiag& diag, const MvPassRunResult& result) {
+    if (!result.regionResolved) return;
+    diag.hasRegion = true;
+    diag.region = result.region;
+    diag.aspect = mvreproj::RegionAspect(result.region);
 }
 
 bool BuildMvCorrectionRequest(const mvreproj::CorrectionPlan& plan, float mvScaleX, float mvScaleY,
@@ -238,6 +298,12 @@ void LogSelfCheckReport(const char* logPrefix, const char* unit, UpscalerDiagnos
         LogInfo(FormatMvRawRangeReport(logPrefix, unit, report));
     }
     LogInfo(FormatMvSelfCheckReport(logPrefix, unit, report));
+    const std::string recovery = FormatMvRecoveryReport(logPrefix, unit, report);
+    if (!recovery.empty()) LogInfo(recovery);
+    const std::string engineMotion = FormatMvEngineMotionReport(logPrefix, unit, report);
+    if (!engineMotion.empty()) LogInfo(engineMotion);
+    const std::string objectMotion = FormatMvObjectMotionReport(logPrefix, unit, report);
+    if (!objectMotion.empty()) LogInfo(objectMotion);
 }
 
 }

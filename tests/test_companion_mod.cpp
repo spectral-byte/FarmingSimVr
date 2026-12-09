@@ -736,7 +736,7 @@ TEST_F(CompanionModTest, EveryConsoleCommandIsRemovedOnUnloadSoASecondMapLoadsCl
 
         local mustRun = {
             "vrHudLoadNotification", "vrHudLoadAlert", "vrDlssMvScale", "vrDlssSharpness", "vrDlssPreset",
-            "vrDlssSdpMvScale", "vrDlssMvFix", "vrDlssDepthModel", "vrDlssNearClip", "vrDlssNearClipCab",
+            "vrDlssSdpMvScale", "vrDlssMvFix", "vrDlssObjMotion", "vrDlssDepthModel", "vrDlssNearClip", "vrDlssNearClipCab",
             "vrDlssNearClipOutside", "vrDlssNearClipOnFoot", "vrDlssDiag",
         }
         for _, cmd in ipairs(mustRun) do
@@ -785,6 +785,58 @@ TEST_F(CompanionModTest, DlssMvFixConsoleCommandSwitchesTheMotionVectorPass) {
         assert(string.find(VRCompanion:consoleCommandDlssMvFix("off"), "is off") ~= nil, "off must report off")
     )luau", "=testDlssMvFixConsoleOff"), 0);
     EXPECT_FALSE(ngx->IsMvFixEnabled());
+}
+
+TEST_F(CompanionModTest, DlssObjMotionConsoleCommandSwitchesTheObjectMotionRecovery) {
+    auto ngx = std::make_shared<fs25vr::NgxInterceptor>();
+    fs25vr::VRBridge bridge(nullptr, ngx);
+    ASSERT_TRUE(bridge.Inject(L));
+    ASSERT_EQ(LoadCompanionModChecked(L), 0);
+
+    ASSERT_EQ(RunLuauChunk(L, R"luau(
+        local registeredCommands = {}
+        _G.addConsoleCommand = function(cmd, desc, funcName, target)
+            registeredCommands[cmd] = { desc = desc, funcName = funcName }
+        end
+        _G.removeConsoleCommand = function() end
+        _G.createXMLFile = function() return 1 end
+        _G.setXMLFloat = function() end
+        _G.setXMLBool = function() end
+        _G.setXMLString = function() end
+        _G.saveXMLFile = function() return true end
+        _G.delete = function() end
+        _G.getUserProfileAppPath = function() return "C:/mockAppPath/" end
+
+        VRCompanion:loadMap("testMap")
+        assert(registeredCommands["vrDlssObjMotion"] ~= nil, "vrDlssObjMotion must be registered on map load")
+        assert(registeredCommands["vrDlssObjMotion"].funcName == "consoleCommandDlssObjMotion", "wrong callback")
+        assert(string.find(registeredCommands["vrDlssObjMotion"].desc, "vrDlssObjMotion <on|off>") ~= nil, "usage text missing")
+
+        assert(string.find(VRCompanion:consoleCommandDlssObjMotion(), "Usage: vrDlssObjMotion") ~= nil, "no argument must return usage")
+        assert(string.find(VRCompanion:consoleCommandDlssObjMotion("maybe"), "Usage: vrDlssObjMotion") ~= nil, "bad argument must return usage")
+        assert(string.find(VRCompanion:consoleCommandDlssObjMotion("on"), "is on") ~= nil, "on must report on")
+    )luau", "=testDlssObjMotionConsoleOn"), 0);
+    EXPECT_TRUE(ngx->IsObjectMotionEnabled());
+
+    ASSERT_EQ(RunLuauChunk(L, R"luau(
+        assert(string.find(VRCompanion:consoleCommandDlssObjMotion("off"), "is off") ~= nil, "off must report off")
+    )luau", "=testDlssObjMotionConsoleOff"), 0);
+    EXPECT_FALSE(ngx->IsObjectMotionEnabled());
+}
+
+TEST_F(CompanionModTest, DlssObjMotionConsoleCommandSaysWhenTheRecoveryCannotRun) {
+    auto ngx = std::make_shared<fs25vr::NgxInterceptor>();
+    fs25vr::VRBridge bridge(nullptr, ngx);
+    ASSERT_TRUE(bridge.Inject(L));
+    ASSERT_EQ(LoadCompanionModChecked(L), 0);
+    ngx->SetMvFixEnabled(false);
+
+    ASSERT_EQ(RunLuauChunk(L, R"luau(
+        local reply = VRCompanion:consoleCommandDlssObjMotion("on")
+        assert(string.find(reply, "not active") ~= nil, "on must say the recovery is not active: " .. reply)
+        assert(string.find(reply, "vrDlssMvFix") ~= nil, "the reply must name vrDlssMvFix: " .. reply)
+    )luau", "=testDlssObjMotionConsoleInactive"), 0);
+    EXPECT_TRUE(ngx->IsObjectMotionEnabled());
 }
 
 TEST_F(CompanionModTest, DlssDepthModelConsoleCommandSwitchesTheDepthModel) {

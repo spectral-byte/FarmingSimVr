@@ -37,6 +37,8 @@ bool ProjectToPixel(const float p[3], float width, float height, const Projectio
 
 enum class SampleStatus : uint32_t { Valid = 0, Sky = 1, OffScreen = 2 };
 
+constexpr float kNotMeasuredPx = -1.0f;
+
 struct SampleResult {
     float errToPrevious = 0.0f; // pixels, vector taken as previous - current
     float errToCurrent = 0.0f;  // pixels, vector taken as current - previous
@@ -52,7 +54,9 @@ struct SampleResult {
     float rotationX = 0.0f;     // rotation-only displacement of the point as if at infinity (valid samples)
     float rotationY = 0.0f;
     float viewDepth = 0.0f;     // metres in front of the camera at the near plane the sample was made with (0 = unknown)
-    float reserved[3] = {};
+    uint32_t recovery = 0;
+    float engineDiff = kNotMeasuredPx;
+    float recoveryValue = 0.0f;
 };
 static_assert(sizeof(SampleResult) == 64, "SampleResult mirrors the GPU results element (4 x uint4)");
 
@@ -63,7 +67,52 @@ SampleResult EvaluateSample(uint32_t x, uint32_t y, float depth, float mvX, floa
 
 uint32_t GridSampleCoordinate(uint32_t i, uint32_t n, uint32_t extent);
 
+enum class RecoveryClass : uint32_t { NotMeasured = 0, Hit = 1, DepthRejected = 2, OutOfSubrect = 3, Other = 4 };
+
+constexpr float kEngineMotionThresholdPx = 0.5f;
+constexpr float kAddedMotionThresholdPx = 0.5f;
+constexpr float kNoCapturedDepth = 1.0e9f;
+constexpr float kRecoveryDepthStepsPerMetre = 64.0f;
+constexpr uint32_t kRecoveryClassMask = 0xFFFFu;
+constexpr uint32_t kRecoveryDepthShift = 16;
+constexpr size_t kDepthErrorBuckets = 4;
+
+uint32_t PackRecovery(RecoveryClass cls, float predictedDepth);
+RecoveryClass UnpackRecoveryClass(uint32_t packed);
+float UnpackPredictedDepth(uint32_t packed);
+
+struct EngineMotionStats {
+    uint32_t measured = 0;
+    uint32_t above = 0;
+    double aboveFraction = 0.0;
+    double aboveMean = 0.0;
+};
+
+struct RecoveryDetailStats {
+    double addedMean = 0.0;
+    double addedMax = 0.0;
+    uint32_t addedAbove = 0;
+    uint32_t errorBuckets[kDepthErrorBuckets] = {};
+    uint32_t noCapturedDepth = 0;
+    uint32_t nearer = 0;
+    uint32_t farther = 0;
+    double hitMedianDepth = 0.0;
+    double rejectedMedianDepth = 0.0;
+};
+
+struct RecoveryStats {
+    RecoveryDetailStats detail;
+    bool measured = false;
+    uint32_t samples = 0;
+    uint32_t hit = 0;
+    uint32_t depthRejected = 0;
+    uint32_t outOfSubrect = 0;
+    uint32_t other = 0;
+};
+
 struct SelfCheckStats {
+    RecoveryStats recovery;
+    EngineMotionStats engineMotion;
     uint32_t total = 0;
     uint32_t valid = 0;
     uint32_t skipped = 0; // sky and off-screen
@@ -126,6 +175,94 @@ bool CorrectMotionVector(uint32_t x, uint32_t y, float depth, float mvX, float m
                          const Projection& sameEye, const RelativeTransform& toPreviousFrame,
                          const RelativeTransform& toSameEye, float& outX, float& outY,
                          float objectMotionFactor = 1.0f, bool gateNonStatic = false);
+
+struct RenderRegion {
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t mvBaseX = 0;
+    uint32_t mvBaseY = 0;
+    uint32_t depthBaseX = 0;
+    uint32_t depthBaseY = 0;
+};
+
+bool operator==(const RenderRegion& a, const RenderRegion& b);
+
+RenderRegion ResolveRenderRegion(const RenderRegion& requested, uint32_t mvWidth, uint32_t mvHeight,
+                                 uint32_t depthWidth, uint32_t depthHeight);
+float RegionAspect(const RenderRegion& region);
+uint32_t DispatchGroupCount(uint32_t extent);
+
+void CorrectMotionVectorRegion(const RenderRegion& region, const float* depth, uint32_t depthWidth, const float* mv,
+                               uint32_t mvWidth, float* out, float scaleX, float scaleY, const Projection& current,
+                               const Projection& previousFrame, const Projection& sameEye,
+                               const RelativeTransform& toPreviousFrame, const RelativeTransform& toSameEye,
+                               float objectMotionFactor = 1.0f, bool gateNonStatic = false);
+
+SampleResult EvaluateRegionSample(const RenderRegion& region, uint32_t gridX, uint32_t gridY, uint32_t grid,
+                                  const float* depth, uint32_t depthWidth, const float* mv, uint32_t mvWidth,
+                                  float scaleX, float scaleY, const Projection& current, const Projection& previous,
+                                  const RelativeTransform& toPrevious);
+
+constexpr float kObjectMotionDepthGate = 0.02f;
+
+struct ObjectMotionTexel {
+    float residualX = 0.0f;
+    float residualY = 0.0f;
+    float viewDepth = 0.0f;
+};
+
+ObjectMotionTexel CaptureObjectMotion(uint32_t x, uint32_t y, float depth, float mvX, float mvY, float scaleX,
+                                      float scaleY, uint32_t width, uint32_t height, const Projection& current,
+                                      const Projection& previousFrame, const RelativeTransform& toPreviousFrame);
+
+enum class RecoveryOutcome {
+    Applied,
+    Unavailable,
+    NotStatic,
+    Sky,
+    OutsideSubrect,
+    DepthRejected,
+};
+
+RecoveryClass ClassifyRecovery(RecoveryOutcome outcome);
+
+struct RecoveryDetail {
+    float addedPx = 0.0f;
+    float depthError = 0.0f;
+    float predictedDepth = 0.0f;
+};
+
+float EngineMotionDifference(uint32_t x, uint32_t y, float depth, float mvX, float mvY, float scaleX, float scaleY,
+                             uint32_t width, uint32_t height, const Projection& current,
+                             const Projection& previousFrame, const RelativeTransform& toPreviousFrame);
+
+RecoveryOutcome RecoverObjectMotion(uint32_t x, uint32_t y, float depth, float mvX, float mvY, float scaleX,
+                                    float scaleY, uint32_t width, uint32_t height, const Projection& current,
+                                    const Projection& previousFrame, const RelativeTransform& toPreviousFrame,
+                                    const ObjectMotionTexel* cache, float& addX, float& addY,
+                                    RecoveryDetail* detail = nullptr);
+
+RecoveryOutcome CorrectMotionVectorWithRecovery(uint32_t x, uint32_t y, float depth, float mvX, float mvY,
+                                                float scaleX, float scaleY, uint32_t width, uint32_t height,
+                                                const Projection& current, const Projection& previousFrame,
+                                                const Projection& sameEye, const RelativeTransform& toPreviousFrame,
+                                                const RelativeTransform& toSameEye, const ObjectMotionTexel* cache,
+                                                float& outX, float& outY, float objectMotionFactor = 1.0f,
+                                                bool gateNonStatic = false, RecoveryDetail* detail = nullptr);
+
+RecoveryClass EvaluateRegionRecovery(const RenderRegion& region, uint32_t gridX, uint32_t gridY, uint32_t grid,
+                                     const float* depth, uint32_t depthWidth, const float* mv, uint32_t mvWidth,
+                                     float scaleX, float scaleY, const Projection& current,
+                                     const Projection& previousFrame, const Projection& sameEye,
+                                     const RelativeTransform& toPreviousFrame, const RelativeTransform& toSameEye,
+                                     const ObjectMotionTexel* cache, bool gateNonStatic);
+
+SampleResult EvaluateRegionSelfCheck(const RenderRegion& region, uint32_t gridX, uint32_t gridY, uint32_t grid,
+                                     const float* depth, uint32_t depthWidth, const float* mv, uint32_t mvWidth,
+                                     float scaleX, float scaleY, const Projection& current,
+                                     const Projection& previousFrame, const Projection& sameEye,
+                                     const RelativeTransform& toPreviousFrame, const RelativeTransform& toSameEye,
+                                     const ObjectMotionTexel* cache, bool gateNonStatic);
 
 // Frames between two evaluations of one eye's upscaler context under Alternate Frame Rendering.
 constexpr float kAfrEyeStride = 2.0f;

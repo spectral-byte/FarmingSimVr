@@ -364,7 +364,7 @@ TEST_F(SubsystemRegistryTest, EveryConsoleCommandTheModAddsExistsAfterMapLoadAnd
             -- the core
             "vrHudSafeArea", "vrHudGroup", "vrHudDepth", "vrHudTrace", "vrHudEyeTest", "vrEyeSnapshot", "vrHudState",
             "vrHudLoadNotification", "vrHudLoadAlert", "vrRecenterMode", "vrRecenterTracking", "vrSnapTurnAngle", "vr2DView",
-            "vrToggleView", "vrDlssMvScale", "vrDlssSharpness", "vrDlssPreset", "vrDlssSdpMvScale", "vrDlssMvFix",
+            "vrToggleView", "vrDlssMvScale", "vrDlssSharpness", "vrDlssPreset", "vrDlssSdpMvScale", "vrDlssMvFix", "vrDlssObjMotion",
             "vrDlssDepthModel", "vrDlssNearClip", "vrDlssNearClipCab", "vrDlssNearClipOutside", "vrDlssNearClipOnFoot",
             "vrDlssDiag", "vrRenderingMode", "vrHudGroupShow",
             "vrHudReset",

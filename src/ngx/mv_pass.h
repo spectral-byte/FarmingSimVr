@@ -20,6 +20,7 @@ struct MvSelfCheckRequest {
     mvreproj::Projection previous;           // the previous rendered frame's camera
     mvreproj::RelativeTransform toPrevious;  // current camera space -> previous camera space
     bool nearEstimate = false;
+    mvreproj::RenderRegion region;
 };
 
 struct MvSelfCheckReport {
@@ -36,6 +37,9 @@ bool BuildMvSelfCheckRequest(const ResolvedCameras& resolved, uint32_t eye, uint
                              std::string& skipReason);
 
 std::string FormatMvSelfCheckReport(const char* logPrefix, const char* unit, const MvSelfCheckReport& report);
+std::string FormatMvRecoveryReport(const char* logPrefix, const char* unit, const MvSelfCheckReport& report);
+std::string FormatMvEngineMotionReport(const char* logPrefix, const char* unit, const MvSelfCheckReport& report);
+std::string FormatMvObjectMotionReport(const char* logPrefix, const char* unit, const MvSelfCheckReport& report);
 std::string FormatMvRawRangeReport(const char* logPrefix, const char* unit, const MvSelfCheckReport& report);
 std::string FormatMvSelfCheckSkipped(const char* logPrefix, const char* unit, uint32_t eye, uint64_t index,
                                      const std::string& reason);
@@ -52,6 +56,8 @@ struct MvProjectionDiag {
     float projOffsetX = 0.0f; // the record's; the correction ignores it
     float projOffsetY = 0.0f;
     float aspect = 1.0f;      // render width / render height
+    bool hasRegion = false;
+    mvreproj::RenderRegion region;
     bool infinite = false;
     bool staticGate = false;  // the correction passes non-static-consistent pixels through (NGX only)
     const char* depthSource = ""; // what chose the depth model ("vrDlssDepthModel", "create-flags")
@@ -67,6 +73,15 @@ struct MvProjectionDiag {
 std::string FormatMvProjectionLine(const char* logPrefix, const char* unit, uint32_t eye, uint64_t index,
                                    const MvProjectionDiag& d);
 
+enum class ObjectMotionMode : uint32_t { Off, Capture, Recover };
+
+struct ObjectMotionRequest {
+    ObjectMotionMode mode = ObjectMotionMode::Off;
+    uint64_t frame = 0;
+};
+
+enum class ObjectMotionOutcome : uint32_t { None, Captured, Recovered, Skipped };
+
 struct MvCorrectionRequest {
     float mvScaleX = 1.0f; // the scale DLSS receives with the vectors
     float mvScaleY = 1.0f;
@@ -77,6 +92,8 @@ struct MvCorrectionRequest {
     mvreproj::RelativeTransform toSameEye;
     float objectMotionFactor = 1.0f;
     bool gateNonStatic = false;
+    mvreproj::RenderRegion region;
+    ObjectMotionRequest objectMotion;
 };
 
 struct MvPassInputs {
@@ -91,6 +108,10 @@ struct MvPassResult {
     bool ok = false;
     ID3D12Resource* output = nullptr;
     std::string failureReason;
+    ObjectMotionOutcome objectMotion = ObjectMotionOutcome::None;
+    std::string objectMotionFailure;
+    bool regionResolved = false;
+    mvreproj::RenderRegion region;
 };
 
 class IMotionVectorPass {
@@ -98,6 +119,7 @@ public:
     virtual ~IMotionVectorPass() = default;
     virtual MvPassResult Record(const MvPassInputs& inputs) = 0;
     virtual std::vector<MvSelfCheckReport> PollSelfCheck() { return {}; }
+    virtual void InvalidateObjectMotion() {}
 };
 
 using MotionVectorPassFactory = std::function<std::unique_ptr<IMotionVectorPass>(ID3D12GraphicsCommandList*)>;
