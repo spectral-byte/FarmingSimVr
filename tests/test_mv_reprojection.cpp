@@ -394,6 +394,14 @@ RelativeTransform Aside(double x) {
     return MakeRelativeTransform(ComputeRelativeCamera(current, other));
 }
 
+RelativeTransform AlongZ(double z) {
+    CameraRecord current;
+    current.orientation[3] = 1.0;
+    CameraRecord other = current;
+    other.position[2] = z;
+    return MakeRelativeTransform(ComputeRelativeCamera(current, other));
+}
+
 CameraRecord Cam(uint32_t eye, double x) {
     CameraRecord r;
     r.eye = eye;
@@ -2522,10 +2530,11 @@ struct ObjectMotionGpuScene {
         mv1[m + 1] = 0.0f;
     }
 
-    MvCorrectionRequest Request(const RelativeTransform& toPrevious, ObjectMotionMode mode, uint64_t frame) const {
+    MvCorrectionRequest Request(const RelativeTransform& toPrevious, ObjectMotionMode mode, uint64_t frame,
+                                const RelativeTransform& toSameEye = Aside(0.0)) const {
         MvCorrectionRequest req = MakeCorrectionRequest(region);
         req.toPreviousFrame = toPrevious;
-        req.toSameEye = Aside(0.0);
+        req.toSameEye = toSameEye;
         req.gateNonStatic = true;
         req.objectMotion.mode = mode;
         req.objectMotion.frame = frame;
@@ -2767,7 +2776,8 @@ std::vector<MvSelfCheckReport> PollReports(ObjectMotionGpuRig& rig) {
     return reports;
 }
 
-RecoveryStats ExpectedRecoveryOnTheGrid(const ObjectMotionGpuScene& scene) {
+RecoveryStats ExpectedRecoveryOnTheGrid(const ObjectMotionGpuScene& scene,
+                                        const RelativeTransform& toSameEye = Aside(0.0)) {
     Projection proj = TestProjection();
     const std::vector<ObjectMotionTexel> cache = scene.Cache();
     RecoveryStats stats;
@@ -2775,7 +2785,7 @@ RecoveryStats ExpectedRecoveryOnTheGrid(const ObjectMotionGpuScene& scene) {
         for (uint32_t gx = 0; gx < 32; ++gx) {
             const RecoveryClass c = EvaluateRegionRecovery(
                 scene.region, gx, gy, 32, scene.depth1.data(), scene.texW, scene.mv1.data(), scene.texW, 1.0f, 1.0f,
-                proj, proj, proj, Aside(kStereoShift), Aside(0.0), cache.data(), true);
+                proj, proj, proj, Aside(kStereoShift), toSameEye, cache.data(), true);
             ++stats.samples;
             if (c == RecoveryClass::Hit) ++stats.hit;
             else if (c == RecoveryClass::DepthRejected) ++stats.depthRejected;
@@ -2814,6 +2824,35 @@ TEST(D3D12MotionVectorPassTest, TheSelfCheckShaderClassifiesRecoveryLikeTheCpuMi
     EXPECT_GT(got.depthRejected, 0u);
     EXPECT_GT(got.outOfSubrect, 0u);
     EXPECT_GT(got.other, 0u);
+}
+
+TEST(D3D12MotionVectorPassTest, TheSelfCheckShaderCountsNoHitWhereTheSameEyeCameraCannotProjectThePoint) {
+    for (const double sameEyeZ : {-3.0, -7.0}) {
+        ObjectMotionGpuScene scene;
+        ObjectMotionGpuRig rig;
+        ASSERT_TRUE(rig.Init(scene));
+        ASSERT_TRUE(rig.RecordEye(0, scene.Request(Aside(-kStereoShift), ObjectMotionMode::Capture, 7)).ok);
+
+        const RelativeTransform sameEye = AlongZ(sameEyeZ);
+        const MvCorrectionRequest recover =
+            scene.Request(Aside(kStereoShift), ObjectMotionMode::Recover, 7, sameEye);
+        MvSelfCheckRequest check = SubPassOneCheck(scene);
+        check.toPrevious = sameEye;
+        MvPassResult result;
+        ASSERT_TRUE(RecordWithCheck(rig, 1, &recover, check, result)) << result.failureReason;
+        ASSERT_EQ(result.objectMotion, ObjectMotionOutcome::Recovered);
+        const std::vector<MvSelfCheckReport> reports = PollReports(rig);
+        ASSERT_EQ(reports.size(), 1u);
+
+        const RecoveryStats want = ExpectedRecoveryOnTheGrid(scene, sameEye);
+        EXPECT_GT(want.other, ExpectedRecoveryOnTheGrid(scene).other) << sameEyeZ;
+        const RecoveryStats& got = reports[0].stats.recovery;
+        EXPECT_TRUE(got.measured);
+        EXPECT_EQ(got.hit, want.hit) << sameEyeZ;
+        EXPECT_EQ(got.depthRejected, want.depthRejected) << sameEyeZ;
+        EXPECT_EQ(got.outOfSubrect, want.outOfSubrect) << sameEyeZ;
+        EXPECT_EQ(got.other, want.other) << sameEyeZ;
+    }
 }
 
 TEST(D3D12MotionVectorPassTest, TheSelfCheckKeepsItsSameEyeSampleAccountingWhileItMeasuresRecovery) {

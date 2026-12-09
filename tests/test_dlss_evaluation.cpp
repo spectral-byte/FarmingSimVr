@@ -1700,6 +1700,21 @@ TEST(MvPassShaderTest, SelfCheckShaderCompilesWithTheSystemCompiler) {
     EXPECT_GT(bytecode.size(), 100u);
 }
 
+TEST(MvPassShaderTest, TheRecoveryClassConstantsCarryTheValuesOfTheCpuEnum) {
+    const std::string source = MvPassShaderSource();
+    const std::pair<const char*, mvreproj::RecoveryClass> classes[] = {
+        {"kRecoveryHit", mvreproj::RecoveryClass::Hit},
+        {"kRecoveryDepthRejected", mvreproj::RecoveryClass::DepthRejected},
+        {"kRecoveryOutOfSubrect", mvreproj::RecoveryClass::OutOfSubrect},
+        {"kRecoveryOther", mvreproj::RecoveryClass::Other},
+    };
+    for (const auto& entry : classes) {
+        const std::string declaration = std::string("static const uint ") + entry.first + " = " +
+                                        std::to_string(static_cast<uint32_t>(entry.second)) + ";";
+        EXPECT_NE(source.find(declaration), std::string::npos) << declaration;
+    }
+}
+
 TEST(MvPassFormatTest, AcceptsTheEnginesFormatsAndRejectsOthers) {
     EXPECT_EQ(MvPassMotionVectorViewFormat(DXGI_FORMAT_R16G16_FLOAT), DXGI_FORMAT_R16G16_FLOAT);
     EXPECT_EQ(MvPassMotionVectorViewFormat(DXGI_FORMAT_R16G16_TYPELESS), DXGI_FORMAT_R16G16_FLOAT);
