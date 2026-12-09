@@ -310,26 +310,12 @@ add_executable(fs25_vr_tests
     tests/test_dlss_evaluation.cpp
     tests/test_ngx_interceptor.cpp
     tests/test_fidelityfx_interceptor.cpp
-    tests/test_hand_tools_lance.cpp
-    tests/test_hand_tools_trigger.cpp
-    tests/test_hand_tools_look_ray.cpp
-    tests/test_hand_tools_flashlight.cpp
+    tests/test_hand_tools.cpp
+    tests/test_hand_tools_flashlight_chainsaw.cpp
     tests/luau_test_runner.cpp
     tests/test_luau_suites.cpp
-    tests/test_hand_tools_left_hand.cpp
-    tests/test_hand_tools_chainsaw.cpp
-    tests/test_hand_tools_haptics.cpp
-    tests/test_hand_tools_wrist_roll.cpp
-    tests/test_hand_tools_offset_tuning.cpp
-    tests/test_hand_tool_offset_persistence.cpp
-    tests/test_hand_tools_describe_unsupported.cpp
-    tests/test_hand_tools_spray_can.cpp
-    tests/test_hand_tools_spray_can_feedback.cpp
-    tests/test_hand_tools_draw.cpp
-    tests/test_hand_tools_horse_brush.cpp
+    tests/test_hand_tools_spray_can_horse_brush.cpp
     tests/test_hand_tools_fishing_rod.cpp
-    tests/test_hand_tools_fishing_rod_haptics.cpp
-    tests/test_hand_tools_fishing_rod_diagnostics.cpp
     tests/test_dialog_diagnostics.cpp
     tests/test_stereo_dialogs.cpp
     tests/test_fish_catch_auto_answer.cpp
