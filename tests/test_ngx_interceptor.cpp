@@ -306,6 +306,7 @@ TEST_F(NgxInterceptorTest, DetachAllResetsDlssTuningOverridesToDefaults) {
     interceptor.SetDlssPresetOverride(NVSDK_NGX_DLSS_Hint_Render_Preset_K + 1);
     interceptor.SetSharpnessOverride(0.65f, false);
     interceptor.SetMvScaleMultiplier(0.5f, 0.75f);
+    interceptor.SetObjectMotionEnabled(false);
 
     interceptor.DetachAll();
 
@@ -314,6 +315,7 @@ TEST_F(NgxInterceptorTest, DetachAllResetsDlssTuningOverridesToDefaults) {
     EXPECT_TRUE(interceptor.IsForceSharpnessOverride());
     EXPECT_FLOAT_EQ(interceptor.GetMvScaleMultiplierX(), NgxInterceptor::kDefaultAfrMvScale);
     EXPECT_FLOAT_EQ(interceptor.GetMvScaleMultiplierY(), NgxInterceptor::kDefaultAfrMvScale);
+    EXPECT_TRUE(interceptor.IsObjectMotionEnabled());
 }
 
 TEST_F(NgxInterceptorTest, SharpnessAndPresetOverridesAppliedToBothContextsInDualPass) {

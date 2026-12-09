@@ -248,6 +248,7 @@ VRCompanion.CORE_CONSOLE_COMMANDS = {
     { name = "vrDlssPreset", description = "Set DLSS preset hint: vrDlssPreset <0=Default|3=C|4=D|10=J|11=K|12=L>", method = "consoleCommandSetDlssPreset" },
     { name = "vrDlssSdpMvScale", description = "Set DLSS motion vector scale under Sequential Dual-Pass: vrDlssSdpMvScale <scaleX> [scaleY]", method = "consoleCommandSetDlssSdpMvScale" },
     { name = "vrDlssMvFix", description = "Switch the DLSS motion vector pass for A/B comparison: vrDlssMvFix <on|off>", method = "consoleCommandDlssMvFix" },
+    { name = "vrDlssObjMotion", description = "Switch the second sub-pass object motion recovery for A/B comparison: vrDlssObjMotion <on|off> (needs vrDlssMvFix on)", method = "consoleCommandDlssObjMotion" },
     { name = "vrDlssDepthModel", description = "Set the depth model of the DLSS motion vector correction for A/B comparison: vrDlssDepthModel <infinite|finite>", method = "consoleCommandDlssDepthModel" },
     { name = "vrDlssNearClip", description = "Set the near plane of the DLSS motion vector correction for every camera in metres (0 or auto = estimate it automatically): vrDlssNearClip <meters|auto>", method = "consoleCommandDlssNearClip" },
     { name = "vrDlssNearClipCab", description = "Set the DLSS near plane for a vehicle's inside camera: vrDlssNearClipCab <meters|auto>", method = "consoleCommandDlssNearClipCab" },

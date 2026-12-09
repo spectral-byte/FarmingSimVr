@@ -2306,6 +2306,37 @@ TEST_F(ObjectMotionEvaluationTest, AFailedRecoveryOnlyTurnsTheRecoveryOffAndWarn
     EXPECT_FALSE(m_ngx.IsMvFixDisabledForSession());
 }
 
+TEST_F(ObjectMotionEvaluationTest, WithTheRecoveryOffNeitherTheCaptureNorTheRecoveryIsRequestedButTheCorrectionStillRuns) {
+    SetUpCorrection();
+    m_ngx.SetObjectMotionEnabled(false);
+    ReportLeftRightLeft();
+    Evaluate(0);
+    ReportSecondEye();
+    Evaluate(1);
+
+    ASSERT_EQ(m_pass->corrections.size(), 2u);
+    EXPECT_EQ(m_pass->corrections[0].objectMotion.mode, ObjectMotionMode::Off);
+    EXPECT_EQ(m_pass->corrections[1].objectMotion.mode, ObjectMotionMode::Off);
+    EXPECT_EQ(s_evaluatedMotionVectors.back(), m_pass->output);
+    EXPECT_TRUE(m_ngx.IsMvFixEnabled());
+    EXPECT_FALSE(m_ngx.IsMvFixDisabledForSession());
+}
+
+TEST_F(ObjectMotionEvaluationTest, TurningTheRecoveryBackOnAsksForTheCaptureAgain) {
+    SetUpCorrection();
+    m_ngx.SetObjectMotionEnabled(false);
+    ReportLeftRightLeft();
+    Evaluate(0);
+    m_ngx.SetObjectMotionEnabled(true);
+    m_bridge.GetCameraRecords().AdvanceFrame();
+    ASSERT_TRUE(m_bridge.GetCameraRecords().Report(DiagCamera(0, 10.1)));
+    Evaluate(0);
+
+    ASSERT_EQ(m_pass->corrections.size(), 2u);
+    EXPECT_EQ(m_pass->corrections[0].objectMotion.mode, ObjectMotionMode::Off);
+    EXPECT_EQ(m_pass->corrections[1].objectMotion.mode, ObjectMotionMode::Capture);
+}
+
 TEST_F(ObjectMotionEvaluationTest, TheFailureIsLoggedOnceNotOnEveryFrame) {
     SetUpCorrection();
     ReportLeftRightLeft();
@@ -2363,6 +2394,47 @@ TEST(ObjectMotionRunnerTest, EachRunnerKeepsItsOwnRecoveryLatchAndCache) {
     failing.InvalidateObjectMotion();
     EXPECT_EQ(failingPass->invalidateCount, 1);
     EXPECT_EQ(healthyPass->invalidateCount, 0);
+}
+
+TEST(ObjectMotionRunnerTest, TheToggleIsOnByDefaultAndTheRecoveryIsActiveOnlyWhileTheCorrectionIsOn) {
+    UpscalerMvPassRunner runner("Upscaler", "DLSS");
+    EXPECT_TRUE(runner.IsObjectMotionEnabled());
+    EXPECT_TRUE(runner.IsObjectMotionActive());
+
+    runner.SetObjectMotionEnabled(false);
+    EXPECT_FALSE(runner.IsObjectMotionEnabled());
+    EXPECT_FALSE(runner.IsObjectMotionActive());
+
+    runner.SetObjectMotionEnabled(true);
+    runner.SetEnabled(false);
+    EXPECT_TRUE(runner.IsObjectMotionEnabled());
+    EXPECT_FALSE(runner.IsObjectMotionActive());
+}
+
+TEST(ObjectMotionRunnerTest, ARecoveryFailureOrAResetIsReflectedInTheAnswer) {
+    UpscalerMvPassRunner runner("Upscaler", "DLSS");
+    runner.SetFactory([](ID3D12GraphicsCommandList*) {
+        auto pass = std::make_unique<FakeMvPass>();
+        pass->objectMotionFailure = "no memory";
+        return std::unique_ptr<IMotionVectorPass>(std::move(pass));
+    });
+    MvCorrectionRequest request;
+    request.objectMotion.mode = ObjectMotionMode::Capture;
+    MvPassInputs inputs;
+    inputs.cmdList = reinterpret_cast<ID3D12GraphicsCommandList*>(0x1000);
+    inputs.depth = reinterpret_cast<ID3D12Resource*>(0xDDD0);
+    inputs.motionVectors = reinterpret_cast<ID3D12Resource*>(0xAAA0);
+    inputs.correction = &request;
+    std::vector<MvSelfCheckReport> reports;
+    ASSERT_TRUE(runner.Run(inputs, reports).handled);
+
+    EXPECT_TRUE(runner.IsObjectMotionEnabled());
+    EXPECT_FALSE(runner.IsObjectMotionActive());
+
+    runner.SetObjectMotionEnabled(false);
+    runner.Reset();
+    EXPECT_TRUE(runner.IsObjectMotionEnabled());
+    EXPECT_TRUE(runner.IsObjectMotionActive());
 }
 
 TEST(ObjectMotionPlanTest, OnlyTheSecondSubPassOfTheFramePairThatWasCapturedAsksForTheRecovery) {
