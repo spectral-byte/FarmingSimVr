@@ -2,12 +2,12 @@
 
 #include "core/logger.h"
 #include "proxy/system_dxgi.h"
+#include "test_temp_dir.h"
 #include <windows.h>
 #include <array>
 #include <cstring>
 #include <filesystem>
 #include <string>
-#include <system_error>
 
 #ifndef INJECTOR_DLL_PATH
 #error INJECTOR_DLL_PATH must be defined by the build
@@ -28,25 +28,22 @@ inline std::wstring InjectorPath() {
     return std::wstring(narrow.begin(), narrow.end());
 }
 
-inline std::filesystem::path InjectorLogPath() {
-    return std::filesystem::path(InjectorPath()).parent_path() / L"fs25_vr.log";
-}
-
-inline void RemoveTheInjectorsLogFiles() {
-    std::error_code ignored;
-    std::filesystem::remove(InjectorLogPath(), ignored);
-    std::filesystem::remove(Logger::BackupPathFor(InjectorLogPath()), ignored);
-}
-
-class LetTheInjectorHaveItsLog {
+class IsolatedInjectorCopy {
 public:
-    LetTheInjectorHaveItsLog() {
-        Logger::Instance().Close();
-        RemoveTheInjectorsLogFiles();
+    IsolatedInjectorCopy() : m_dllPath(m_dir.File(L"version.dll")) {
+        std::filesystem::copy_file(InjectorPath(), m_dllPath, std::filesystem::copy_options::overwrite_existing);
     }
-    ~LetTheInjectorHaveItsLog() { Logger::Instance().SetLogFile(Logger::DefaultLogPath()); }
-    LetTheInjectorHaveItsLog(const LetTheInjectorHaveItsLog&) = delete;
-    LetTheInjectorHaveItsLog& operator=(const LetTheInjectorHaveItsLog&) = delete;
+
+    const std::filesystem::path& Dir() const { return m_dir.Path(); }
+    const std::filesystem::path& DllPath() const { return m_dllPath; }
+    std::wstring WString() const { return m_dllPath.wstring(); }
+    std::string String() const { return m_dllPath.string(); }
+    std::filesystem::path LogPath() const { return m_dir.File(L"fs25_vr.log"); }
+    std::filesystem::path DumpPath() const { return m_dir.File(L"fs25_vr_crash.dmp"); }
+
+private:
+    UniqueTempDir m_dir;
+    std::filesystem::path m_dllPath;
 };
 
 inline HMODULE LoadedSystemDxgi() {

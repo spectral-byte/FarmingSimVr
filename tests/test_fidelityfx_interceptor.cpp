@@ -6,6 +6,7 @@
 #include "ngx/mv_pass.h"
 #include "ngx/ngx_interceptor.h"
 #include "core/logger.h"
+#include "test_temp_dir.h"
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -1085,16 +1086,16 @@ TEST(MvProjectionLineTest, SaysSoWhenTheDispatchFieldsWereUnusable) {
 
 class FfxMvProjectionDiagTest : public FfxMvCorrectionTest {
 protected:
+    UniqueTempDir m_tempDir;
     std::filesystem::path m_logPath;
     void SetUp() override {
         FfxMvCorrectionTest::SetUp();
-        m_logPath = std::filesystem::temp_directory_path() / "fs25vr_ffx_mvprojection_test.log";
+        m_logPath = m_tempDir.File("fs25vr_ffx_mvprojection_test.log");
         Logger::Instance().SetLogFile(m_logPath);
     }
     void TearDown() override {
         FfxMvCorrectionTest::TearDown();
-        Logger::Instance().SetLogFile(Logger::DefaultLogPath());
-        std::filesystem::remove(m_logPath);
+        Logger::Instance().SetLogFile({});
     }
     std::string Log() {
         Logger::Instance().Flush();

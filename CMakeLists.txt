@@ -15,6 +15,8 @@ if(MSVC)
     set(CMAKE_C_FLAGS_RELWITHDEBINFO "/Zi /O2 /Ob2 /DNDEBUG" CACHE STRING "RelWithDebInfo C flags (full inlining)" FORCE)
 endif()
 
+set(FS25VR_DEP_COMPILER_LAUNCHER "" CACHE STRING "Compiler launcher for third-party dependencies")
+
 if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
@@ -24,12 +26,22 @@ include(FetchContent)
 set(DYNAMIC_LOADER OFF CACHE BOOL "Build static OpenXR loader" FORCE)
 set(BUILD_TESTS OFF CACHE BOOL "Do not build OpenXR tests" FORCE)
 
+if(MSVC)
+    set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "/Z7 /O2 /Ob2 /DNDEBUG")
+    set(CMAKE_C_FLAGS_RELWITHDEBINFO "/Z7 /O2 /Ob2 /DNDEBUG")
+endif()
+if(FS25VR_DEP_COMPILER_LAUNCHER)
+    set(CMAKE_C_COMPILER_LAUNCHER "${FS25VR_DEP_COMPILER_LAUNCHER}")
+    set(CMAKE_CXX_COMPILER_LAUNCHER "${FS25VR_DEP_COMPILER_LAUNCHER}")
+endif()
+
 FetchContent_Declare(
     OpenXR
     GIT_REPOSITORY https://github.com/KhronosGroup/OpenXR-SDK.git
     GIT_TAG f2448a8797c85814aa892efc1ab8707900fbcc78 # release-1.1.63
 )
 FetchContent_MakeAvailable(OpenXR)
+set_property(DIRECTORY "${openxr_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)
 if(MSVC)
     set_target_properties(openxr_loader PROPERTIES
         MSVC_RUNTIME_LIBRARY "${CMAKE_MSVC_RUNTIME_LIBRARY}")
@@ -41,7 +53,10 @@ FetchContent_Declare(
     GIT_TAG b514bdc898e2951020cbdca1304b75f5950d1f59 # v1.15.2
 )
 set(gtest_force_shared_crt OFF CACHE BOOL "" FORCE)
+set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
+set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(googletest)
+set_property(DIRECTORY "${googletest_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)
 
 set(LUAU_BUILD_CLI OFF CACHE BOOL "Do not build Luau CLI" FORCE)
 set(LUAU_BUILD_TESTS OFF CACHE BOOL "Do not build Luau tests" FORCE)
@@ -52,6 +67,7 @@ FetchContent_Declare(
     GIT_TAG c2e72666d9925b4d76d1e6689b176b770e52998c # 0.662 (FS25VR_LUAU_TAG)
 )
 FetchContent_MakeAvailable(luau)
+set_property(DIRECTORY "${luau_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)
 
 FetchContent_Declare(
     minhook
@@ -59,6 +75,16 @@ FetchContent_Declare(
     GIT_TAG c3fcafdc10146beb5919319d0683e44e3c30d537 # v1.3.4
 )
 FetchContent_MakeAvailable(minhook)
+set_property(DIRECTORY "${minhook_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)
+
+if(MSVC)
+    set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "/Zi /DNDEBUG")
+    set(CMAKE_C_FLAGS_RELWITHDEBINFO "/Zi /DNDEBUG")
+endif()
+if(FS25VR_DEP_COMPILER_LAUNCHER)
+    unset(CMAKE_C_COMPILER_LAUNCHER)
+    unset(CMAKE_CXX_COMPILER_LAUNCHER)
+endif()
 
 enable_testing()
 
@@ -354,6 +380,7 @@ target_link_libraries(fs25_vr_tests PRIVATE
 add_dependencies(fs25_vr_tests injector)
 
 target_compile_definitions(fs25_vr_tests PRIVATE
+    XR_USE_PLATFORM_WIN32
     PROJECT_ROOT_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
     FAKE_NVNGX_PATH="$<TARGET_FILE:fake_nvngx>"
     INJECTOR_DLL_PATH="$<TARGET_FILE:injector>"
@@ -361,6 +388,48 @@ target_compile_definitions(fs25_vr_tests PRIVATE
     FS25VR_LUAU_TAG="${FS25VR_LUAU_TAG}"
 )
 add_dependencies(fs25_vr_tests fake_nvngx stack_overflow_probe)
+
+target_precompile_headers(fs25_vr_tests PRIVATE
+    <windows.h>
+    <d3d12.h>
+    <dxgi1_6.h>
+    <wrl/client.h>
+    <openxr/openxr.h>
+    <openxr/openxr_platform.h>
+    <gtest/gtest.h>
+    <algorithm>
+    <array>
+    <atomic>
+    <chrono>
+    <cmath>
+    <cstdint>
+    <cstring>
+    <filesystem>
+    <fstream>
+    <functional>
+    <iterator>
+    <memory>
+    <mutex>
+    <optional>
+    <regex>
+    <sstream>
+    <string>
+    <string_view>
+    <thread>
+    <vector>
+    <lua.h>
+    <lualib.h>
+    <luacode.h>
+    "tests/luau_test_runner.h"
+    "tests/companion_mod_stubs.h"
+)
+
+if(MSVC)
+    foreach(target fs25_vr_core injector fake_nvngx stack_overflow_probe)
+        target_compile_options(${target} PRIVATE $<$<CONFIG:RelWithDebInfo>:/O2 /Ob2>)
+    endforeach()
+    target_compile_options(fs25_vr_tests PRIVATE $<$<CONFIG:RelWithDebInfo>:/O1>)
+endif()
 
 option(FS25VR_WARNINGS_AS_ERRORS "Treat compiler warnings in the project's own code as errors" OFF)
 if(FS25VR_WARNINGS_AS_ERRORS AND MSVC)

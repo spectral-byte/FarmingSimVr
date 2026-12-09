@@ -8,6 +8,7 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
 ### `tests/companion_mod_fixture.h`
 
 - **`s_expectHookErrors`**: A hook the core caught and logged (IsHookErrorLine) fails the test, unless the test called ExpectHookErrors() first: the core protects every subsystem hook, so the log is the only place a hook that raises shows up. Checked as the line is printed, so a test that clears s_capturedLogs midway cannot hide one.
+- **`RunLuauChunk`**: Delegates compilation and loading to `LuauLoadCachedSource` so repeated stub/setup/test chunks compile once per process while still running `luau_load` + `lua_pcall` into each fresh `lua_State*`.
 - **`CompanionModTest`, `PlaceHudAtLayoutDepth`**: Puts the HUD at the depth its layouts are set for (HUD_LAYOUT_DEPTH, 1.8 m): drawn at layout size, with the 0.012 disparity of the default IPD. Tests of HUD placement and disparity are written for it, not for the HUD Depth a new install starts at.
 - **`CompanionModTest`, `SetGameTime`**: Driving time and frames The mod reads the game clock through VRCompanion:getCurrentTimeMs(), which is the global g_time (milliseconds) and falls back to the real clock when g_time is nil. g_time is not defined until a test calls SetGameTime/AdvanceGameTime, so tests that never touch it behave exactly as before. Tests that depend on time (the 3 s in-use window, debounces) set it and advance it by hand, so they never depend on wall-clock time.
 - **`RegisterTestSetFrameParity`, `lua_pushlightuserdata(L, &bridge);`**: With an active OpenXR session a mode change is queued until the DXGI proxy latches it at a completed frame boundary. These tests have no proxy, so Luau latches it explicitly.
@@ -18,7 +19,7 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
 
   ```text
   Engine and mod stubs for Companion Mod tests. Each stub is a Luau file under tests/stubs/, read from disk by name
-  every time a test asks for it, so an edited stub takes effect on the next test run without a rebuild:
+  and cached in process memory on first successful open, so an edited stub takes effect on the next test run without a rebuild:
 
     ASSERT_EQ(RunLuauChunk(L, StubChunk("scene_graph"), "=sceneGraph"), 0);   // runs tests/stubs/scene_graph.luau
 
@@ -86,6 +87,8 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
   copied from Interactive Control or from the game.
   ```
 
+- **`StubChunk`**: Reads via `ReadCachedProjectFile` so existing stubs under `tests/stubs/` are read from disk at most once per test-process run (keyed by canonical/absolute path). Missing or unreadable stubs are never cached and still emit `ADD_FAILURE()` and return the raising `error(...)` chunk on every call; edited `.luau` stubs still take effect on the next test binary run without recompiling C++.
+
 ### `tests/fake_desktop_cursor_port.h`
 
 - **`FakeDesktopCursorPort`**: A stand-in for the desktop: records the cursor clip and the cursor position the Mirror Window Controller sets, and lets a test choose the foreground window and whether the cursor is showing. A test that drives the Injector's cursor handling uses this, never the real user32: a test calling the real ClipCursor would trap the developer's own mouse, and a test window is not reliably the foreground window.
@@ -114,8 +117,11 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
 ### `tests/luau_test_runner.cpp`
 
 - **`LuauCollectGarbage`**: Luau's base library only has gcinfo. collectgarbage serves weak-table tests (a forced full collection, the default) and allocation tests: "collect", "count" (KB, with the byte remainder), "stop" and "restart".
+- **`SourceBytecodeCache`, `FileBytecodeCache`, `ProjectFileTextCache`**: Process-lifetime, mutex-guarded caches (spectral-byte/FarmingSimVr-issues#326) so repeated Companion Mod loads (`LoadCompanionMod`), Luau test suite executions (`LuauTestRunner::ExecuteFile`), engine stubs (`ReadCachedProjectFile`), and inline test/setup chunks (`LuauLoadCachedSource`, `LuauTestRunner::ExecuteCode`, `LuauTestRunner::LuauLoadString`) read and compile Luau source at most once per test-process run while still loading (`luau_load`) and running (`lua_pcall`) into each caller's fresh `lua_State*` with the caller's exact `chunkName`. Missing, unreadable, empty (for `LoadCompanionMod`), allocation-failed, or syntax-error (`bytecode[0] == 0`) results are never cached so error reporting and per-call chunk names remain identical. Because the caches live strictly in process memory, edits to `.lua`/`.luau` files on disk take effect immediately on the next `fs25_vr_tests.exe` run without recompiling C++.
 
 ### `tests/luau_test_runner.h`
+
+- **`LuauLoadCachedSource`, `ReadCachedProjectFile`**: Shared thread-safe process-memory cache entry points used by both `LuauTestRunner` and the `CompanionModTest` / `StubChunk` fixtures.
 
 - **`CompanionModLoadOrder`**: Companion Mod harness: the module files are the only implementation, loaded in modDesc order. CompanionModLoadOrder() must mirror \<extraSourceFiles> in modDesc.xml (guarded by a test).
 - **`IsHookErrorLine`**:
@@ -1025,8 +1031,14 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
 
 ### `tests/test_companion_mod_stubs.cpp`
 
-- **the file**: The engine stubs are .luau files under tests/stubs/, read from disk by name when a test asks for one (spec #280, ticket #287), so a contributor edits a stub as Lua and reruns the tests without a rebuild.
+- **the file**: The engine stubs are `.luau` files under `tests/stubs/`, read from disk via `StubChunk` / `ReadCachedProjectFile` into the process-local cache (`ProjectFileTextCache` / `SourceBytecodeCache`, spectral-byte/FarmingSimVr-issues#326) when a test asks for one (spec #280, ticket #287), so each existing stub is read once per test-process run while edits to `.luau` stubs still take effect on the next `fs25_vr_tests.exe` run without recompiling C++, and missing or unreadable stubs are never cached so every call still emits `ADD_FAILURE()` and returns the raising `error(...)` chunk.
 - **`LoadAMissingStub`**: Asks for a stub that is not there. Static and self-contained so that EXPECT_NONFATAL_FAILURE can run it.
+
+### `tests/test_temp_dir.h`, `tests/injector_binary.h`, `tests/test_process_isolation.cpp`, `tests/test_crash_reporter.cpp`
+
+- **`Logger::SuppressDefaultLogFile()` in `NoRealOpenXrRuntimeEnvironment::SetUp`**: `fs25_vr_tests.exe` disables the implicit `build/fs25_vr.log` file open before any test constructs `Logger::Instance()`, and log-capture teardowns pass `{}` to `SetLogFile` instead of `Logger::DefaultLogPath()`, so parallel CTest workers never rotate or truncate `build/fs25_vr.log` while `version.dll` in real gameplay and `Logger::DefaultLogPath()` stay unchanged.
+- **`UniqueTempDir`**: Allocates a per-process, per-instance scratch directory under `temp_directory_path()` keyed by `GetCurrentProcessId()` and an atomic counter, and removes it in the destructor; tests that write logs, settings files, or texture snapshots own a `UniqueTempDir` so parallel CTest workers never collide on fixed filenames in `build/` or `%TEMP%`.
+- **`IsolatedInjectorCopy` and `CrashReporterTest` scratch directory**: Tests that load `version.dll` via `LoadLibraryW` copy `version.dll` into their own `UniqueTempDir` so `version.dll` writes `fs25_vr.log` and `fs25_vr_crash.dmp` only inside that directory. `CrashReporterTest` passes its scratch directory to `EXPECT_EXIT` child processes via `FS25VR_TEST_SCRATCH_DIR` (only the parent test owns and deletes the directory), and `DbghelpIsTheSystemsEvenWhenAnotherOneSitsNextToTheExe` launches an isolated copy of `fs25_vr_tests.exe` inside the scratch directory alongside the decoy `dbghelp.dll` and `version.dll` so `build/dbghelp.dll` is never created.
 
 ## Status
 Accepted.

@@ -1,5 +1,6 @@
 #include "companion_mod_fixture.h"
 #include "core/logger.h"
+#include "test_temp_dir.h"
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -31,13 +32,11 @@ void SubmitPair(fs25vr::FakeTrackedHeadset& headset) {
 
 class LogCapture {
 public:
-    LogCapture() : m_path(std::filesystem::temp_directory_path() / "fs25vr_fov_overscan_log_test.log") {
-        std::filesystem::remove(m_path);
+    LogCapture() : m_path(m_dir.File("fs25vr_fov_overscan_log_test.log")) {
         fs25vr::Logger::Instance().SetLogFile(m_path);
     }
     ~LogCapture() {
-        fs25vr::Logger::Instance().SetLogFile(fs25vr::Logger::DefaultLogPath());
-        std::filesystem::remove(m_path);
+        fs25vr::Logger::Instance().SetLogFile({});
     }
     size_t Count(const std::string& needle) const {
         fs25vr::Logger::Instance().Flush();
@@ -59,6 +58,7 @@ public:
         return last;
     }
 private:
+    fs25vr::UniqueTempDir m_dir;
     std::filesystem::path m_path;
 };
 

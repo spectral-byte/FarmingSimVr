@@ -2,6 +2,7 @@
 #include "core/logger.h"
 #include "fake_openxr_runtime.h"
 #include "luau/vr_bridge.h"
+#include "test_temp_dir.h"
 #include <array>
 #include <filesystem>
 #include <fstream>
@@ -19,12 +20,11 @@ using Profiles = std::array<std::string, 2>;
 
 class ProfileLogCapture {
 public:
-    explicit ProfileLogCapture(const char* fileName) : m_path(std::filesystem::temp_directory_path() / fileName) {
+    explicit ProfileLogCapture(const char* fileName) : m_path(m_dir.File(fileName)) {
         Logger::Instance().SetLogFile(m_path);
     }
     ~ProfileLogCapture() {
-        Logger::Instance().SetLogFile(Logger::DefaultLogPath());
-        std::filesystem::remove(m_path);
+        Logger::Instance().SetLogFile({});
     }
     size_t Count(const std::string& needle) const {
         Logger::Instance().Flush();
@@ -37,6 +37,7 @@ public:
         return count;
     }
 private:
+    UniqueTempDir m_dir;
     std::filesystem::path m_path;
 };
 

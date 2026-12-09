@@ -8,6 +8,7 @@
 #include "proxy/dxgi_proxy.h"
 #include "proxy/mirror_window_controller.h"
 #include "stack_overflow_faults.h"
+#include "test_temp_dir.h"
 #include <windows.h>
 #include <dxgi.h>
 #include <intrin.h>
@@ -361,6 +362,21 @@ void LoadAndFreeALibrary() {
     }
 }
 
+std::filesystem::path CrashScratchDirFromEnv() {
+    const DWORD needed = GetEnvironmentVariableW(L"FS25VR_TEST_SCRATCH_DIR", nullptr, 0);
+    if (needed <= 1) return {};
+    std::wstring value(needed, L'\0');
+    const DWORD length = GetEnvironmentVariableW(L"FS25VR_TEST_SCRATCH_DIR", value.data(), needed);
+    if (length == 0 || length >= needed) return {};
+    value.resize(length);
+    return std::filesystem::path(value);
+}
+
+std::filesystem::path CrashInjectorDllPath() {
+    const std::filesystem::path scratch = CrashScratchDirFromEnv();
+    return scratch.empty() ? std::filesystem::path(InjectorPath()) : (scratch / L"version.dll");
+}
+
 void CrashLikeTheGame(Fault fault = Fault::WriteThroughANullPointer, FirstCall firstCall = FirstCall::EndsTheProcess,
                       ChildSetup setup = {}) {
     g_firstCall = firstCall;
@@ -370,7 +386,7 @@ void CrashLikeTheGame(Fault fault = Fault::WriteThroughANullPointer, FirstCall f
     CreateThread(nullptr, 0, &EndTheChildIfItHangs, nullptr, 0, &guardThreadId);
     SetUnhandledExceptionFilter(&GamesFilter);
     if (setup.unloadsAModule) LoadAndFreeALibrary();
-    g_injector = LoadLibraryW(InjectorPath().c_str());
+    g_injector = LoadLibraryW(CrashInjectorDllPath().c_str());
     if (!g_injector) {
         std::fprintf(stderr, "could not load the Injector (error %lu)\n", GetLastError());
         ExitProcess(1);
@@ -458,12 +474,6 @@ std::filesystem::path SystemDirectory() {
     wchar_t directory[MAX_PATH];
     const UINT length = GetSystemDirectoryW(directory, static_cast<UINT>(std::size(directory)));
     return std::filesystem::path(std::wstring(directory, length));
-}
-
-std::filesystem::path DecoyDbghelpPath() {
-    wchar_t path[MAX_PATH * 2];
-    const DWORD length = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(std::size(path)));
-    return std::filesystem::path(std::wstring(path, length)).parent_path() / L"dbghelp.dll";
 }
 
 std::string ValueOf(const std::string& report, const std::string& key) {
@@ -635,20 +645,47 @@ std::optional<std::string> WhyNoFilterCanSeeAStackOverflow() {
 
 class CrashReporterTest : public ::testing::Test {
 protected:
-    void SetUp() override { RemoveFilesOfTheChild(); }
-    void TearDown() override { RemoveFilesOfTheChild(); }
-
-    static std::filesystem::path LogPath() { return InjectorLogPath(); }
-
-    static std::filesystem::path DumpPath() {
-        return std::filesystem::path(InjectorPath()).parent_path() / L"fs25_vr_crash.dmp";
+    void SetUp() override {
+        const std::filesystem::path existing = CrashScratchDirFromEnv();
+        if (existing.empty()) {
+            m_ownsScratchDir = true;
+            m_scratchDir.emplace();
+            std::filesystem::copy_file(InjectorPath(), m_scratchDir->File(L"version.dll"),
+                                       std::filesystem::copy_options::overwrite_existing);
+            SetEnvironmentVariableW(L"FS25VR_TEST_SCRATCH_DIR", m_scratchDir->Path().c_str());
+        } else {
+            m_ownsScratchDir = false;
+            m_externalScratchDir = existing;
+        }
+        RemoveFilesOfTheChild();
+    }
+    void TearDown() override {
+        RemoveFilesOfTheChild();
+        if (m_ownsScratchDir) {
+            SetEnvironmentVariableW(L"FS25VR_TEST_SCRATCH_DIR", nullptr);
+            m_scratchDir.reset();
+        }
+    }
+    ~CrashReporterTest() override {
+        if (m_ownsScratchDir) {
+            SetEnvironmentVariableW(L"FS25VR_TEST_SCRATCH_DIR", nullptr);
+        }
     }
 
-    static void RemoveFilesOfTheChild() {
+    std::filesystem::path ScratchDir() const {
+        return m_ownsScratchDir ? m_scratchDir->Path() : m_externalScratchDir;
+    }
+
+    std::filesystem::path LogPath() const { return ScratchDir() / L"fs25_vr.log"; }
+
+    std::filesystem::path DumpPath() const { return ScratchDir() / L"fs25_vr_crash.dmp"; }
+
+    void RemoveFilesOfTheChild() const {
         std::error_code ignored;
-        RemoveTheInjectorsLogFiles();
+        const std::filesystem::path logPath = LogPath();
+        std::filesystem::remove(logPath, ignored);
+        std::filesystem::remove(Logger::BackupPathFor(logPath), ignored);
         std::filesystem::remove(DumpPath(), ignored);
-        std::filesystem::remove(DecoyDbghelpPath(), ignored);
     }
 
     void RunCrash(Fault fault = Fault::WriteThroughANullPointer, FirstCall firstCall = FirstCall::EndsTheProcess,
@@ -681,7 +718,9 @@ protected:
         return ::testing::AssertionSuccess() << "The log line " << fromTheEnd << " from the end: " << line;
     }
 
-    LetTheInjectorHaveItsLog m_theLog;
+    bool m_ownsScratchDir = false;
+    std::optional<UniqueTempDir> m_scratchDir;
+    std::filesystem::path m_externalScratchDir;
     std::string m_childReport;
 };
 
@@ -939,10 +978,64 @@ TEST_F(CrashReporterTest, DbghelpIsLoadedAtTheFirstFactoryCallAndNotWhenTheInjec
 }
 
 TEST_F(CrashReporterTest, DbghelpIsTheSystemsEvenWhenAnotherOneSitsNextToTheExe) {
-    ASSERT_TRUE(std::filesystem::copy_file(FAKE_NVNGX_PATH, DecoyDbghelpPath(),
+    if (GetEnvironmentVariableW(L"FS25VR_CRASH_CHILD_MODE", nullptr, 0) > 0) {
+        CrashLikeTheGame(Fault::WriteThroughANullPointer, FirstCall::EndsTheProcess, AfterTheFirstFactory());
+        return;
+    }
+
+    wchar_t selfExe[MAX_PATH * 2];
+    const DWORD selfLength = GetModuleFileNameW(nullptr, selfExe, static_cast<DWORD>(std::size(selfExe)));
+    ASSERT_GT(selfLength, 0u);
+    const std::filesystem::path childExe = ScratchDir() / L"fs25_vr_tests.exe";
+    ASSERT_TRUE(std::filesystem::copy_file(std::wstring_view(selfExe, selfLength), childExe,
+                                           std::filesystem::copy_options::overwrite_existing));
+    ASSERT_TRUE(std::filesystem::copy_file(FAKE_NVNGX_PATH, ScratchDir() / L"dbghelp.dll",
                                            std::filesystem::copy_options::overwrite_existing));
 
-    RunCrash(Fault::WriteThroughANullPointer, FirstCall::EndsTheProcess, AfterTheFirstFactory());
+    SECURITY_ATTRIBUTES security{};
+    security.nLength = sizeof(security);
+    security.bInheritHandle = TRUE;
+    HANDLE readPipe = nullptr;
+    HANDLE writePipe = nullptr;
+    ASSERT_TRUE(CreatePipe(&readPipe, &writePipe, &security, 0));
+    SetHandleInformation(readPipe, HANDLE_FLAG_INHERIT, 0);
+
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdInput = INVALID_HANDLE_VALUE;
+    startup.hStdOutput = INVALID_HANDLE_VALUE;
+    startup.hStdError = writePipe;
+
+    std::wstring command =
+        L"\"" + childExe.wstring() + L"\" --gtest_filter=CrashReporterTest.DbghelpIsTheSystemsEvenWhenAnotherOneSitsNextToTheExe";
+    PROCESS_INFORMATION process{};
+    SetEnvironmentVariableW(L"FS25VR_CRASH_CHILD_MODE", L"1");
+    const BOOL started = CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr,
+                                        ScratchDir().c_str(), &startup, &process);
+    SetEnvironmentVariableW(L"FS25VR_CRASH_CHILD_MODE", nullptr);
+    CloseHandle(writePipe);
+    if (!started) {
+        CloseHandle(readPipe);
+        FAIL() << "Could not start isolated child exe (error " << GetLastError() << ")";
+    }
+
+    m_childReport.clear();
+    char chunk[1024];
+    DWORD bytesRead = 0;
+    while (ReadFile(readPipe, chunk, sizeof(chunk), &bytesRead, nullptr) && bytesRead > 0) {
+        m_childReport.append(chunk, bytesRead);
+    }
+    CloseHandle(readPipe);
+
+    const DWORD waited = WaitForSingleObject(process.hProcess, 30000);
+    DWORD exitCode = 0;
+    const BOOL gotExit = waited == WAIT_OBJECT_0 && GetExitCodeProcess(process.hProcess, &exitCode);
+    if (waited != WAIT_OBJECT_0) TerminateProcess(process.hProcess, 1);
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    ASSERT_TRUE(gotExit) << m_childReport;
+    ASSERT_EQ(exitCode, kAccessViolation) << m_childReport;
 
     const std::string loaded = LineOf(m_childReport, "dbghelp after the first factory call: ");
     EXPECT_EQ(_stricmp(loaded.c_str(), (SystemDirectory() / L"dbghelp.dll").string().c_str()), 0) << loaded;

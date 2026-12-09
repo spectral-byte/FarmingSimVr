@@ -7,6 +7,7 @@
 #include "fake_openxr_tracking.h"
 #include "luau/vr_bridge.h"
 #include "fake_openxr_events.h"
+#include "test_temp_dir.h"
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -2917,12 +2918,11 @@ TEST(OpenXrManagerTest, DispatchWithoutInputSupportKeepsTheSessionAndReportsUntr
 namespace {
 class OpenXrLogCapture {
 public:
-    explicit OpenXrLogCapture(const char* fileName) : m_path(std::filesystem::temp_directory_path() / fileName) {
+    explicit OpenXrLogCapture(const char* fileName) : m_path(m_dir.File(fileName)) {
         Logger::Instance().SetLogFile(m_path);
     }
     ~OpenXrLogCapture() {
-        Logger::Instance().SetLogFile(Logger::DefaultLogPath());
-        std::filesystem::remove(m_path);
+        Logger::Instance().SetLogFile({});
     }
     size_t Count(const std::string& needle) const {
         Logger::Instance().Flush();
@@ -2935,6 +2935,7 @@ public:
         return count;
     }
 private:
+    UniqueTempDir m_dir;
     std::filesystem::path m_path;
 };
 

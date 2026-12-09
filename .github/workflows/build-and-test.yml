@@ -16,6 +16,9 @@ jobs:
     name: Build and test
     runs-on: windows-latest
     timeout-minutes: 30
+    env:
+      SCCACHE_DIR: ${{ github.workspace }}\.sccache
+      SCCACHE_CACHE_SIZE: 1G
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -43,6 +46,17 @@ jobs:
         shell: pwsh
         run: scripts/enter_msvc_env.ps1
 
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+
+      - name: Cache compiled dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .sccache
+          key: sccache-${{ runner.os }}-${{ env.VCToolsVersion }}-${{ env.WindowsSDKVersion }}-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json') }}
+          restore-keys: |
+            sccache-${{ runner.os }}-${{ env.VCToolsVersion }}-${{ env.WindowsSDKVersion }}-
+
       - name: Cache fetched dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -53,7 +67,7 @@ jobs:
           restore-keys: deps-${{ runner.os }}-
 
       - name: Configure
-        run: cmake --preset ci
+        run: cmake --preset ci -DFS25VR_DEP_COMPILER_LAUNCHER=sccache
 
       - name: Verify full inlining
         shell: pwsh
@@ -62,12 +76,17 @@ jobs:
       - name: Build (Injector DLL and tests)
         run: cmake --build build --target injector fs25_vr_tests
 
+      - name: Flush sccache
+        run: |
+          sccache --show-stats
+          sccache --stop-server
+
       - name: Verify Injector imports
         shell: pwsh
         run: scripts/check_injector_imports.ps1 build\version.dll
 
       - name: Test
-        run: ctest --test-dir build --output-on-failure --timeout 120
+        run: ctest --test-dir build --parallel --output-on-failure --timeout 120
 
       - name: Test (single process)
         run: build\fs25_vr_tests.exe --gtest_brief=1

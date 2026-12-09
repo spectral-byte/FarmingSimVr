@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include "core/logger.h"
 #include "core/thread_trace.h"
+#include "test_temp_dir.h"
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -10,8 +11,6 @@
 using fs25vr::ThreadTrace;
 
 namespace {
-
-const std::filesystem::path kTraceLogPath = "test_thread_trace.log";
 
 std::string ReadAll(const std::filesystem::path& path) {
     std::ifstream file(path);
@@ -43,24 +42,27 @@ void RemoveLogAndBackup(const std::filesystem::path& path) {
 class ThreadTraceTest : public ::testing::Test {
 protected:
     void SetUp() override {
+        m_logPath = m_tempDir.File("test_thread_trace.log");
         auto& logger = fs25vr::Logger::Instance();
         m_originalLevel = logger.GetMinLevel();
         logger.SetMinLevel(fs25vr::LogLevel::Info);
-        RemoveLogAndBackup(kTraceLogPath);
-        logger.SetLogFile(kTraceLogPath);
+        RemoveLogAndBackup(m_logPath);
+        logger.SetLogFile(m_logPath);
     }
     void TearDown() override {
         auto& logger = fs25vr::Logger::Instance();
-        logger.Close();
-        RemoveLogAndBackup(kTraceLogPath);
+        logger.SetLogFile({});
+        RemoveLogAndBackup(m_logPath);
         logger.SetMinLevel(m_originalLevel);
-        logger.SetLogFile(fs25vr::Logger::DefaultLogPath());
     }
 
     std::string LogContent() {
         fs25vr::Logger::Instance().Flush();
-        return ReadAll(kTraceLogPath);
+        return ReadAll(m_logPath);
     }
+
+    fs25vr::UniqueTempDir m_tempDir;
+    std::filesystem::path m_logPath;
 
 private:
     fs25vr::LogLevel m_originalLevel = fs25vr::LogLevel::Info;
@@ -88,7 +90,7 @@ TEST_F(ThreadTraceTest, FirstSightingIsOnDiskWithoutAnExplicitFlush) {
     ThreadTrace trace("test-durable");
     trace.Record(100);
 
-    EXPECT_NE(ReadAll(kTraceLogPath).find("test-durable on thread 100"), std::string::npos);
+    EXPECT_NE(ReadAll(m_logPath).find("test-durable on thread 100"), std::string::npos);
 }
 
 TEST_F(ThreadTraceTest, LogsThreadChangesAsWarningsNamingThePreviousThread) {
