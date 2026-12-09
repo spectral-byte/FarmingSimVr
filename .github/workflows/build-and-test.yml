@@ -12,13 +12,10 @@ permissions:
   contents: read
 
 jobs:
-  build-and-test:
-    name: Build and test
+  checks:
+    name: Checks
     runs-on: windows-latest
-    timeout-minutes: 30
-    env:
-      SCCACHE_DIR: ${{ github.workspace }}\.sccache
-      SCCACHE_CACHE_SIZE: 1G
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -41,6 +38,28 @@ jobs:
       - name: Check the Virtual Hand rigs
         shell: pwsh
         run: scripts/check_virtual_hand_rig.ps1 -Quiet -Curl
+
+      - name: Test the release tag check
+        shell: pwsh
+        run: scripts/test_check_release_tag.ps1
+
+      - name: Test the release checksums
+        shell: pwsh
+        run: scripts/test_write_release_checksums.ps1
+
+      - name: Test the release notes
+        shell: pwsh
+        run: scripts/test_write_release_notes.ps1
+
+  build-and-test:
+    name: Build and test
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      SCCACHE_DIR: ${{ github.workspace }}\.sccache
+      SCCACHE_CACHE_SIZE: 1G
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up MSVC developer environment
         shell: pwsh
@@ -107,18 +126,6 @@ jobs:
       - name: Test release packaging
         shell: pwsh
         run: scripts/test_package_release.ps1
-
-      - name: Test the release tag check
-        shell: pwsh
-        run: scripts/test_check_release_tag.ps1
-
-      - name: Test the release checksums
-        shell: pwsh
-        run: scripts/test_write_release_checksums.ps1
-
-      - name: Test the release notes
-        shell: pwsh
-        run: scripts/test_write_release_notes.ps1
 
       - name: Test Installer (silent install and uninstall)
         shell: pwsh
