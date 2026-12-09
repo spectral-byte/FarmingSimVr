@@ -3,11 +3,12 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
+. (Join-Path $PSScriptRoot "test_harness.ps1")
+Initialize-TestSuite -Filter $Filter
+
 $script = Join-Path $PSScriptRoot "write_release_notes.ps1"
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ("fs25vr-notes-test-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $scratch -Force | Out-Null
-
-$failures = New-Object System.Collections.Generic.List[string]
 
 $sumsText = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  FS25_VR_v1.1.0.zip`n" +
     "0000000000000000000000000000000000000000000000000000000000000001  FS25_VR_v1.1.0_Setup.exe`n" +
@@ -52,12 +53,7 @@ function New-Sums([string]$text = $sumsText) {
 
 function Invoke-Notes([string]$repo, [string]$tag, [string]$sums) {
     $out = Join-Path $scratch ([Guid]::NewGuid().ToString("N") + ".notes.md")
-    $stdout = "$out.stdout"
-    $stderr = "$out.stderr"
-    $shell = (Get-Process -Id $PID).Path
-    $process = Start-Process -FilePath $shell -PassThru -Wait -NoNewWindow `
-        -ArgumentList @("-NoProfile", "-NonInteractive", "-File", "`"$script`"", "-Tag", "`"$tag`"", "-ChecksumsFile", "`"$sums`"", "-OutFile", "`"$out`"", "-Repository", "`"$repo`"") `
-        -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    $result = Invoke-ScriptInProcess -ScriptPath $script -Parameters @{ Tag = $tag; ChecksumsFile = $sums; OutFile = $out; Repository = $repo }
     $body = $null
     if (Test-Path $out) {
         $bytes = [IO.File]::ReadAllBytes($out)
@@ -65,14 +61,14 @@ function Invoke-Notes([string]$repo, [string]$tag, [string]$sums) {
         $body = [Text.Encoding]::UTF8.GetString($bytes)
     }
     [pscustomobject]@{
-        ExitCode = $process.ExitCode
-        Message  = ((Get-Content $stdout -Raw) + (Get-Content $stderr -Raw))
+        ExitCode = $result.ExitCode
+        Output   = $result.Output
         Body     = $body
     }
 }
 
 function Assert-Passed($result) {
-    if ($result.ExitCode -ne 0) { throw "expected the script to pass, it exited $($result.ExitCode): $($result.Message)" }
+    if ($result.ExitCode -ne 0) { throw "expected the script to pass, it exited $($result.ExitCode): $($result.Output)" }
     if (-not $result.Body) { throw "no notes were written" }
 }
 
@@ -92,17 +88,6 @@ function Assert-Commits($result, [string[]]$included, [string[]]$excluded) {
         if ($hits.Count -ne 0) { throw "'$subject' must not be listed" }
     }
     if ($lines.Count -ne $included.Count) { throw "expected $($included.Count) commit lines, found $($lines.Count): $($lines -join ' | ')" }
-}
-
-function Test-Case([string]$name, [scriptblock]$body) {
-    if ($Filter -and $name -notlike $Filter) { return }
-    try {
-        & $body
-        Write-Host "PASS  $name"
-    } catch {
-        Write-Host "FAIL  $name -- $($_.Exception.Message)"
-        $failures.Add($name)
-    }
 }
 
 try {
@@ -255,8 +240,4 @@ try {
     Remove-Item $scratch -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-if ($failures.Count -gt 0) {
-    Write-Host "$($failures.Count) test(s) failed."
-    exit 1
-}
-Write-Host "All tests passed."
+Complete-TestSuite

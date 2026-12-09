@@ -245,7 +245,7 @@ This record holds the non-obvious decisions behind the build, CI and release scr
 
 - **the file**: Runs scripts\check_release_tag.ps1 against scratch modDesc files and inspects its exit code, its message and the outputs it hands to the release workflow (the file named by GITHUB_OUTPUT). Needs no build. Fails (non-zero exit) if any assertion fails. No Pester.
 
-  Extending: add a Test-Case at the bottom. Invoke-TagCheck runs the script in a child shell.
+  Extending: add a Test-Case at the bottom. Invoke-TagCheck runs the script via the shared in-process harness (`scripts/test_harness.ps1`).
 
 - **`Assert-Rejected`, `if ($result.Outputs.Count -ne 0) { throw "a failed check must write no output...`**: The workflow must not go on to build from anything a failed check left behind.
 
@@ -259,13 +259,13 @@ This record holds the non-obvious decisions behind the build, CI and release scr
 
 - **the file**: Runs scripts\write_release_notes.ps1 against scratch git repositories whose commits and tags are built in the test, and checks the commit list (exactly the commits since the right previous tag, for a pre-release, a final release, annotated tags, non-release tags, a first tag), the fenced checksum block against the SHA256SUMS.txt it was given, the checklist reminder and the failures that must write nothing. Needs no build, only git. Fails (non-zero exit) if any assertion fails. No Pester.
 
-  Extending: add a Test-Case at the bottom. New-History takes commit subjects and `tag <name>` / `atag <name>` steps in order; Invoke-Notes runs the script in a child shell.
+  Extending: add a Test-Case at the bottom. New-History takes commit subjects and `tag <name>` / `atag <name>` steps in order; Invoke-Notes runs the script via the shared in-process harness (`scripts/test_harness.ps1`).
 
 ### `scripts/test_package_release.ps1`
 
 - **the file**: Runs scripts\package_release.ps1 and scripts\deploy.ps1 against a scratch copy of the repo and inspects what they leave in the scratch build\release, or in a scratch game folder and Documents folder for deploy, so the real build\release, game and mods folder are never touched. Needs a built Injector and a configured build tree (build\version.dll, build\version.pdb, build\CMakeCache.txt); a run that has to succeed also needs Inno Setup, because packaging compiles the Installer. Fails (non-zero exit) if any assertion fails. No Pester.
 
-  Extending: add a Test-Case at the bottom. New-ScratchRepo builds the world, Invoke-Packaging runs the script in it (its second argument is the script's own arguments, for example -ReleaseVersion 1.2.0-pre.2), the Assert-\* helpers check what it left behind.
+  Extending: add a Test-ScratchCase at the bottom. New-ScratchRepo builds the world, Invoke-Packaging runs the script in it via the shared in-process harness (`scripts/test_harness.ps1`) (its second argument is a hashtable of named script parameters, for example `@{ ReleaseVersion = "1.2.0-pre.2" }`), the Assert-\* helpers check what it left behind.
 
 - **`New-ScratchRepo`**: A copy of everything package_release.ps1 and deploy.ps1 read from the repo, with the real build's outputs in its build\ folder. CMakeCache.txt still names the real dependency sources, which the licence notices come from. Of installer\ only the .iss files are copied: they are all the Inno Setup compiler reads (fs25_vr.iss and the game_detection.iss it includes), and nothing else in the folder belongs in a scratch world.
 - **`Remove-CompanionIcon`**: Makes tar fail without changing tar or the script: icon_vr.png is named on tar's command line, and tar exits non-zero when a listed file is missing. The cases that use it rely on that behaviour of tar.exe.

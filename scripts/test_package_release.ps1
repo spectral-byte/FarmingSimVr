@@ -4,6 +4,9 @@ param(
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
+. (Join-Path $PSScriptRoot "test_harness.ps1")
+Initialize-TestSuite -Filter $Filter
+
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $buildDir = Join-Path $repoRoot "build"
 foreach ($file in "version.dll", "version.pdb", "CMakeCache.txt") {
@@ -11,8 +14,6 @@ foreach ($file in "version.dll", "version.pdb", "CMakeCache.txt") {
         Write-Error "build\$file not found. Build the Injector first (cmake --preset local; cmake --build build --target injector)."
     }
 }
-
-$failures = New-Object System.Collections.Generic.List[string]
 
 function New-ScratchRepo {
     $root = Join-Path ([IO.Path]::GetTempPath()) ("fs25vr-package-test-" + [Guid]::NewGuid().ToString("N"))
@@ -33,20 +34,11 @@ function Remove-ScratchRepo([string]$root) {
     if ($root -and (Test-Path $root)) { Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
-function Invoke-ScratchScript([string]$root, [string]$script, [string[]]$arguments = @()) {
-    $out = Join-Path $root "$script.out.txt"
-    $err = Join-Path $root "$script.err.txt"
-    $shell = (Get-Process -Id $PID).Path
-    $process = Start-Process -FilePath $shell -PassThru -Wait -NoNewWindow `
-        -ArgumentList (@("-NoProfile", "-NonInteractive", "-File", "`"$root\scripts\$script.ps1`"") + $arguments) `
-        -RedirectStandardOutput $out -RedirectStandardError $err
-    [pscustomobject]@{
-        ExitCode = $process.ExitCode
-        Output   = ((Get-Content $out -Raw) + (Get-Content $err -Raw))
-    }
+function Invoke-ScratchScript([string]$root, [string]$script, [hashtable]$parameters = @{}) {
+    Invoke-ScriptInProcess -ScriptPath (Join-Path $root "scripts\$script.ps1") -Parameters $parameters
 }
 
-function Invoke-Packaging([string]$root, [string[]]$arguments = @()) { Invoke-ScratchScript $root "package_release" $arguments }
+function Invoke-Packaging([string]$root, [hashtable]$parameters = @{}) { Invoke-ScratchScript $root "package_release" $parameters }
 
 function Invoke-SymbolsCheck([string]$root) { Invoke-ScratchScript $root "check_release_symbols" }
 
@@ -101,21 +93,18 @@ function Get-BundledReadme([string]$root) {
 function Get-PublishedVersion([string]$root) { (Get-ReleaseVersion $root) -replace '\.0$', '' }
 function Assert-Exists([string]$path, [string]$what) { Assert-True (Test-Path $path) "$what should exist: $path" }
 
-function Test-Case([string]$name, [scriptblock]$body) {
-    if ($Filter -and $name -notlike $Filter) { return }
-    $root = New-ScratchRepo
-    try {
-        & $body $root
-        Write-Host "[PASS] $name"
-    } catch {
-        Write-Host "[FAIL] $name -- $($_.Exception.Message)"
-        $failures.Add($name)
-    } finally {
-        Remove-ScratchRepo $root
+function Test-ScratchCase([string]$name, [scriptblock]$body) {
+    Test-Case $name {
+        $root = New-ScratchRepo
+        try {
+            & $body $root
+        } finally {
+            Remove-ScratchRepo $root
+        }
     }
 }
 
-Test-Case "Packaging produces a symbols zip next to the zip bundle and the Setup exe, holding the linker's PDB" {
+Test-ScratchCase "Packaging produces a symbols zip next to the zip bundle and the Setup exe, holding the linker's PDB" {
     param($root)
     $result = Invoke-Packaging $root
     Assert-True ($result.ExitCode -eq 0) "Packaging exited with $($result.ExitCode):`n$($result.Output)"
@@ -137,7 +126,7 @@ Test-Case "Packaging produces a symbols zip next to the zip bundle and the Setup
     Assert-True ($stagingFolders.Count -eq 1) "build\release should hold exactly one FS25_VR_v* folder, it holds $($stagingFolders.Count)."
 }
 
-Test-Case "Packaging without the Injector's PDB fails, says what is missing and why, and produces no release files" {
+Test-ScratchCase "Packaging without the Injector's PDB fails, says what is missing and why, and produces no release files" {
     param($root)
     Remove-Item (Join-Path $root "build\version.pdb")
     $result = Invoke-Packaging $root
@@ -150,7 +139,7 @@ Test-Case "Packaging without the Injector's PDB fails, says what is missing and 
     Assert-True ($produced.Count -eq 0) "Nothing should be packaged, but found: $($produced.Name -join ', ')"
 }
 
-Test-Case "The symbols check accepts a packaged release and rejects one whose symbols zip is missing, has no PDB or holds another PDB" {
+Test-ScratchCase "The symbols check accepts a packaged release and rejects one whose symbols zip is missing, has no PDB or holds another PDB" {
     param($root)
     $packaging = Invoke-Packaging $root
     Assert-True ($packaging.ExitCode -eq 0) "Packaging exited with $($packaging.ExitCode):`n$($packaging.Output)"
@@ -184,7 +173,7 @@ function Set-DllPdbIdentity([string]$dllPath, [ValidateSet("GUID", "age")][strin
 function Get-OneLine([string]$text) { $text -replace '\s+', ' ' }
 
 foreach ($change in "GUID", "age") {
-    Test-Case "Packaging refuses an Injector whose PDB has another $change, says so, and produces no release files" {
+    Test-ScratchCase "Packaging refuses an Injector whose PDB has another $change, says so, and produces no release files" {
         param($root)
         Set-DllPdbIdentity (Join-Path $root "build\version.dll") $change
         $result = Invoke-Packaging $root
@@ -196,7 +185,7 @@ foreach ($change in "GUID", "age") {
     }
 }
 
-Test-Case "Packaging refuses a version.pdb that is not a PDB the linker writes, and says so" {
+Test-ScratchCase "Packaging refuses a version.pdb that is not a PDB the linker writes, and says so" {
     param($root)
     [IO.File]::WriteAllBytes((Join-Path $root "build\version.pdb"), [Text.Encoding]::ASCII.GetBytes("this is not a PDB, only text of the same name"))
     $result = Invoke-Packaging $root
@@ -205,7 +194,7 @@ Test-Case "Packaging refuses a version.pdb that is not a PDB the linker writes, 
 }
 
 foreach ($change in "GUID", "age") {
-    Test-Case "The symbols check rejects a release whose Injector was linked with a PDB of another $change than the symbols zip holds" {
+    Test-ScratchCase "The symbols check rejects a release whose Injector was linked with a PDB of another $change than the symbols zip holds" {
         param($root)
         $packaging = Invoke-Packaging $root
         Assert-True ($packaging.ExitCode -eq 0) "Packaging exited with $($packaging.ExitCode):`n$($packaging.Output)"
@@ -218,7 +207,7 @@ foreach ($change in "GUID", "age") {
     }
 }
 
-Test-Case "The bundled README.txt names the Setup exe by its published 3-part version" {
+Test-ScratchCase "The bundled README.txt names the Setup exe by its published 3-part version" {
     param($root)
     Assert-True ((Get-ReleaseVersion $root) -match '^\d+\.\d+\.\d+\.0$') "The test expects a modDesc version of four numbers ending in .0."
     $readme = Get-BundledReadme $root
@@ -232,10 +221,10 @@ function Get-ReleaseAssetNames([string]$root) {
     @(Get-ChildItem (Join-Path $root "build\release") -File -Filter "FS25_VR_v*" -ErrorAction SilentlyContinue | ForEach-Object { $_.Name } | Sort-Object)
 }
 
-Test-Case "A pre-release name gives suffixed asset names and a README.txt naming the suffixed Setup exe" {
+Test-ScratchCase "A pre-release name gives suffixed asset names and a README.txt naming the suffixed Setup exe" {
     param($root)
     $name = "$(Get-PublishedVersion $root)-pre.2"
-    $result = Invoke-Packaging $root @("-ReleaseVersion", $name)
+    $result = Invoke-Packaging $root @{ ReleaseVersion = $name }
     Assert-True ($result.ExitCode -eq 0) "Packaging exited with $($result.ExitCode):`n$($result.Output)"
 
     $expected = @("FS25_VR_v$name.zip", "FS25_VR_v${name}_Setup.exe", "FS25_VR_v${name}_Symbols.zip") | Sort-Object
@@ -251,10 +240,10 @@ Test-Case "A pre-release name gives suffixed asset names and a README.txt naming
     Assert-True ($check.ExitCode -eq 0) "The symbols check rejected a pre-release packaging:`n$($check.Output)"
 }
 
-Test-Case "A final release name still gives three-part asset names" {
+Test-ScratchCase "A final release name still gives three-part asset names" {
     param($root)
     $published = Get-PublishedVersion $root
-    $result = Invoke-Packaging $root @("-ReleaseVersion", $published)
+    $result = Invoke-Packaging $root @{ ReleaseVersion = $published }
     Assert-True ($result.ExitCode -eq 0) "Packaging exited with $($result.ExitCode):`n$($result.Output)"
 
     $expected = @("FS25_VR_v$published.zip", "FS25_VR_v${published}_Setup.exe", "FS25_VR_v${published}_Symbols.zip") | Sort-Object
@@ -265,18 +254,18 @@ Test-Case "A final release name still gives three-part asset names" {
     Assert-True ($readme.Contains("FS25_VR_v${published}_Setup.exe")) "README.txt should name FS25_VR_v${published}_Setup.exe."
 }
 
-Test-Case "A release name for another version than modDesc's is refused, says so, and produces no release files" {
+Test-ScratchCase "A release name for another version than modDesc's is refused, says so, and produces no release files" {
     param($root)
-    $result = Invoke-Packaging $root @("-ReleaseVersion", "9.9.9-pre.1")
+    $result = Invoke-Packaging $root @{ ReleaseVersion = "9.9.9-pre.1" }
     Assert-True ($result.ExitCode -ne 0) "Packaging succeeded with a release name for another version:`n$($result.Output)"
     Assert-True ($result.Output -match "9\.9\.9-pre\.1") "The message should name the release version:`n$($result.Output)"
     Assert-True ($result.Output -match [regex]::Escape((Get-PublishedVersion $root))) "The message should name modDesc's version:`n$($result.Output)"
     Assert-True ((Get-ReleaseAssetNames $root).Count -eq 0) "Nothing should be packaged."
 }
 
-Test-Case "A release name that is not a version is refused" {
+Test-ScratchCase "A release name that is not a version is refused" {
     param($root)
-    $result = Invoke-Packaging $root @("-ReleaseVersion", "v1.2.0")
+    $result = Invoke-Packaging $root @{ ReleaseVersion = "v1.2.0" }
     Assert-True ($result.ExitCode -ne 0) "Packaging succeeded with the release name v1.2.0:`n$($result.Output)"
     Assert-True ((Get-ReleaseAssetNames $root).Count -eq 0) "Nothing should be packaged."
 }
@@ -295,7 +284,7 @@ function Get-KeyLabel([string]$keys) {
 
 $gamepadButtonLabels = @{ "BUTTON_5" = "LB"; "BUTTON_6" = "RB"; "BUTTON_9" = "Back"; "BUTTON_10" = "Start"; "BUTTON_11" = "L3" }
 
-Test-Case "The bundled README.txt lists every modDesc.xml binding by its action name, keys and gamepad button" {
+Test-ScratchCase "The bundled README.txt lists every modDesc.xml binding by its action name, keys and gamepad button" {
     param($root)
     $readme = Get-BundledReadme $root
     [xml]$modDesc = Get-Content (Join-Path $root "mods\FS25_VRCompanion\modDesc.xml") -Raw
@@ -326,7 +315,7 @@ Test-Case "The bundled README.txt lists every modDesc.xml binding by its action 
     Assert-True ($readme -notmatch '\bR3\b') "README.txt should not mention R3: no VR action is bound to it."
 }
 
-Test-Case "The bundled README.txt warns against the in-engine TAA like README.md and promises no TAA fix" {
+Test-ScratchCase "The bundled README.txt warns against the in-engine TAA like README.md and promises no TAA fix" {
     param($root)
     $readme = Get-OneLine (Get-BundledReadme $root)
     Assert-True ($readme -match "DLSS/DLAA") "README.txt should recommend DLSS/DLAA."
@@ -356,7 +345,7 @@ function Get-RegisteredConsoleCommands([string]$root) {
     }
 }
 
-Test-Case "The bundled README.txt documents every console command the Companion Mod registers except the diagnostic and session-only ones, and nothing else" {
+Test-ScratchCase "The bundled README.txt documents every console command the Companion Mod registers except the diagnostic and session-only ones, and nothing else" {
     param($root)
     $readme = Get-BundledReadme $root
     $registered = @(Get-RegisteredConsoleCommands $root)
@@ -373,7 +362,7 @@ Test-Case "The bundled README.txt documents every console command the Companion 
     }
 }
 
-Test-Case "The bundled README.txt explains the older-version warning for 1.2.0-pre.1 and earlier releases" {
+Test-ScratchCase "The bundled README.txt explains the older-version warning for 1.2.0-pre.1 and earlier releases" {
     param($root)
     $readme = Get-OneLine (Get-BundledReadme $root)
     Assert-True ($readme -notmatch "1\.2 or earlier") "README.txt should not say the Injector of FS25 VR 1.2 or earlier is an older version: 1.2.0 reports its release."
@@ -381,7 +370,7 @@ Test-Case "The bundled README.txt explains the older-version warning for 1.2.0-p
 }
 
 function Invoke-Deploy([string]$root, [string]$gameDir, [string]$documentsDir) {
-    Invoke-ScratchScript $root "deploy" @("-GameDir", "`"$gameDir`"", "-DocumentsDir", "`"$documentsDir`"")
+    Invoke-ScratchScript $root "deploy" @{ GameDir = $gameDir; DocumentsDir = $documentsDir }
 }
 
 function New-DeployTarget([string]$root) {
@@ -406,7 +395,7 @@ function Remove-CompanionIcon([string]$root) {
     Remove-Item (Join-Path $root "mods\FS25_VRCompanion\icon_vr.png")
 }
 
-Test-Case "Packaging fails when tar cannot archive the Companion Mod and leaves no release zip" {
+Test-ScratchCase "Packaging fails when tar cannot archive the Companion Mod and leaves no release zip" {
     param($root)
     Remove-CompanionIcon $root
     $result = Invoke-Packaging $root
@@ -418,7 +407,7 @@ Test-Case "Packaging fails when tar cannot archive the Companion Mod and leaves 
     Assert-True ($partial.Count -eq 0) "No partial zip should be left behind, but found: $($partial.FullName -join ', ')"
 }
 
-Test-Case "Deploy installs the Injector and the Companion Mod into the default mods folder" {
+Test-ScratchCase "Deploy installs the Injector and the Companion Mod into the default mods folder" {
     param($root)
     $target = New-DeployTarget $root
     $result = Invoke-Deploy $root $target.GameDir $target.DocumentsDir
@@ -427,7 +416,7 @@ Test-Case "Deploy installs the Injector and the Companion Mod into the default m
     Assert-Exists "$($target.DefaultMods)\FS25_VRCompanion.zip" "The deployed Companion Mod"
 }
 
-Test-Case "Deploy honors an active modsDirectoryOverride and leaves the default mods folder alone" {
+Test-ScratchCase "Deploy honors an active modsDirectoryOverride and leaves the default mods folder alone" {
     param($root)
     $target = New-DeployTarget $root
     $override = Join-Path $root "target\elsewhere\mods"
@@ -438,7 +427,7 @@ Test-Case "Deploy honors an active modsDirectoryOverride and leaves the default 
     Assert-True (-not (Test-Path "$($target.DefaultMods)\FS25_VRCompanion.zip")) "The default mods folder should not get the Companion Mod while the override is active."
 }
 
-Test-Case "Deploy ignores an inactive modsDirectoryOverride" {
+Test-ScratchCase "Deploy ignores an inactive modsDirectoryOverride" {
     param($root)
     $target = New-DeployTarget $root
     $override = Join-Path $root "target\elsewhere\mods"
@@ -449,7 +438,7 @@ Test-Case "Deploy ignores an inactive modsDirectoryOverride" {
     Assert-True (-not (Test-Path "$override\FS25_VRCompanion.zip")) "The inactive override folder should not get the Companion Mod."
 }
 
-Test-Case "Deploy without a game folder says which folder is missing and deploys nothing" {
+Test-ScratchCase "Deploy without a game folder says which folder is missing and deploys nothing" {
     param($root)
     $target = New-DeployTarget $root
     $missing = Join-Path $root "target\no-such-game"
@@ -459,7 +448,7 @@ Test-Case "Deploy without a game folder says which folder is missing and deploys
     Assert-True (-not (Test-Path "$($target.DefaultMods)\FS25_VRCompanion.zip")) "Nothing should be deployed."
 }
 
-Test-Case "Deploy without the game's x64 folder says so and deploys nothing" {
+Test-ScratchCase "Deploy without the game's x64 folder says so and deploys nothing" {
     param($root)
     $target = New-DeployTarget $root
     Remove-Item "$($target.GameDir)\x64"
@@ -469,7 +458,7 @@ Test-Case "Deploy without the game's x64 folder says so and deploys nothing" {
     Assert-True (-not (Test-Path "$($target.DefaultMods)\FS25_VRCompanion.zip")) "Nothing should be deployed."
 }
 
-Test-Case "Deploy without the FS25 user folder says so and deploys nothing" {
+Test-ScratchCase "Deploy without the FS25 user folder says so and deploys nothing" {
     param($root)
     $target = New-DeployTarget $root
     Remove-Item "$($target.DocumentsDir)\My Games" -Recurse
@@ -479,7 +468,7 @@ Test-Case "Deploy without the FS25 user folder says so and deploys nothing" {
     Assert-True (-not (Test-Path "$($target.GameDir)\x64\version.dll")) "Nothing should be deployed."
 }
 
-Test-Case "Deploy fails when tar cannot archive the Companion Mod" {
+Test-ScratchCase "Deploy fails when tar cannot archive the Companion Mod" {
     param($root)
     $target = New-DeployTarget $root
     Remove-CompanionIcon $root
@@ -490,7 +479,7 @@ Test-Case "Deploy fails when tar cannot archive the Companion Mod" {
     Assert-True (-not (Test-Path "$($target.DefaultMods)\FS25_VRCompanion.zip")) "No partial Companion Mod zip should be left in the mods folder."
 }
 
-Test-Case "Deploy reads a UTF-8 gameSettings.xml without a byte order mark the way the game does" {
+Test-ScratchCase "Deploy reads a UTF-8 gameSettings.xml without a byte order mark the way the game does" {
     param($root)
     $target = New-DeployTarget $root
     $folder = "elsewhere " + [char]0xF6 + [char]0xDF + [char]0x20AC
@@ -502,7 +491,4 @@ Test-Case "Deploy reads a UTF-8 gameSettings.xml without a byte order mark the w
     Assert-True (-not (Test-Path "$($target.DefaultMods)\FS25_VRCompanion.zip")) "The default mods folder should not get the Companion Mod while the override is active."
 }
 
-if ($failures.Count -gt 0) {
-    Write-Error "$($failures.Count) release packaging test(s) failed: $($failures -join '; ')"
-}
-Write-Host "All release packaging tests passed."
+Complete-TestSuite -Label "release packaging test(s)"
