@@ -41,7 +41,7 @@
 2 src/openxr/openxr_manager.h
 8 src/openxr/openxr_types.h
 1 src/proxy/desktop_cursor_port.h
-3 src/proxy/dxgi_proxy.h
+1 src/proxy/dxgi_proxy.h
 2 src/proxy/mirror_window_controller.h
 28 src/proxy/present_plan.h
 1 src/proxy/system_dxgi.h

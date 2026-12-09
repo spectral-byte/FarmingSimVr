@@ -151,8 +151,6 @@ private:
     PresentFacts GatherPresentFacts(IDXGISwapChain* swapChain, Microsoft::WRL::ComPtr<ID3D12Resource>& backBufferHolder,
                                     ID3D12Resource*& pBackBuffer);
     bool CarryOutPresentPlan(IDXGISwapChain* swapChain, ID3D12Resource* backBuffer, PresentFacts facts, PresentPlan plan);
-    // `vrEyeSnapshot`: after an eye copy, writes the back buffer just copied to that eye to fs25_vr_eye<N>.bmp next to the
-    // log when VRBridge has a request for that eye. Blocks until the GPU has read it back.
     void SnapshotEyeIfRequested(uint32_t eyeIndex, ID3D12Resource* backBuffer);
     bool IsDesktopMirrorOffNow() const;
     bool m_desktopMirrorWasShowing = false;

@@ -517,9 +517,11 @@ function VRCompanion:consoleCommandEyeSnapshot()
     if bridge == nil or type(bridge.snapshotEyes) ~= "function" then
         return "Eye snapshot unavailable: this Injector cannot write eye snapshots"
     end
-    bridge.snapshotEyes()
+    local stamp = bridge.snapshotEyes()
     print("[FS25_VR] Eye snapshot requested")
-    return "Eye snapshot requested: fs25_vr_eye0.bmp (left) and fs25_vr_eye1.bmp (right) are written next to fs25_vr.log"
+    local suffix = type(stamp) == "string" and ("_" .. stamp) or ""
+    return string.format("Eye snapshot requested: fs25_vr_eye0%s.bmp (left) and fs25_vr_eye1%s.bmp (right) are written next to fs25_vr.log",
+        suffix, suffix)
 end
 
 function VRCompanion:getConvergenceDisparity()

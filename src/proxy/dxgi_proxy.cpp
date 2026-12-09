@@ -847,7 +847,7 @@ bool DxgiProxy::CarryOutPresentPlan(IDXGISwapChain* swapChain, ID3D12Resource* b
 
 void DxgiProxy::SnapshotEyeIfRequested(uint32_t eyeIndex, ID3D12Resource* backBuffer) {
     if (!m_vrBridge || !m_vrBridge->ConsumeEyeSnapshotRequest(eyeIndex)) return;
-    const std::string name = "fs25_vr_eye" + std::to_string(eyeIndex) + ".bmp";
+    const std::string name = m_vrBridge->GetEyeSnapshotFileName(eyeIndex);
     const std::filesystem::path file = Logger::DefaultLogPath().parent_path() / name;
     std::ostringstream ss;
     ss << "[DxgiProxy] Eye snapshot: eye " << eyeIndex << " ("

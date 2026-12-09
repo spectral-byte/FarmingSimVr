@@ -989,6 +989,36 @@ TEST_F(VrBridgeTest, AnEyeSnapshotRequestFromLuauIsConsumedOnceForEachEye) {
     EXPECT_FALSE(bridge.ConsumeEyeSnapshotRequest(0));
 }
 
+TEST_F(VrBridgeTest, EachEyeSnapshotRequestNamesItsFilesAfterTheTimeItWasMade) {
+    EXPECT_EQ(fs25vr::VRBridge::EyeSnapshotFileName(0, 20261209111701ull), "fs25_vr_eye0_20261209-111701.bmp");
+    EXPECT_EQ(fs25vr::VRBridge::EyeSnapshotFileName(1, 20260102030405ull), "fs25_vr_eye1_20260102-030405.bmp");
+
+    fs25vr::VRBridge bridge(nullptr, nullptr);
+    bridge.RequestEyeSnapshot(20261209111701ull);
+    EXPECT_EQ(bridge.GetEyeSnapshotFileName(0), "fs25_vr_eye0_20261209-111701.bmp");
+    EXPECT_EQ(bridge.GetEyeSnapshotFileName(1), "fs25_vr_eye1_20261209-111701.bmp");
+    bridge.RequestEyeSnapshot(20261209111705ull);
+    EXPECT_EQ(bridge.GetEyeSnapshotFileName(1), "fs25_vr_eye1_20261209-111705.bmp")
+        << "a later request gets its own files, so it does not overwrite the earlier pair";
+}
+
+TEST_F(VrBridgeTest, SnapshotEyesFromLuauReturnsTheStampItsFilesAreNamedAfter) {
+    fs25vr::VRBridge bridge(nullptr, nullptr);
+    ASSERT_TRUE(bridge.Inject(L));
+
+    ASSERT_EQ(RunLuauString(L, R"luau(
+        local stamp = VRBridge.snapshotEyes()
+        assert(type(stamp) == "string", "a stamp string")
+        assert(string.match(stamp, "^%d%d%d%d%d%d%d%d%-%d%d%d%d%d%d$") ~= nil, stamp)
+        _G.snapshotStamp = stamp
+    )luau"), 0);
+    lua_getglobal(L, "snapshotStamp");
+    const std::string stamp = lua_tostring(L, -1);
+    lua_pop(L, 1);
+    EXPECT_EQ(bridge.GetEyeSnapshotFileName(0), "fs25_vr_eye0_" + stamp + ".bmp");
+    EXPECT_EQ(bridge.GetEyeSnapshotFileName(1), "fs25_vr_eye1_" + stamp + ".bmp");
+}
+
 TEST_F(VrBridgeTest, MouseConfinementFlagDefaultsToOnIsSetFromLuauAndResetsOnMapUnload) {
     fs25vr::VRBridge bridge(nullptr, nullptr);
     ASSERT_TRUE(bridge.Inject(L));

@@ -393,7 +393,7 @@ Test-Case "Uninstall removes the diagnostic eye bitmaps and keeps other pictures
     New-FakeGame $world
     New-FakeDocuments $world
     Assert-InstallSucceeds $world
-    $eyes = @("fs25_vr_eye0.bmp", "fs25_vr_eye1.bmp") | ForEach-Object { Join-Path $world.Game "x64\$_" }
+    $eyes = @("fs25_vr_eye0.bmp", "fs25_vr_eye1.bmp", "fs25_vr_eye0_20261209-111701.bmp", "fs25_vr_eye1_20261209-111701.bmp") | ForEach-Object { Join-Path $world.Game "x64\$_" }
     foreach ($eye in $eyes) { [IO.File]::WriteAllBytes($eye, [byte[]](0x42, 0x4D, 1, 2, 3, 4)) }
     $other = Join-Path $world.Game "x64\screenshot.bmp"
     [IO.File]::WriteAllBytes($other, [byte[]](0x42, 0x4D, 1, 2))
