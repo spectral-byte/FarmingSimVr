@@ -127,6 +127,33 @@ bool CorrectMotionVector(uint32_t x, uint32_t y, float depth, float mvX, float m
                          const RelativeTransform& toSameEye, float& outX, float& outY,
                          float objectMotionFactor = 1.0f, bool gateNonStatic = false);
 
+struct RenderRegion {
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t mvBaseX = 0;
+    uint32_t mvBaseY = 0;
+    uint32_t depthBaseX = 0;
+    uint32_t depthBaseY = 0;
+};
+
+bool operator==(const RenderRegion& a, const RenderRegion& b);
+
+RenderRegion ResolveRenderRegion(const RenderRegion& requested, uint32_t mvWidth, uint32_t mvHeight,
+                                 uint32_t depthWidth, uint32_t depthHeight);
+float RegionAspect(const RenderRegion& region);
+uint32_t DispatchGroupCount(uint32_t extent);
+
+void CorrectMotionVectorRegion(const RenderRegion& region, const float* depth, uint32_t depthWidth, const float* mv,
+                               uint32_t mvWidth, float* out, float scaleX, float scaleY, const Projection& current,
+                               const Projection& previousFrame, const Projection& sameEye,
+                               const RelativeTransform& toPreviousFrame, const RelativeTransform& toSameEye,
+                               float objectMotionFactor = 1.0f, bool gateNonStatic = false);
+
+SampleResult EvaluateRegionSample(const RenderRegion& region, uint32_t gridX, uint32_t gridY, uint32_t grid,
+                                  const float* depth, uint32_t depthWidth, const float* mv, uint32_t mvWidth,
+                                  float scaleX, float scaleY, const Projection& current, const Projection& previous,
+                                  const RelativeTransform& toPrevious);
+
 // Frames between two evaluations of one eye's upscaler context under Alternate Frame Rendering.
 constexpr float kAfrEyeStride = 2.0f;
 

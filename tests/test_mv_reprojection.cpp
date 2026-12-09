@@ -5,6 +5,7 @@
 #include <d3d12.h>
 #include <dxgi1_4.h>
 #include <wrl/client.h>
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -1172,6 +1173,233 @@ TEST(RobustNearTest, TheMvProjectionLineNamesTheStaticGateOnlyWhenItIsOn) {
 
 namespace {
 
+constexpr float kSentinelDepth = 0.123f;
+constexpr float kSentinelMv = 7777.0f;
+constexpr float kDepthZ2 = 0.45f;
+constexpr float kDepthZ4 = 0.175f;
+
+struct RegionScene {
+    uint32_t texW = 200;
+    uint32_t texH = 100;
+    RenderRegion region;
+    std::vector<float> depth;
+    std::vector<float> mv;
+    std::vector<float> out;
+
+    RegionScene(const RenderRegion& r, uint32_t splitX, float leftDepth, float leftMv, float rightDepth, float rightMv)
+        : region(r),
+          depth(static_cast<size_t>(texW) * texH, kSentinelDepth),
+          mv(static_cast<size_t>(texW) * texH * 2, kSentinelMv),
+          out(static_cast<size_t>(texW) * texH * 2, kSentinelMv) {
+        for (uint32_t y = 0; y < r.height; ++y) {
+            for (uint32_t x = 0; x < r.width; ++x) {
+                const bool left = x < splitX;
+                depth[static_cast<size_t>(y + r.depthBaseY) * texW + x + r.depthBaseX] = left ? leftDepth : rightDepth;
+                const size_t m = (static_cast<size_t>(y + r.mvBaseY) * texW + x + r.mvBaseX) * 2;
+                mv[m] = left ? leftMv : rightMv;
+                mv[m + 1] = 0.0f;
+            }
+        }
+    }
+
+    void Correct(float objectMotionFactor = 1.0f, bool gate = false) {
+        Projection wrongAspect = TestProjection();
+        wrongAspect.aspect = 1.0f;
+        CorrectMotionVectorRegion(region, depth.data(), texW, mv.data(), texW, out.data(), 1.0f, 1.0f, wrongAspect,
+                                  wrongAspect, wrongAspect, Aside(1.0), Aside(0.0), objectMotionFactor, gate);
+    }
+
+    float OutX(uint32_t x, uint32_t y) const {
+        return out[(static_cast<size_t>(y + region.mvBaseY) * texW + x + region.mvBaseX) * 2];
+    }
+    float OutY(uint32_t x, uint32_t y) const {
+        return out[(static_cast<size_t>(y + region.mvBaseY) * texW + x + region.mvBaseX) * 2 + 1];
+    }
+
+    void ExpectOutsideUntouched() const {
+        for (uint32_t y = 0; y < texH; ++y) {
+            for (uint32_t x = 0; x < texW; ++x) {
+                const bool inside = x >= region.mvBaseX && x < region.mvBaseX + region.width && y >= region.mvBaseY &&
+                                    y < region.mvBaseY + region.height;
+                if (inside) continue;
+                const size_t i = (static_cast<size_t>(y) * texW + x) * 2;
+                ASSERT_EQ(out[i], kSentinelMv) << x << "," << y;
+                ASSERT_EQ(out[i + 1], kSentinelMv) << x << "," << y;
+            }
+        }
+    }
+
+    void ExpectRegionCorrectedToZero() const {
+        for (uint32_t y = 0; y < region.height; ++y) {
+            for (uint32_t x = 0; x < region.width; ++x) {
+                ASSERT_NEAR(OutX(x, y), 0.0f, 2e-3f) << x << "," << y;
+                ASSERT_NEAR(OutY(x, y), 0.0f, 2e-3f) << x << "," << y;
+            }
+        }
+    }
+};
+
+RenderRegion MakeRegion(uint32_t w, uint32_t h, uint32_t mvX, uint32_t mvY, uint32_t depthX, uint32_t depthY) {
+    RenderRegion r;
+    r.width = w;
+    r.height = h;
+    r.mvBaseX = mvX;
+    r.mvBaseY = mvY;
+    r.depthBaseX = depthX;
+    r.depthBaseY = depthY;
+    return r;
+}
+
+}
+
+TEST(MvRenderSubrectTest, ACroppedSubrectCorrectsAtTheSubrectsScaleAndLeavesTheRestAlone) {
+    RegionScene scene(MakeRegion(100, 50, 0, 0, 0, 0), 100, kDepthZ2, -12.5f, kDepthZ2, -12.5f);
+    scene.Correct();
+    scene.ExpectRegionCorrectedToZero();
+    scene.ExpectOutsideUntouched();
+}
+
+TEST(MvRenderSubrectTest, AnOffsetSubrectReadsAndWritesAtItsBase) {
+    RegionScene scene(MakeRegion(100, 50, 60, 30, 60, 30), 100, kDepthZ2, -12.5f, kDepthZ2, -12.5f);
+    scene.Correct();
+    scene.ExpectRegionCorrectedToZero();
+    scene.ExpectOutsideUntouched();
+}
+
+TEST(MvRenderSubrectTest, DepthAndMotionVectorBasesAreAppliedIndependently) {
+    RegionScene scene(MakeRegion(100, 50, 10, 20, 50, 5), 50, kDepthZ2, -12.5f, kDepthZ4, -6.25f);
+    scene.Correct();
+    scene.ExpectRegionCorrectedToZero();
+    scene.ExpectOutsideUntouched();
+}
+
+TEST(MvRenderSubrectTest, TheStaticGateKeepsAMovingObjectsVectorAtSubrectPixels) {
+    RegionScene scene(MakeRegion(100, 50, 10, 20, 50, 5), 50, kDepthZ2, -12.5f, kDepthZ2, -4.5f);
+    scene.Correct(1.0f, true);
+    EXPECT_NEAR(scene.OutX(10, 10), 0.0f, 2e-3f);
+    EXPECT_FLOAT_EQ(scene.OutX(80, 10), -4.5f);
+}
+
+TEST(MvRenderSubrectTest, ObjectMotionBelowTheGateSurvivesTheCorrectionAtSubrectPixels) {
+    RegionScene scene(MakeRegion(100, 50, 10, 20, 50, 5), 50, kDepthZ2, -12.5f, kDepthZ2, -11.5f);
+    scene.Correct(1.0f, true);
+    EXPECT_NEAR(scene.OutX(10, 10), 0.0f, 2e-3f);
+    EXPECT_NEAR(scene.OutX(80, 10), 1.0f, 2e-3f);
+}
+
+TEST(MvRenderSubrectTest, AFullTextureSubrectMatchesThePerPixelCorrection) {
+    RegionScene scene(MakeRegion(200, 100, 0, 0, 0, 0), 100, kDepthZ2, -25.0f, kDepthZ4, -12.5f);
+    scene.Correct();
+    const uint32_t xs[] = {0, 7, 99, 100, 150, 199};
+    const uint32_t ys[] = {0, 25, 99};
+    for (uint32_t y : ys) {
+        for (uint32_t x : xs) {
+            const bool left = x < 100;
+            float ex = 0.0f, ey = 0.0f;
+            ASSERT_TRUE(CorrectMotionVector(x, y, left ? kDepthZ2 : kDepthZ4, left ? -25.0f : -12.5f, 0.0f, 1.0f, 1.0f,
+                                            200, 100, TestProjection(), TestProjection(), TestProjection(), Aside(1.0),
+                                            Aside(0.0), ex, ey));
+            EXPECT_FLOAT_EQ(scene.OutX(x, y), ex) << x << "," << y;
+            EXPECT_FLOAT_EQ(scene.OutY(x, y), ey) << x << "," << y;
+        }
+    }
+}
+
+TEST(MvRenderSubrectTest, TheSelfCheckGridSpansTheSubrectAndReadsAtBothBases) {
+    RegionScene scene(MakeRegion(100, 50, 10, 20, 50, 5), 50, kDepthZ2, -12.5f, kDepthZ4, -6.25f);
+    Projection wrongAspect = TestProjection();
+    wrongAspect.aspect = 1.0f;
+    const uint32_t expectedX[] = {12, 37, 62, 87};
+    const uint32_t expectedY[] = {6, 18, 31, 43};
+    for (uint32_t gy = 0; gy < 4; ++gy) {
+        for (uint32_t gx = 0; gx < 4; ++gx) {
+            const SampleResult s = EvaluateRegionSample(scene.region, gx, gy, 4, scene.depth.data(), scene.texW,
+                                                        scene.mv.data(), scene.texW, 1.0f, 1.0f, wrongAspect,
+                                                        wrongAspect, Aside(1.0));
+            ASSERT_EQ(s.status, static_cast<uint32_t>(SampleStatus::Valid)) << gx << "," << gy;
+            const bool left = expectedX[gx] < 50;
+            EXPECT_NEAR(s.viewDepth, left ? 2.0f : 4.0f, 1e-3f) << gx << "," << gy;
+            EXPECT_FLOAT_EQ(s.rawX, left ? -12.5f : -6.25f);
+            EXPECT_NEAR(s.predictedX, left ? -12.5f : -6.25f, 1e-3f);
+            EXPECT_NEAR(s.errToPrevious, 0.0f, 1e-3f);
+            const SampleResult direct = EvaluateSample(expectedX[gx], expectedY[gy], left ? kDepthZ2 : kDepthZ4,
+                                                       left ? -12.5f : -6.25f, 0.0f, 1.0f, 1.0f, 100, 50,
+                                                       TestProjection(), TestProjection(), Aside(1.0));
+            EXPECT_FLOAT_EQ(s.predictedY, direct.predictedY);
+            EXPECT_FLOAT_EQ(s.rotationX, direct.rotationX);
+        }
+    }
+}
+
+TEST(MvRenderSubrectTest, TheSelfCheckScoresOnlyTheSubrectSoTheSurroundingTextureCannotSpoilIt) {
+    RegionScene scene(MakeRegion(100, 50, 60, 30, 60, 30), 100, kDepthZ2, -12.5f, kDepthZ2, -12.5f);
+    std::vector<SampleResult> samples;
+    for (uint32_t gy = 0; gy < 8; ++gy) {
+        for (uint32_t gx = 0; gx < 8; ++gx) {
+            samples.push_back(EvaluateRegionSample(scene.region, gx, gy, 8, scene.depth.data(), scene.texW,
+                                                   scene.mv.data(), scene.texW, 1.0f, 1.0f, TestProjection(),
+                                                   TestProjection(), Aside(1.0)));
+        }
+    }
+    const SelfCheckStats stats = Summarize(samples.data(), samples.size());
+    EXPECT_EQ(stats.skipped, 8u);
+    EXPECT_EQ(stats.valid, 56u);
+    EXPECT_LT(stats.meanToPrevious, 1e-2);
+    EXPECT_NEAR(stats.k, 1.0, 1e-3);
+}
+
+TEST(MvRenderSubrectTest, TheRegionAspectIsTheSubrectsWidthOverHeight) {
+    EXPECT_FLOAT_EQ(RegionAspect(MakeRegion(100, 50, 0, 0, 0, 0)), 2.0f);
+    EXPECT_FLOAT_EQ(RegionAspect(MakeRegion(1920, 1080, 4, 4, 0, 0)), 1920.0f / 1080.0f);
+}
+
+TEST(MvRenderSubrectTest, ADispatchCoversOnlyTheSubrectInEightByEightGroups) {
+    EXPECT_EQ(DispatchGroupCount(100), 13u);
+    EXPECT_EQ(DispatchGroupCount(50), 7u);
+    EXPECT_EQ(DispatchGroupCount(64), 8u);
+    EXPECT_EQ(DispatchGroupCount(1), 1u);
+}
+
+TEST(MvRenderSubrectTest, AZeroSizeFallsBackToTheFullTextureAndAnAbsentBaseToZero) {
+    const RenderRegion full = ResolveRenderRegion(MakeRegion(0, 0, 0, 0, 0, 0), 200, 100, 200, 100);
+    EXPECT_EQ(full.width, 200u);
+    EXPECT_EQ(full.height, 100u);
+    EXPECT_EQ(full.mvBaseX, 0u);
+    EXPECT_EQ(full.depthBaseY, 0u);
+
+    const RenderRegion halfZero = ResolveRenderRegion(MakeRegion(100, 0, 0, 0, 0, 0), 200, 100, 200, 100);
+    EXPECT_EQ(halfZero.width, 200u);
+    EXPECT_EQ(halfZero.height, 100u);
+}
+
+TEST(MvRenderSubrectTest, ASubrectThatFitsIsKeptAsIs) {
+    const RenderRegion r = ResolveRenderRegion(MakeRegion(100, 50, 10, 20, 50, 5), 200, 100, 200, 100);
+    EXPECT_EQ(r.width, 100u);
+    EXPECT_EQ(r.height, 50u);
+    EXPECT_EQ(r.mvBaseX, 10u);
+    EXPECT_EQ(r.mvBaseY, 20u);
+    EXPECT_EQ(r.depthBaseX, 50u);
+    EXPECT_EQ(r.depthBaseY, 5u);
+}
+
+TEST(MvRenderSubrectTest, ASubrectThatOverrunsATextureIsClippedToWhatBothTexturesHold) {
+    const RenderRegion r = ResolveRenderRegion(MakeRegion(150, 80, 10, 20, 100, 5), 200, 100, 200, 100);
+    EXPECT_EQ(r.width, 100u);
+    EXPECT_EQ(r.height, 80u);
+    EXPECT_EQ(r.mvBaseX, 10u);
+    EXPECT_EQ(r.depthBaseX, 100u);
+}
+
+TEST(MvRenderSubrectTest, ABaseOutsideATextureFallsBackToTheFullTexture) {
+    const RenderRegion r = ResolveRenderRegion(MakeRegion(100, 50, 200, 0, 0, 0), 200, 100, 200, 100);
+    EXPECT_EQ(r.width, 200u);
+    EXPECT_EQ(r.height, 100u);
+    EXPECT_EQ(r.mvBaseX, 0u);
+    EXPECT_EQ(r.depthBaseX, 0u);
+}
+
+namespace {
+
 using Microsoft::WRL::ComPtr;
 
 class SpyGraphicsCommandList final : public ID3D12GraphicsCommandList {
@@ -1179,6 +1407,7 @@ public:
     explicit SpyGraphicsCommandList(ID3D12GraphicsCommandList* inner) : m_inner(inner) {}
 
     uint32_t dispatchCount = 0;
+    std::vector<std::array<UINT, 3>> dispatchSizes;
     std::vector<ID3D12Resource*> copyDestinations;
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject) override {
@@ -1211,6 +1440,7 @@ public:
     }
     void STDMETHODCALLTYPE Dispatch(UINT x, UINT y, UINT z) override {
         ++dispatchCount;
+        dispatchSizes.push_back({x, y, z});
         m_inner->Dispatch(x, y, z);
     }
     void STDMETHODCALLTYPE CopyBufferRegion(ID3D12Resource* dst, UINT64 dstOff, ID3D12Resource* src, UINT64 srcOff, UINT64 n) override {
@@ -1381,6 +1611,96 @@ struct WarpMvPassContext {
         return res;
     }
 
+    ComPtr<ID3D12Resource> CreateBuffer(D3D12_HEAP_TYPE type, UINT64 size, D3D12_RESOURCE_STATES state) {
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = type;
+        D3D12_RESOURCE_DESC desc{};
+        desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        desc.Width = size;
+        desc.Height = 1;
+        desc.DepthOrArraySize = 1;
+        desc.MipLevels = 1;
+        desc.Format = DXGI_FORMAT_UNKNOWN;
+        desc.SampleDesc.Count = 1;
+        desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        ComPtr<ID3D12Resource> res;
+        device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state, nullptr, IID_PPV_ARGS(&res));
+        return res;
+    }
+
+    void Barrier(ID3D12Resource* res, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to) {
+        D3D12_RESOURCE_BARRIER b{};
+        b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        b.Transition.pResource = res;
+        b.Transition.StateBefore = from;
+        b.Transition.StateAfter = to;
+        b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        cmdList->ResourceBarrier(1, &b);
+    }
+
+    static constexpr D3D12_RESOURCE_STATES kShaderRead =
+        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+
+    void UploadTexels(ID3D12Resource* tex, const std::vector<float>& texels) {
+        const D3D12_RESOURCE_DESC desc = tex->GetDesc();
+        const UINT floatsPerPixel = desc.Format == DXGI_FORMAT_R32G32_FLOAT ? 2 : 1;
+        const UINT rowBytes = static_cast<UINT>(desc.Width) * floatsPerPixel * sizeof(float);
+        const UINT pitch = (rowBytes + 255u) & ~255u;
+        ComPtr<ID3D12Resource> upload = CreateBuffer(D3D12_HEAP_TYPE_UPLOAD, UINT64(pitch) * desc.Height,
+                                                     D3D12_RESOURCE_STATE_GENERIC_READ);
+        ASSERT_TRUE(upload);
+        uint8_t* mapped = nullptr;
+        ASSERT_TRUE(SUCCEEDED(upload->Map(0, nullptr, reinterpret_cast<void**>(&mapped))));
+        for (UINT y = 0; y < desc.Height; ++y) {
+            memcpy(mapped + UINT64(y) * pitch, reinterpret_cast<const uint8_t*>(texels.data()) + UINT64(y) * rowBytes,
+                   rowBytes);
+        }
+        upload->Unmap(0, nullptr);
+        Barrier(tex, kShaderRead, D3D12_RESOURCE_STATE_COPY_DEST);
+        D3D12_TEXTURE_COPY_LOCATION dst{};
+        dst.pResource = tex;
+        dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        D3D12_TEXTURE_COPY_LOCATION src{};
+        src.pResource = upload.Get();
+        src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        src.PlacedFootprint.Footprint = {desc.Format, static_cast<UINT>(desc.Width), desc.Height, 1, pitch};
+        cmdList->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+        Barrier(tex, D3D12_RESOURCE_STATE_COPY_DEST, kShaderRead);
+        ExecuteAndWait();
+    }
+
+    std::vector<float> ReadTexels(ID3D12Resource* tex) {
+        const D3D12_RESOURCE_DESC desc = tex->GetDesc();
+        const UINT floatsPerPixel = desc.Format == DXGI_FORMAT_R32G32_FLOAT ? 2 : 1;
+        const UINT rowBytes = static_cast<UINT>(desc.Width) * floatsPerPixel * sizeof(float);
+        const UINT pitch = (rowBytes + 255u) & ~255u;
+        ComPtr<ID3D12Resource> readback = CreateBuffer(D3D12_HEAP_TYPE_READBACK, UINT64(pitch) * desc.Height,
+                                                       D3D12_RESOURCE_STATE_COPY_DEST);
+        std::vector<float> texels;
+        if (!readback) return texels;
+        Barrier(tex, kShaderRead, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        D3D12_TEXTURE_COPY_LOCATION dst{};
+        dst.pResource = readback.Get();
+        dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        dst.PlacedFootprint.Footprint = {desc.Format, static_cast<UINT>(desc.Width), desc.Height, 1, pitch};
+        D3D12_TEXTURE_COPY_LOCATION src{};
+        src.pResource = tex;
+        src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        cmdList->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+        Barrier(tex, D3D12_RESOURCE_STATE_COPY_SOURCE, kShaderRead);
+        ExecuteAndWait();
+        uint8_t* mapped = nullptr;
+        if (FAILED(readback->Map(0, nullptr, reinterpret_cast<void**>(&mapped)))) return texels;
+        texels.resize(static_cast<size_t>(desc.Width) * desc.Height * floatsPerPixel);
+        for (UINT y = 0; y < desc.Height; ++y) {
+            memcpy(reinterpret_cast<uint8_t*>(texels.data()) + UINT64(y) * rowBytes, mapped + UINT64(y) * pitch,
+                   rowBytes);
+        }
+        D3D12_RANGE none{0, 0};
+        readback->Unmap(0, &none);
+        return texels;
+    }
+
     void ExecuteAndWait() {
         ASSERT_TRUE(SUCCEEDED(cmdList->Close()));
         ID3D12CommandList* lists[] = {cmdList.Get()};
@@ -1523,4 +1843,141 @@ TEST(D3D12MotionVectorPassTest, RecordSelfCheckGuardsActiveReadbackSlotsAgainstO
     MvPassResult afterDrainRes = pass->Record(afterDrainInputs);
     ASSERT_TRUE(afterDrainRes.ok) << afterDrainRes.failureReason;
     EXPECT_EQ(spy.copyDestinations.size(), 9u);
+}
+
+namespace {
+
+MvCorrectionRequest MakeCorrectionRequest(const RenderRegion& region) {
+    MvCorrectionRequest req;
+    req.current = TestProjection();
+    req.previousFrame = TestProjection();
+    req.sameEye = TestProjection();
+    req.toPreviousFrame = Aside(1.0);
+    req.toSameEye = Aside(0.0);
+    req.region = region;
+    return req;
+}
+
+}
+
+TEST(D3D12MotionVectorPassTest, CorrectionDispatchesOnlyOverTheSubrect) {
+    WarpMvPassContext gpu;
+    ASSERT_TRUE(gpu.Init());
+
+    auto pass = CreateD3D12MotionVectorPass();
+    auto mv = gpu.CreateTex2D(200, 100, DXGI_FORMAT_R32G32_FLOAT);
+    auto depth = gpu.CreateTex2D(200, 100, DXGI_FORMAT_R32_FLOAT);
+    ASSERT_TRUE(mv && depth);
+
+    SpyGraphicsCommandList spy(gpu.cmdList.Get());
+    MvCorrectionRequest correction = MakeCorrectionRequest(MakeRegion(100, 50, 10, 20, 50, 5));
+    MvPassInputs inputs;
+    inputs.cmdList = &spy;
+    inputs.depth = depth.Get();
+    inputs.motionVectors = mv.Get();
+    inputs.correction = &correction;
+    MvPassResult res = pass->Record(inputs);
+    ASSERT_TRUE(res.ok) << res.failureReason;
+    ASSERT_EQ(spy.dispatchSizes.size(), 1u);
+    EXPECT_EQ(spy.dispatchSizes[0][0], 13u);
+    EXPECT_EQ(spy.dispatchSizes[0][1], 7u);
+}
+
+TEST(D3D12MotionVectorPassTest, AnUnsetSubrectDispatchesOverTheWholeTexture) {
+    WarpMvPassContext gpu;
+    ASSERT_TRUE(gpu.Init());
+
+    auto pass = CreateD3D12MotionVectorPass();
+    auto mv = gpu.CreateTex2D(200, 100, DXGI_FORMAT_R32G32_FLOAT);
+    auto depth = gpu.CreateTex2D(200, 100, DXGI_FORMAT_R32_FLOAT);
+    ASSERT_TRUE(mv && depth);
+
+    SpyGraphicsCommandList spy(gpu.cmdList.Get());
+    MvCorrectionRequest correction = MakeCorrectionRequest(RenderRegion{});
+    MvPassInputs inputs;
+    inputs.cmdList = &spy;
+    inputs.depth = depth.Get();
+    inputs.motionVectors = mv.Get();
+    inputs.correction = &correction;
+    MvPassResult res = pass->Record(inputs);
+    ASSERT_TRUE(res.ok) << res.failureReason;
+    ASSERT_EQ(spy.dispatchSizes.size(), 1u);
+    EXPECT_EQ(spy.dispatchSizes[0][0], 25u);
+    EXPECT_EQ(spy.dispatchSizes[0][1], 13u);
+}
+
+TEST(D3D12MotionVectorPassTest, TheCorrectShaderMatchesTheCpuMirrorOnAnOffsetSubrectWithDifferentBases) {
+    WarpMvPassContext gpu;
+    ASSERT_TRUE(gpu.Init());
+
+    auto pass = CreateD3D12MotionVectorPass();
+    auto mv = gpu.CreateTex2D(200, 100, DXGI_FORMAT_R32G32_FLOAT);
+    auto depth = gpu.CreateTex2D(200, 100, DXGI_FORMAT_R32_FLOAT);
+    ASSERT_TRUE(mv && depth);
+    RegionScene scene(MakeRegion(100, 50, 10, 20, 50, 5), 50, kDepthZ2, -12.5f, kDepthZ4, -6.25f);
+    gpu.UploadTexels(depth.Get(), scene.depth);
+    gpu.UploadTexels(mv.Get(), scene.mv);
+
+    SpyGraphicsCommandList spy(gpu.cmdList.Get());
+    MvCorrectionRequest correction = MakeCorrectionRequest(scene.region);
+    MvPassInputs inputs;
+    inputs.cmdList = &spy;
+    inputs.depth = depth.Get();
+    inputs.motionVectors = mv.Get();
+    inputs.correction = &correction;
+    MvPassResult res = pass->Record(inputs);
+    ASSERT_TRUE(res.ok) << res.failureReason;
+    ASSERT_NE(res.output, mv.Get());
+
+    const std::vector<float> corrected = gpu.ReadTexels(res.output);
+    ASSERT_EQ(corrected.size(), scene.out.size());
+    scene.out = corrected;
+    scene.ExpectRegionCorrectedToZero();
+}
+
+TEST(D3D12MotionVectorPassTest, TheSelfCheckShaderScoresTheSubrectAtBothBases) {
+    WarpMvPassContext gpu;
+    ASSERT_TRUE(gpu.Init());
+
+    auto pass = CreateD3D12MotionVectorPass();
+    auto mv = gpu.CreateTex2D(200, 100, DXGI_FORMAT_R32G32_FLOAT);
+    auto depth = gpu.CreateTex2D(200, 100, DXGI_FORMAT_R32_FLOAT);
+    ASSERT_TRUE(mv && depth);
+    RegionScene scene(MakeRegion(100, 50, 10, 20, 50, 5), 50, kDepthZ2, -12.5f, kDepthZ4, -6.25f);
+    gpu.UploadTexels(depth.Get(), scene.depth);
+    gpu.UploadTexels(mv.Get(), scene.mv);
+
+    SpyGraphicsCommandList spy(gpu.cmdList.Get());
+    MvSelfCheckRequest check = MakeSelfCheckRequest(1);
+    check.toPrevious = Aside(1.0);
+    check.region = scene.region;
+    MvPassInputs inputs;
+    inputs.cmdList = &spy;
+    inputs.depth = depth.Get();
+    inputs.motionVectors = mv.Get();
+    inputs.selfCheck = &check;
+    MvPassResult res = pass->Record(inputs);
+    ASSERT_TRUE(res.ok) << res.failureReason;
+    gpu.ExecuteAndWait();
+
+    std::vector<MvSelfCheckReport> reports;
+    for (int poll = 0; poll < 10 && reports.empty(); ++poll) reports = pass->PollSelfCheck();
+    ASSERT_EQ(reports.size(), 1u);
+
+    std::vector<SampleResult> expected;
+    for (uint32_t gy = 0; gy < 32; ++gy) {
+        for (uint32_t gx = 0; gx < 32; ++gx) {
+            expected.push_back(EvaluateRegionSample(scene.region, gx, gy, 32, scene.depth.data(), scene.texW,
+                                                    scene.mv.data(), scene.texW, 1.0f, 1.0f, TestProjection(),
+                                                    TestProjection(), Aside(1.0)));
+        }
+    }
+    const SelfCheckStats want = Summarize(expected.data(), expected.size());
+    const SelfCheckStats& got = reports[0].stats;
+    EXPECT_EQ(got.valid, want.valid);
+    EXPECT_EQ(got.skipped, want.skipped);
+    EXPECT_NEAR(got.meanToPrevious, want.meanToPrevious, 1e-3);
+    EXPECT_NEAR(got.k, want.k, 1e-3);
+    EXPECT_NEAR(got.rawMinX, -12.5, 1e-6);
+    EXPECT_NEAR(got.rawMaxX, -6.25, 1e-6);
 }

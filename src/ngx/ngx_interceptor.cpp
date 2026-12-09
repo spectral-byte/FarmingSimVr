@@ -83,11 +83,36 @@ constexpr KnownNgxKey kKnownNgxKeys[] = {
     {NVSDK_NGX_Parameter_Resource_Width, KnownNgxKeyType::Uint},
     {NVSDK_NGX_Parameter_Resource_Height, KnownNgxKeyType::Uint},
     {NVSDK_NGX_Parameter_DLSS_Enable_Output_Subrects, KnownNgxKeyType::Int},
+    {NVSDK_NGX_Parameter_DLSS_Input_MV_Subrect_Base_X, KnownNgxKeyType::Uint},
+    {NVSDK_NGX_Parameter_DLSS_Input_MV_Subrect_Base_Y, KnownNgxKeyType::Uint},
     {NVSDK_NGX_Parameter_DLSS_Input_Depth_Subrect_Base_X, KnownNgxKeyType::Uint},
     {NVSDK_NGX_Parameter_DLSS_Input_Depth_Subrect_Base_Y, KnownNgxKeyType::Uint},
     {NVSDK_NGX_Parameter_DLSS_Output_Subrect_Base_X, KnownNgxKeyType::Uint},
     {NVSDK_NGX_Parameter_DLSS_Output_Subrect_Base_Y, KnownNgxKeyType::Uint}
 };
+
+uint32_t ReadUintParameter(const NVSDK_NGX_Parameter* params, const char* key) {
+    unsigned int value = 0;
+    if (NVSDK_NGX_FAILED(params->Get(key, &value))) {
+        unsigned long long wide = 0;
+        if (NVSDK_NGX_FAILED(params->Get(key, &wide))) return 0;
+        return static_cast<uint32_t>(wide);
+    }
+    return value;
+}
+
+mvreproj::RenderRegion ReadRenderRegion(const NVSDK_NGX_Parameter* params) {
+    mvreproj::RenderRegion region;
+    if (!params) return region;
+    region.width = ReadUintParameter(params, NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width);
+    region.height = ReadUintParameter(params, NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height);
+    if (region.width == 0 || region.height == 0) region.width = region.height = 0;
+    region.mvBaseX = ReadUintParameter(params, NVSDK_NGX_Parameter_DLSS_Input_MV_Subrect_Base_X);
+    region.mvBaseY = ReadUintParameter(params, NVSDK_NGX_Parameter_DLSS_Input_MV_Subrect_Base_Y);
+    region.depthBaseX = ReadUintParameter(params, NVSDK_NGX_Parameter_DLSS_Input_Depth_Subrect_Base_X);
+    region.depthBaseY = ReadUintParameter(params, NVSDK_NGX_Parameter_DLSS_Input_Depth_Subrect_Base_Y);
+    return region;
+}
 
 bool IsDataOrImageResourceLoad(DWORD dwFlags, HMODULE hMod) {
     constexpr DWORD kDataFlags =
@@ -1266,6 +1291,7 @@ NVSDK_NGX_Result NgxInterceptor::Intercept_EvaluateFeature(
             const float effScaleY = prevScaleY * scaleMulY;
             mvreproj::CorrectionPlan plan;
             if (resolvedCameras) plan = mvreproj::PlanCorrection(*resolvedCameras);
+            const mvreproj::RenderRegion region = ReadRenderRegion(mutableParams);
             MvCorrectionRequest correctionRequest;
             const MvCorrectionRequest* correction = nullptr;
             const bool infiniteDepth = interceptor.m_depthModelInfinite.load();
@@ -1282,6 +1308,7 @@ NVSDK_NGX_Result NgxInterceptor::Intercept_EvaluateFeature(
             if (BuildMvCorrectionRequest(plan, effScaleX, effScaleY,
                                          eyeStride ? mvreproj::kAfrEyeStride : 1.0f, true,
                                          correctionRequest, correctionState)) {
+                correctionRequest.region = region;
                 correction = &correctionRequest;
             }
             if (interceptor.m_diag.IsArmed()) {
@@ -1298,6 +1325,7 @@ NVSDK_NGX_Result NgxInterceptor::Intercept_EvaluateFeature(
                     BuildMvSelfCheckRequest(*resolvedCameras, activeEye, evalIndex, effScaleX, effScaleY,
                                             correction ? &plan : nullptr, checkRequest, skipReason)) {
                     checkRequest.current.infiniteDepth = infiniteDepth;
+                    checkRequest.region = region;
                     if (forcedNear > 0.0f) checkRequest.current.nearClip = checkRequest.previous.nearClip = forcedNear;
                     check = &checkRequest;
                     if (interceptor.m_diag.ConsumeProjectionLogFlag()) {
@@ -1313,7 +1341,10 @@ NVSDK_NGX_Result NgxInterceptor::Intercept_EvaluateFeature(
                         diag.recordNear = resolvedCameras->current->nearClip;
                         diag.projOffsetX = resolvedCameras->current->projOffsetX;
                         diag.projOffsetY = resolvedCameras->current->projOffsetY;
-                        diag.aspect = renderH ? static_cast<float>(renderW) / static_cast<float>(renderH) : 1.0f;
+                        diag.aspect = region.width ? mvreproj::RegionAspect(region)
+                                      : (renderH ? static_cast<float>(renderW) / static_cast<float>(renderH) : 1.0f);
+                        diag.hasRegion = true;
+                        diag.region = region;
                         diag.infinite = infiniteDepth;
                         diag.staticGate = true;
                         diag.depthSource = "vrDlssDepthModel";
@@ -1338,6 +1369,7 @@ NVSDK_NGX_Result NgxInterceptor::Intercept_EvaluateFeature(
                     if (BuildMvSelfCheckRequest(*resolvedCameras, activeEye, nearEvalIndex, effScaleX, effScaleY, nullptr,
                                                 nearRequest, skipReason)) {
                         nearRequest.current.infiniteDepth = infiniteDepth;
+                        nearRequest.region = region;
                         if (forcedNear > 0.0f) nearRequest.current.nearClip = nearRequest.previous.nearClip = forcedNear;
                         nearRequest.nearEstimate = true;
                         check = &nearRequest;

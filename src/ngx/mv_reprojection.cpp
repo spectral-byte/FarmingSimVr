@@ -169,6 +169,74 @@ bool CorrectMotionVector(uint32_t x, uint32_t y, float depth, float mvX, float m
     return true;
 }
 
+bool operator==(const RenderRegion& a, const RenderRegion& b) {
+    return a.width == b.width && a.height == b.height && a.mvBaseX == b.mvBaseX && a.mvBaseY == b.mvBaseY &&
+           a.depthBaseX == b.depthBaseX && a.depthBaseY == b.depthBaseY;
+}
+
+RenderRegion ResolveRenderRegion(const RenderRegion& requested, uint32_t mvWidth, uint32_t mvHeight,
+                                 uint32_t depthWidth, uint32_t depthHeight) {
+    RenderRegion full;
+    full.width = (std::min)(mvWidth, depthWidth);
+    full.height = (std::min)(mvHeight, depthHeight);
+    if (requested.mvBaseX >= mvWidth || requested.mvBaseY >= mvHeight || requested.depthBaseX >= depthWidth ||
+        requested.depthBaseY >= depthHeight) {
+        return full;
+    }
+    RenderRegion r = requested;
+    if (r.width == 0 || r.height == 0) {
+        r.width = full.width;
+        r.height = full.height;
+    }
+    r.width = (std::min)({r.width, mvWidth - r.mvBaseX, depthWidth - r.depthBaseX});
+    r.height = (std::min)({r.height, mvHeight - r.mvBaseY, depthHeight - r.depthBaseY});
+    return r;
+}
+
+float RegionAspect(const RenderRegion& region) {
+    return static_cast<float>(region.width) / static_cast<float>(region.height);
+}
+
+uint32_t DispatchGroupCount(uint32_t extent) {
+    return (extent + 7) / 8;
+}
+
+void CorrectMotionVectorRegion(const RenderRegion& region, const float* depth, uint32_t depthWidth, const float* mv,
+                               uint32_t mvWidth, float* out, float scaleX, float scaleY, const Projection& current,
+                               const Projection& previousFrame, const Projection& sameEye,
+                               const RelativeTransform& toPreviousFrame, const RelativeTransform& toSameEye,
+                               float objectMotionFactor, bool gateNonStatic) {
+    const float aspect = RegionAspect(region);
+    Projection cur = current, prev = previousFrame, same = sameEye;
+    cur.aspect = prev.aspect = same.aspect = aspect;
+    for (uint32_t y = 0; y < region.height; ++y) {
+        for (uint32_t x = 0; x < region.width; ++x) {
+            const float d = depth[static_cast<size_t>(y + region.depthBaseY) * depthWidth + x + region.depthBaseX];
+            const size_t m = (static_cast<size_t>(y + region.mvBaseY) * mvWidth + x + region.mvBaseX) * 2;
+            float outX = 0.0f, outY = 0.0f;
+            CorrectMotionVector(x, y, d, mv[m], mv[m + 1], scaleX, scaleY, region.width, region.height, cur, prev,
+                                same, toPreviousFrame, toSameEye, outX, outY, objectMotionFactor, gateNonStatic);
+            out[m] = outX;
+            out[m + 1] = outY;
+        }
+    }
+}
+
+SampleResult EvaluateRegionSample(const RenderRegion& region, uint32_t gridX, uint32_t gridY, uint32_t grid,
+                                  const float* depth, uint32_t depthWidth, const float* mv, uint32_t mvWidth,
+                                  float scaleX, float scaleY, const Projection& current, const Projection& previous,
+                                  const RelativeTransform& toPrevious) {
+    const float aspect = RegionAspect(region);
+    Projection cur = current, prev = previous;
+    cur.aspect = prev.aspect = aspect;
+    const uint32_t x = GridSampleCoordinate(gridX, grid, region.width);
+    const uint32_t y = GridSampleCoordinate(gridY, grid, region.height);
+    const float d = depth[static_cast<size_t>(y + region.depthBaseY) * depthWidth + x + region.depthBaseX];
+    const size_t m = (static_cast<size_t>(y + region.mvBaseY) * mvWidth + x + region.mvBaseX) * 2;
+    return EvaluateSample(x, y, d, mv[m], mv[m + 1], scaleX, scaleY, region.width, region.height, cur, prev,
+                          toPrevious);
+}
+
 bool IsStaticConsistent(float ex, float ey, float dx, float dy) {
     const float limit = (std::max)(kStaticGateAbsPx, kStaticGateRelative * std::hypot(dx, dy));
     return std::hypot(ex - dx, ey - dy) <= limit;

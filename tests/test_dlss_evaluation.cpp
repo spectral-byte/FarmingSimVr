@@ -1955,6 +1955,122 @@ TEST_F(MvCorrectionEvaluationTest, TheRequestCarriesBothPreviousCamerasAndTheSca
     EXPECT_EQ(ParamMv(), m_engineMv);
 }
 
+class MvRenderSubrectEvaluationTest : public MvCorrectionEvaluationTest {
+protected:
+    void SetSubrect(unsigned int w, unsigned int h, unsigned int mvX, unsigned int mvY, unsigned int depthX,
+                    unsigned int depthY) {
+        m_params.Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, w);
+        m_params.Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, h);
+        m_params.Set(NVSDK_NGX_Parameter_DLSS_Input_MV_Subrect_Base_X, mvX);
+        m_params.Set(NVSDK_NGX_Parameter_DLSS_Input_MV_Subrect_Base_Y, mvY);
+        m_params.Set(NVSDK_NGX_Parameter_DLSS_Input_Depth_Subrect_Base_X, depthX);
+        m_params.Set(NVSDK_NGX_Parameter_DLSS_Input_Depth_Subrect_Base_Y, depthY);
+    }
+
+    static void ExpectRegion(const mvreproj::RenderRegion& r, uint32_t w, uint32_t h, uint32_t mvX, uint32_t mvY,
+                             uint32_t depthX, uint32_t depthY) {
+        EXPECT_EQ(r.width, w);
+        EXPECT_EQ(r.height, h);
+        EXPECT_EQ(r.mvBaseX, mvX);
+        EXPECT_EQ(r.mvBaseY, mvY);
+        EXPECT_EQ(r.depthBaseX, depthX);
+        EXPECT_EQ(r.depthBaseY, depthY);
+    }
+
+    void EvaluateWithChecks() {
+        SetUpCorrection();
+        ReportLeftRightLeft();
+        m_ngx.ArmDiagnostics(4);
+    }
+};
+
+TEST_F(MvRenderSubrectEvaluationTest, TheCorrectionAndTheSelfCheckCarryTheSubrectSizeAndBothBases) {
+    EvaluateWithChecks();
+    SetSubrect(1280, 720, 16, 8, 32, 24);
+    MockEvaluateFeature(m_cmdList, m_handle, &m_params, nullptr);
+
+    ASSERT_EQ(m_pass->corrections.size(), 1u);
+    ASSERT_EQ(m_pass->selfChecks.size(), 1u);
+    ExpectRegion(m_pass->corrections[0].region, 1280, 720, 16, 8, 32, 24);
+    ExpectRegion(m_pass->selfChecks[0].region, 1280, 720, 16, 8, 32, 24);
+}
+
+TEST_F(MvRenderSubrectEvaluationTest, AnAbsentSubrectFallsBackToTheFullTextureAndAZeroBase) {
+    EvaluateWithChecks();
+    MockEvaluateFeature(m_cmdList, m_handle, &m_params, nullptr);
+
+    ASSERT_EQ(m_pass->corrections.size(), 1u);
+    ASSERT_EQ(m_pass->selfChecks.size(), 1u);
+    ExpectRegion(m_pass->corrections[0].region, 0, 0, 0, 0, 0, 0);
+    ExpectRegion(m_pass->selfChecks[0].region, 0, 0, 0, 0, 0, 0);
+}
+
+TEST_F(MvRenderSubrectEvaluationTest, ZeroDimensionsFallBackToTheFullTextureWhileTheBasesStayAsGiven) {
+    EvaluateWithChecks();
+    SetSubrect(0, 0, 16, 8, 32, 24);
+    MockEvaluateFeature(m_cmdList, m_handle, &m_params, nullptr);
+
+    ASSERT_EQ(m_pass->corrections.size(), 1u);
+    ExpectRegion(m_pass->corrections[0].region, 0, 0, 16, 8, 32, 24);
+}
+
+TEST_F(MvRenderSubrectEvaluationTest, OneZeroDimensionMakesBothFallBackBecauseAHalfSubrectIsMeaningless) {
+    EvaluateWithChecks();
+    SetSubrect(1280, 0, 0, 0, 0, 0);
+    MockEvaluateFeature(m_cmdList, m_handle, &m_params, nullptr);
+
+    ASSERT_EQ(m_pass->corrections.size(), 1u);
+    ExpectRegion(m_pass->corrections[0].region, 0, 0, 0, 0, 0, 0);
+}
+
+TEST_F(MvRenderSubrectEvaluationTest, AMissingBaseIsZeroWhileTheOthersAreKept) {
+    EvaluateWithChecks();
+    m_params.Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, 1280u);
+    m_params.Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, 720u);
+    m_params.Set(NVSDK_NGX_Parameter_DLSS_Input_Depth_Subrect_Base_X, 32u);
+    m_params.Set(NVSDK_NGX_Parameter_DLSS_Input_Depth_Subrect_Base_Y, 24u);
+    MockEvaluateFeature(m_cmdList, m_handle, &m_params, nullptr);
+
+    ASSERT_EQ(m_pass->corrections.size(), 1u);
+    ExpectRegion(m_pass->corrections[0].region, 1280, 720, 0, 0, 32, 24);
+}
+
+TEST_F(MvRenderSubrectEvaluationTest, TheAutomaticNearEstimateScoresTheSameSubrect) {
+    SetUpCorrection();
+    ReportLeftRightLeft();
+    SetSubrect(1280, 720, 16, 8, 32, 24);
+    for (uint32_t i = 0; i < NgxInterceptor::kNearEstimateInterval; ++i) {
+        MockEvaluateFeature(m_cmdList, m_handle, &m_params, nullptr);
+    }
+    bool sawEstimate = false;
+    for (const MvSelfCheckRequest& check : m_pass->selfChecks) {
+        if (!check.nearEstimate) continue;
+        sawEstimate = true;
+        ExpectRegion(check.region, 1280, 720, 16, 8, 32, 24);
+    }
+    EXPECT_TRUE(sawEstimate);
+}
+
+TEST_F(MvRenderSubrectEvaluationTest, TheProjectionLineReportsTheActiveSubrectSizeAndBases) {
+    EvaluateWithChecks();
+    SetSubrect(1280, 720, 16, 8, 32, 24);
+    MockEvaluateFeature(m_cmdList, m_handle, &m_params, nullptr);
+    EXPECT_NE(Log().find("subrect=1280x720 mvBase=(16, 8) depthBase=(32, 24)"), std::string::npos) << Log();
+}
+
+TEST_F(MvRenderSubrectEvaluationTest, TheProjectionLineSaysFullTextureWhenNoSubrectIsGiven) {
+    EvaluateWithChecks();
+    MockEvaluateFeature(m_cmdList, m_handle, &m_params, nullptr);
+    EXPECT_NE(Log().find("subrect=full-texture mvBase=(0, 0) depthBase=(0, 0)"), std::string::npos) << Log();
+}
+
+TEST_F(MvRenderSubrectEvaluationTest, TheProjectionLinesAspectFollowsTheSubrectSize) {
+    EvaluateWithChecks();
+    SetSubrect(1000, 500, 0, 0, 0, 0);
+    MockEvaluateFeature(m_cmdList, m_handle, &m_params, nullptr);
+    EXPECT_NE(Log().find("aspect=2.000 depthModel=infinite"), std::string::npos) << Log();
+}
+
 TEST_F(MvCorrectionEvaluationTest, FramesWithoutCameraRecordsPassTheEnginesVectorsThrough) {
     SetUpCorrection();
     MockEvaluateFeature(m_cmdList, m_handle, &m_params, nullptr);
