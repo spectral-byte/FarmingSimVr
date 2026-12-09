@@ -1034,6 +1034,12 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
 - **the file**: The engine stubs are .luau files under tests/stubs/, read from disk by name when a test asks for one (spec #280, ticket #287), so a contributor edits a stub as Lua and reruns the tests without a rebuild.
 - **`LoadAMissingStub`**: Asks for a stub that is not there. Static and self-contained so that EXPECT_NONFATAL_FAILURE can run it.
 
+### `tests/test_temp_dir.h`, `tests/injector_binary.h`, `tests/test_process_isolation.cpp`, `tests/test_crash_reporter.cpp`
+
+- **`Logger::SuppressDefaultLogFile()` in `NoRealOpenXrRuntimeEnvironment::SetUp`**: `fs25_vr_tests.exe` disables the implicit `build/fs25_vr.log` file open before any test constructs `Logger::Instance()`, and log-capture teardowns pass `{}` to `SetLogFile` instead of `Logger::DefaultLogPath()`, so parallel CTest workers never rotate or truncate `build/fs25_vr.log` while `version.dll` in real gameplay and `Logger::DefaultLogPath()` stay unchanged.
+- **`UniqueTempDir`**: Allocates a per-process, per-instance scratch directory under `temp_directory_path()` keyed by `GetCurrentProcessId()` and an atomic counter, and removes it in the destructor; tests that write logs, settings files, or texture snapshots own a `UniqueTempDir` so parallel CTest workers never collide on fixed filenames in `build/` or `%TEMP%`.
+- **`IsolatedInjectorCopy` and `CrashReporterTest` scratch directory**: Tests that load `version.dll` via `LoadLibraryW` copy `version.dll` into their own `UniqueTempDir` so `version.dll` writes `fs25_vr.log` and `fs25_vr_crash.dmp` only inside that directory. `CrashReporterTest` passes its scratch directory to `EXPECT_EXIT` child processes via `FS25VR_TEST_SCRATCH_DIR` (only the parent test owns and deletes the directory), and `DbghelpIsTheSystemsEvenWhenAnotherOneSitsNextToTheExe` launches an isolated copy of `fs25_vr_tests.exe` inside the scratch directory alongside the decoy `dbghelp.dll` and `version.dll` so `build/dbghelp.dll` is never created.
+
 ## Status
 Accepted.
 

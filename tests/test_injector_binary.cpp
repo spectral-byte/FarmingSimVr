@@ -32,8 +32,8 @@ protected:
         m_createFactory1 = DxgiExportHooks::FindExport(LoadedSystemDxgi(), "CreateDXGIFactory1");
         ASSERT_NE(m_createFactory1, nullptr);
         m_unhooked = FirstBytes(m_createFactory1);
-        m_injector = LoadLibraryW(InjectorPath().c_str());
-        ASSERT_NE(m_injector, nullptr) << INJECTOR_DLL_PATH << " (error " << GetLastError() << ")";
+        m_injector = LoadLibraryW(m_injectorCopy.WString().c_str());
+        ASSERT_NE(m_injector, nullptr) << m_injectorCopy.String() << " (error " << GetLastError() << ")";
     }
 
     void TearDown() override {
@@ -46,6 +46,7 @@ protected:
         return reinterpret_cast<Fn>(GetProcAddress(m_injector, name));
     }
 
+    IsolatedInjectorCopy m_injectorCopy;
     HMODULE m_injector = nullptr;
     void* m_createFactory1 = nullptr;
     std::array<unsigned char, 16> m_unhooked{};
@@ -66,7 +67,7 @@ TEST_F(InjectorBinaryTest, VersionExportsReadAVersionResourceAsTheSystemsDo) {
     auto queryW = Export<decltype(&VerQueryValueW)>("VerQueryValueW");
     ASSERT_TRUE(sizeW && infoW && queryW);
 
-    const std::wstring path = InjectorPath();
+    const std::wstring path = m_injectorCopy.WString();
     DWORD handle = 0;
     const DWORD size = sizeW(path.c_str(), &handle);
     ASSERT_GT(size, 0u);
@@ -82,7 +83,7 @@ TEST_F(InjectorBinaryTest, VersionExportsReadAVersionResourceAsTheSystemsDo) {
     auto infoA = Export<decltype(&GetFileVersionInfoA)>("GetFileVersionInfoA");
     auto queryA = Export<decltype(&VerQueryValueA)>("VerQueryValueA");
     ASSERT_TRUE(sizeA && infoA && queryA);
-    const std::string pathA = InjectorPathA();
+    const std::string pathA = m_injectorCopy.String();
     const DWORD sizeOfA = sizeA(pathA.c_str(), &handle);
     ASSERT_GT(sizeOfA, 0u);
     std::vector<BYTE> blockA(sizeOfA);
@@ -124,11 +125,11 @@ TEST_F(InjectorBinaryTest, HooksTheSystemsDxgiWhileLoadedAndAFactoryIsStillCreat
 }
 
 TEST(InjectorLogTest, FirstLineNamesTheInjectorsVersion) {
-    LetTheInjectorHaveItsLog theLog;
-    const std::filesystem::path logPath = InjectorLogPath();
+    IsolatedInjectorCopy injectorCopy;
+    const std::filesystem::path logPath = injectorCopy.LogPath();
 
-    HMODULE injector = LoadLibraryW(InjectorPath().c_str());
-    ASSERT_NE(injector, nullptr) << INJECTOR_DLL_PATH << " (error " << GetLastError() << ")";
+    HMODULE injector = LoadLibraryW(injectorCopy.WString().c_str());
+    ASSERT_NE(injector, nullptr) << injectorCopy.String() << " (error " << GetLastError() << ")";
     FreeLibrary(injector);
 
     std::ifstream log(logPath);
@@ -139,11 +140,12 @@ TEST(InjectorLogTest, FirstLineNamesTheInjectorsVersion) {
 }
 
 TEST(InjectorCrashFilterTest, FreeingTheInjectorLeavesTheProcessesPreviousFilterInPlace) {
+    IsolatedInjectorCopy injectorCopy;
     RestoreTheUnhandledExceptionFilter restore;
     SetUnhandledExceptionFilter(&PreviousFilter);
 
-    HMODULE injector = LoadLibraryW(InjectorPath().c_str());
-    ASSERT_NE(injector, nullptr) << INJECTOR_DLL_PATH << " (error " << GetLastError() << ")";
+    HMODULE injector = LoadLibraryW(injectorCopy.WString().c_str());
+    ASSERT_NE(injector, nullptr) << injectorCopy.String() << " (error " << GetLastError() << ")";
     EXPECT_NE(TopUnhandledExceptionFilter(), &PreviousFilter) << "Loading the Injector did not install its filter.";
 
     FreeLibrary(injector);
@@ -151,10 +153,11 @@ TEST(InjectorCrashFilterTest, FreeingTheInjectorLeavesTheProcessesPreviousFilter
 }
 
 TEST(InjectorCrashFilterTest, TheFirstFactoryCallPutsTheInjectorsFilterOnTopOfOneThatTookThePlace) {
+    IsolatedInjectorCopy injectorCopy;
     RestoreTheUnhandledExceptionFilter restore;
     SetUnhandledExceptionFilter(&PreviousFilter);
-    HMODULE injector = LoadLibraryW(InjectorPath().c_str());
-    ASSERT_NE(injector, nullptr) << INJECTOR_DLL_PATH << " (error " << GetLastError() << ")";
+    HMODULE injector = LoadLibraryW(injectorCopy.WString().c_str());
+    ASSERT_NE(injector, nullptr) << injectorCopy.String() << " (error " << GetLastError() << ")";
     SetUnhandledExceptionFilter(&LaterFilter);
     void* createFactory1 = DxgiExportHooks::FindExport(LoadedSystemDxgi(), "CreateDXGIFactory1");
     ASSERT_NE(createFactory1, nullptr);
@@ -171,14 +174,14 @@ TEST(InjectorCrashFilterTest, TheFirstFactoryCallPutsTheInjectorsFilterOnTopOfOn
 }
 
 TEST(InjectorCrashFilterTest, TheInjectorPreparesItsCrashDumpAgainWhenItIsLoadedAgain) {
-    LetTheInjectorHaveItsLog theLog;
-    const std::filesystem::path logPath = InjectorLogPath();
+    IsolatedInjectorCopy injectorCopy;
+    const std::filesystem::path logPath = injectorCopy.LogPath();
     void* createFactory1 = DxgiExportHooks::FindExport(LoadedSystemDxgi(), "CreateDXGIFactory1");
     ASSERT_NE(createFactory1, nullptr);
 
     for (int load = 0; load < 2; ++load) {
-        HMODULE injector = LoadLibraryW(InjectorPath().c_str());
-        ASSERT_NE(injector, nullptr) << INJECTOR_DLL_PATH << " (error " << GetLastError() << ")";
+        HMODULE injector = LoadLibraryW(injectorCopy.WString().c_str());
+        ASSERT_NE(injector, nullptr) << injectorCopy.String() << " (error " << GetLastError() << ")";
         ComPtr<IDXGIFactory1> factory;
         EXPECT_EQ(reinterpret_cast<PFN_CreateDXGIFactory1>(createFactory1)(IID_PPV_ARGS(&factory)), S_OK);
         factory.Reset();
@@ -196,11 +199,12 @@ TEST(InjectorCrashFilterTest, TheInjectorPreparesItsCrashDumpAgainWhenItIsLoaded
 }
 
 TEST(InjectorCrashFilterTest, FreeingTheInjectorLeavesAFilterInstalledAfterItOnTop) {
+    IsolatedInjectorCopy injectorCopy;
     RestoreTheUnhandledExceptionFilter restore;
     SetUnhandledExceptionFilter(&PreviousFilter);
 
-    HMODULE injector = LoadLibraryW(InjectorPath().c_str());
-    ASSERT_NE(injector, nullptr) << INJECTOR_DLL_PATH << " (error " << GetLastError() << ")";
+    HMODULE injector = LoadLibraryW(injectorCopy.WString().c_str());
+    ASSERT_NE(injector, nullptr) << injectorCopy.String() << " (error " << GetLastError() << ")";
     SetUnhandledExceptionFilter(&LaterFilter);
 
     FreeLibrary(injector);

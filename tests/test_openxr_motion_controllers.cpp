@@ -821,6 +821,7 @@ TEST(OpenXrManagerTest, FrameBeginObserversRunOncePerFrameAfterTheHandStateIsSyn
 
 TEST(OpenXrManagerTest, FrameBeginObserversCanBeEditedFromAnotherThreadWhileFramesBegin) {
     FakeTrackedHeadset headset;
+    std::atomic<bool> editorStarted{false};
     std::atomic<bool> stop{false};
     std::atomic<int> calls{0};
     const int owners[8] = {};
@@ -831,9 +832,11 @@ TEST(OpenXrManagerTest, FrameBeginObserversCanBeEditedFromAnotherThreadWhileFram
             const void* owner = &owners[i++ % 8];
             headset.manager->SetFrameBeginObserver(owner, [&calls] { calls.fetch_add(1); });
             headset.manager->ClearFrameBeginObserver(&owners[(i + 3) % 8]);
+            editorStarted.store(true);
         }
         for (const int& owner : owners) headset.manager->ClearFrameBeginObserver(&owner);
     });
+    while (!editorStarted.load()) std::this_thread::yield();
     for (int frame = 0; frame < 3000; ++frame) headset.NextFrame();
     stop = true;
     editor.join();

@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "core/injector_runtime.h"
+#include "core/logger.h"
 #include "openxr/openxr_manager.h"
 #include "proxy/dxgi_proxy.h"
 #include <wrl/client.h>
@@ -14,6 +15,7 @@ namespace {
 class NoRealOpenXrRuntimeEnvironment : public ::testing::Environment {
 public:
     void SetUp() override {
+        fs25vr::Logger::SuppressDefaultLogFile();
         SetEnvironmentVariableA("XR_RUNTIME_JSON", "fs25vr-tests-no-such-openxr-runtime.json");
     }
 };

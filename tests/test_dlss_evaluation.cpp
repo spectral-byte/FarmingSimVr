@@ -16,6 +16,7 @@
 #include <fstream>
 #include <iterator>
 #include "core/logger.h"
+#include "test_temp_dir.h"
 
 namespace fs25vr {
 namespace {
@@ -1795,7 +1796,8 @@ CameraRecord DiagCamera(uint32_t eye, double x) {
 }
 
 TEST_F(DlssEvaluationTest, DiagnosticTraceReportsTheResolvedCamerasAndWhichAreMissing) {
-    const auto logPath = std::filesystem::temp_directory_path() / "fs25vr_camera_diag_test.log";
+    UniqueTempDir tempDir;
+    const auto logPath = tempDir.File("fs25vr_camera_diag_test.log");
     Logger::Instance().SetLogFile(logPath);
 
     auto& interceptor = m_ngx;
@@ -1824,8 +1826,7 @@ TEST_F(DlssEvaluationTest, DiagnosticTraceReportsTheResolvedCamerasAndWhichAreMi
 
     Logger::Instance().Flush();
     const std::string log = ReadWholeFile(logPath);
-    Logger::Instance().SetLogFile(Logger::DefaultLogPath());
-    std::filesystem::remove(logPath);
+    Logger::Instance().SetLogFile({});
 
     EXPECT_NE(log.find("Cur=missing Prev=missing SameEye=missing"), std::string::npos) << log;
     EXPECT_NE(log.find("Cur=eye0@f2 Prev=eye1@f1 SameEye=eye0@f0"), std::string::npos) << log;
@@ -1837,16 +1838,16 @@ TEST_F(DlssEvaluationTest, DiagnosticTraceReportsTheResolvedCamerasAndWhichAreMi
 
 class MvSelfCheckTest : public MvPassEvaluationTest {
 protected:
+    UniqueTempDir m_tempDir;
     std::filesystem::path m_logPath;
     void SetUp() override {
         MvPassEvaluationTest::SetUp();
-        m_logPath = std::filesystem::temp_directory_path() / "fs25vr_mv_selfcheck_test.log";
+        m_logPath = m_tempDir.File("fs25vr_mv_selfcheck_test.log");
         Logger::Instance().SetLogFile(m_logPath);
     }
     void TearDown() override {
         MvPassEvaluationTest::TearDown();
-        Logger::Instance().SetLogFile(Logger::DefaultLogPath());
-        std::filesystem::remove(m_logPath);
+        Logger::Instance().SetLogFile({});
     }
     std::string Log() {
         Logger::Instance().Flush();

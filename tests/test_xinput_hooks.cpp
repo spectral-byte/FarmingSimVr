@@ -5,6 +5,7 @@
 #include "input/virtual_gamepad.h"
 #include "core/logger.h"
 #include "luau/vr_bridge.h"
+#include "test_temp_dir.h"
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -52,12 +53,11 @@ struct RealSlots {
 
 class XInputLogCapture {
 public:
-    XInputLogCapture() : m_path(std::filesystem::temp_directory_path() / "xinput_hooks_fallback.log") {
+    XInputLogCapture() : m_path(m_dir.File("xinput_hooks_fallback.log")) {
         fs25vr::Logger::Instance().SetLogFile(m_path);
     }
     ~XInputLogCapture() {
-        fs25vr::Logger::Instance().SetLogFile(fs25vr::Logger::DefaultLogPath());
-        std::filesystem::remove(m_path);
+        fs25vr::Logger::Instance().SetLogFile({});
     }
     std::string Text() const {
         fs25vr::Logger::Instance().Flush();
@@ -66,6 +66,7 @@ public:
     }
 
 private:
+    fs25vr::UniqueTempDir m_dir;
     std::filesystem::path m_path;
 };
 

@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "core/logger.h"
+#include "test_temp_dir.h"
 #include <fstream>
 #include <string>
 #include <filesystem>
@@ -30,17 +31,20 @@ protected:
     void TearDown() override {
         auto& logger = fs25vr::Logger::Instance();
         logger.SetMinLevel(m_originalLevel);
-        logger.SetLogFile(fs25vr::Logger::DefaultLogPath());
+        logger.SetLogFile({});
     }
 
+    std::filesystem::path TempLog(const char* name) const { return m_tempDir.File(name); }
+
 private:
+    fs25vr::UniqueTempDir m_tempDir;
     fs25vr::LogLevel m_originalLevel = fs25vr::LogLevel::Info;
 };
 
 }
 
 TEST_F(LoggerTest, DebugIsSuppressedByDefaultAndCanBeEnabled) {
-    const std::string path = "test_level_filter.log";
+    const std::filesystem::path path = TempLog("test_level_filter.log");
     RemoveLogAndBackup(path);
 
     auto& logger = fs25vr::Logger::Instance();
@@ -99,7 +103,7 @@ TEST_F(LoggerTest, ParseLevelAcceptsKnownNamesCaseInsensitively) {
 }
 
 TEST_F(LoggerTest, EachSessionStartsFreshAndKeepsOneBackup) {
-    const std::string path = "test_rotation.log";
+    const std::filesystem::path path = TempLog("test_rotation.log");
     RemoveLogAndBackup(path);
     auto& logger = fs25vr::Logger::Instance();
 
@@ -126,7 +130,7 @@ TEST_F(LoggerTest, EachSessionStartsFreshAndKeepsOneBackup) {
 }
 
 TEST_F(LoggerTest, LogStillHeldOpenIsAppendedToAndBackupIsKept) {
-    const std::filesystem::path path = "test_locked_rotation.log";
+    const std::filesystem::path path = TempLog("test_locked_rotation.log");
     RemoveLogAndBackup(path);
     WriteAll(fs25vr::Logger::BackupPathFor(path), "older-session\n");
     WriteAll(path, "previous-session\n");
@@ -160,7 +164,7 @@ TEST_F(LoggerTest, DefaultLogPathIsBesideTheModuleNotTheWorkingDirectory) {
 }
 
 TEST_F(LoggerTest, WritesMessagesToFile) {
-    const std::string testLogPath = "test_fs25_vr.log";
+    const std::filesystem::path testLogPath = TempLog("test_fs25_vr.log");
     RemoveLogAndBackup(testLogPath);
 
     fs25vr::Logger::Instance().SetLogFile(testLogPath);
@@ -181,7 +185,7 @@ TEST_F(LoggerTest, WritesMessagesToFile) {
 }
 
 TEST_F(LoggerTest, AnInfoLineIsInTheFileBeforeAnyFlush) {
-    const std::string testLogPath = "test_info_on_disk.log";
+    const std::filesystem::path testLogPath = TempLog("test_info_on_disk.log");
     RemoveLogAndBackup(testLogPath);
     auto& logger = fs25vr::Logger::Instance();
     logger.SetLogFile(testLogPath);
@@ -196,7 +200,7 @@ TEST_F(LoggerTest, AnInfoLineIsInTheFileBeforeAnyFlush) {
 }
 
 TEST_F(LoggerTest, WarningAndErrorLinesAreInTheFileBeforeAnyFlush) {
-    const std::string testLogPath = "test_warning_on_disk.log";
+    const std::filesystem::path testLogPath = TempLog("test_warning_on_disk.log");
     RemoveLogAndBackup(testLogPath);
     auto& logger = fs25vr::Logger::Instance();
     logger.SetLogFile(testLogPath);
@@ -211,7 +215,7 @@ TEST_F(LoggerTest, WarningAndErrorLinesAreInTheFileBeforeAnyFlush) {
 }
 
 TEST_F(LoggerTest, ADebugLineDoesNotFlushTheFile) {
-    const std::string testLogPath = "test_debug_buffered.log";
+    const std::filesystem::path testLogPath = TempLog("test_debug_buffered.log");
     RemoveLogAndBackup(testLogPath);
     auto& logger = fs25vr::Logger::Instance();
     logger.SetLogFile(testLogPath);
@@ -228,7 +232,7 @@ TEST_F(LoggerTest, ADebugLineDoesNotFlushTheFile) {
 }
 
 TEST_F(LoggerTest, ALineWrittenWithoutWaitingHasTheLayoutOfALineFromLog) {
-    const std::string testLogPath = "test_line_layout.log";
+    const std::filesystem::path testLogPath = TempLog("test_line_layout.log");
     RemoveLogAndBackup(testLogPath);
     auto& logger = fs25vr::Logger::Instance();
     logger.SetLogFile(testLogPath);

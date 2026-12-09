@@ -5,6 +5,7 @@
 #include "luau/luau_interceptor.h"
 #include "luau/vr_bridge.h"
 #include "luacode.h"
+#include "test_temp_dir.h"
 #include <windows.h>
 #include <algorithm>
 #include <cstring>
@@ -436,12 +437,11 @@ namespace {
 
 class HostModuleLogCapture {
 public:
-    HostModuleLogCapture() : m_path(std::filesystem::temp_directory_path() / "fs25vr_host_module_test.log") {
+    HostModuleLogCapture() : m_path(m_dir.File("fs25vr_host_module_test.log")) {
         fs25vr::Logger::Instance().SetLogFile(m_path);
     }
     ~HostModuleLogCapture() {
-        fs25vr::Logger::Instance().SetLogFile(fs25vr::Logger::DefaultLogPath());
-        std::filesystem::remove(m_path);
+        fs25vr::Logger::Instance().SetLogFile({});
     }
     std::string Text() const {
         fs25vr::Logger::Instance().Flush();
@@ -449,6 +449,7 @@ public:
         return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
     }
 private:
+    fs25vr::UniqueTempDir m_dir;
     std::filesystem::path m_path;
 };
 

@@ -1,6 +1,7 @@
 #include "companion_mod_fixture.h"
 #include "core/companion_settings.h"
 #include "core/injector_runtime.h"
+#include "test_temp_dir.h"
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -10,13 +11,13 @@ namespace {
 class TempSettingsFile {
 public:
     explicit TempSettingsFile(const std::string& content)
-        : m_path(std::filesystem::temp_directory_path() / "fs25vr_menu_distance_settings_test.xml") {
+        : m_path(m_dir.File("fs25vr_menu_distance_settings_test.xml")) {
         std::ofstream out(m_path, std::ios::binary | std::ios::trunc);
         out << content;
     }
-    ~TempSettingsFile() { std::filesystem::remove(m_path); }
     const std::filesystem::path& Path() const { return m_path; }
 private:
+    fs25vr::UniqueTempDir m_dir;
     std::filesystem::path m_path;
 };
 
@@ -250,7 +251,8 @@ TEST(CompanionSettingsTest, AnythingButAFiniteNumberInTheElementIsNoValue) {
         TempSettingsFile file(EngineSettingsXml("    <menuDistance>3.000000\r\n"));
         EXPECT_FALSE(fs25vr::ReadCompanionSettingFloat(file.Path(), "menuDistance").has_value()) << "an element left open";
     }
-    EXPECT_FALSE(fs25vr::ReadCompanionSettingFloat(std::filesystem::temp_directory_path() / "fs25vr_no_such_settings.xml",
+    fs25vr::UniqueTempDir missingDir;
+    EXPECT_FALSE(fs25vr::ReadCompanionSettingFloat(missingDir.File("fs25vr_no_such_settings.xml"),
                                                    "menuDistance").has_value()) << "no file";
 }
 
@@ -320,7 +322,8 @@ TEST(MenuDistanceAtLaunchTest, WithoutAUsableSavedDistanceTheMainMenuIsAtTheDefa
         TempSettingsFile file(EngineSettingsXml("    <menuDistance>0.500000</menuDistance>\r\n"));
         EXPECT_NEAR(MainMenuDistanceAtLaunch(file.Path()), 1.5f, 0.001f) << "nor one below the range";
     }
-    EXPECT_NEAR(MainMenuDistanceAtLaunch(std::filesystem::temp_directory_path() / "fs25vr_no_such_settings.xml"), 1.5f, 0.001f)
+    fs25vr::UniqueTempDir missingDir;
+    EXPECT_NEAR(MainMenuDistanceAtLaunch(missingDir.File("fs25vr_no_such_settings.xml")), 1.5f, 0.001f)
         << "no settings file";
     EXPECT_NEAR(MainMenuDistanceAtLaunch({}), 1.5f, 0.001f) << "no file given: nothing is read";
 }
