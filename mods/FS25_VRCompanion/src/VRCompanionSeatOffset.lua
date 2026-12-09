@@ -151,12 +151,7 @@ local SEAT_AXIS_TEXTS = {
     right = { key = "vrSeatOffset_axisRight" },
 }
 
-local function showBlinkingWarning(text)
-    local mission = g_currentMission or _G.g_currentMission
-    if mission ~= nil and type(mission.showBlinkingWarning) == "function" then
-        pcall(function() mission:showBlinkingWarning(text, 2500) end)
-    end
-end
+local showBlinkingWarning = VRCompanion.showBlinkingWarning
 
 function VRCompanion:getHeadLeanInCab(cam, pose)
     local getParentFn = getParent or (_G and _G.getParent)

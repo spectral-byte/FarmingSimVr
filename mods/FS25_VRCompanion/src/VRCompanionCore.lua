@@ -49,6 +49,13 @@ function VRCompanion.nodeExists(node)
     return type(exists) ~= "function" or exists(node)
 end
 
+function VRCompanion.showBlinkingWarning(text, durationMs)
+    local mission = g_currentMission or _G.g_currentMission
+    if mission ~= nil and type(mission.showBlinkingWarning) == "function" then
+        pcall(function() mission:showBlinkingWarning(text, durationMs or 2500) end)
+    end
+end
+
 VRCompanion.LOOK_RAY_AIMER_ORDER = { "handTools", "objectGrab" }
 
 local lookRayAimers = {}

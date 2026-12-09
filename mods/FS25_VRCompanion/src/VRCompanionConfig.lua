@@ -62,9 +62,9 @@ end
 function VRCompanion:restoreHudSettingDefaults()
     self.hudGroupLayout = newDefaultHudGroupLayouts()
     restoreHudGroupVisibilityDefaults(self)
-    self.hudConvergenceDepth = self.DEFAULT_HUD_DEPTH
     self.showHudLoadNotification = self.DEFAULT_SHOW_HUD_LOAD_NOTIFICATION
     self:configureHudSafeArea(self.DEFAULT_HUD_SAFE_AREA_HORIZONTAL, self.DEFAULT_HUD_SAFE_AREA_VERTICAL)
+    self:setHudConvergenceDepth(self.DEFAULT_HUD_DEPTH)
 end
 
 VRCompanion.HUD_FILL_LEVEL_GAP = 0.004

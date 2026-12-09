@@ -324,13 +324,7 @@ function VRCompanion:consoleCommandHudReset()
     self:applyHudState(self:getHudState())
     self:saveConfiguration()
 
-    local mission = g_currentMission or _G.g_currentMission
-    if mission ~= nil and type(mission.showBlinkingWarning) == "function" then
-        pcall(function()
-            mission:showBlinkingWarning(VRCompanion.getLocalisedText("vrHud_resetDone",
-                "VR HUD: Reset to defaults (Saved)"), 2500)
-        end)
-    end
+    VRCompanion.showBlinkingWarning(VRCompanion.getLocalisedText("vrHud_resetDone", "VR HUD: Reset to defaults (Saved)"))
     return "VR HUD settings restored to their defaults and saved. Nothing else in settings.xml changed."
 end
 
