@@ -169,11 +169,26 @@ function VRCompanion:getHeadLeanInCab(cam, pose)
     return self:getSeatLeanOfVehicle(cam, camParent, x - rest.x, y - rest.y, z - rest.z)
 end
 
-function VRCompanion:onSeatSetAction()
-    if self.is2DViewActive or self:isMenuQuadShown() or self:doesMenuTakeInput() then return end
+function VRCompanion:getShownSeatTarget()
+    if self.is2DViewActive or self:isMenuQuadShown() or self:doesMenuTakeInput() then return nil end
     local cam = self:getActiveVehicleCamera()
     local model, index = self:getSeatOffsetTarget(cam)
-    if model == nil or not self:isGameShowingCamera(cam.cameraNode) then return end
+    if model == nil or not self:isGameShowingCamera(cam.cameraNode) then return nil end
+    return cam, model, index
+end
+
+function VRCompanion:onSeatResetAction()
+    local _, model, index = self:getShownSeatTarget()
+    if model == nil then return end
+    self:setSeatOffset(model, index, 0, 0, 0)
+    self:recenterView(true)
+    self:saveConfiguration()
+    showBlinkingWarning(VRCompanion.getLocalisedText("vrSeatOffset_reset", "VR seat position reset"))
+end
+
+function VRCompanion:onSeatSetAction()
+    local cam, model, index = self:getShownSeatTarget()
+    if model == nil then return end
     local pose = self:getResolvedHeadPose()
     if not pose or not pose.isValid then return end
     local leanForward, leanUp, leanRight = self:getHeadLeanInCab(cam, pose)

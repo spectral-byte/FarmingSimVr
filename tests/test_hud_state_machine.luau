@@ -1271,8 +1271,9 @@ test("RegisterActionEventsReArmsOnVehicleTransitionsAndPeriodicUpdate", function
     VRCompanion.snapRightActionEventId = nil
     VRCompanion.toggleViewActionEventId = nil
     VRCompanion.seatSetActionEventId = nil
+    VRCompanion.seatResetActionEventId = nil
     VRCompanion:registerActionEvents(true)
-    assert(registrations == 6, "Should register HUD_TOGGLE, RECENTER, SNAP_LEFT, SNAP_RIGHT, TOGGLE_VIEW, and SET_SEAT")
+    assert(registrations == 7, "Should register HUD_TOGGLE, RECENTER, SNAP_LEFT, SNAP_RIGHT, TOGGLE_VIEW, SET_SEAT, and RESET_SEAT")
     assert(VRCompanion.hudToggleActionEventId ~= nil)
     assert(VRCompanion.recenterActionEventId ~= nil)
     assert(VRCompanion.snapLeftActionEventId ~= nil)
@@ -1281,13 +1282,13 @@ test("RegisterActionEventsReArmsOnVehicleTransitionsAndPeriodicUpdate", function
     assert(VRCompanion.seatSetActionEventId ~= nil)
 
     VRCompanion:registerActionEvents(false)
-    assert(registrations == 6, "Periodic check must not re-register events that are still registered")
+    assert(registrations == 7, "Periodic check must not re-register events that are still registered")
 
     _G.g_inputBinding.events = {}
     _G.g_inputBinding.actionEvents = {}
 
     VRCompanion:registerActionEvents(false)
-    assert(registrations == 12, "Should automatically re-register missing action events")
+    assert(registrations == 14, "Should automatically re-register missing action events")
 
     _G.g_inputBinding = nil
 end)

@@ -27,6 +27,7 @@ local SIX = {
     { action = "VR_SNAP_TURN_RIGHT", idField = "snapRightActionEventId", handler = "onSnapTurnRightAction", loggedField = "snapRightLoggedOnce", fallback = "VR Snap Turn Right" },
     { action = "VR_TOGGLE_VIEW", idField = "toggleViewActionEventId", handler = "onToggleVrViewAction", loggedField = "toggleViewLoggedOnce", fallback = "Toggle VR / 2D View" },
     { action = "VR_SET_SEAT", idField = "seatSetActionEventId", handler = "onSeatSetAction", loggedField = "seatSetLoggedOnce", fallback = "Set VR Seat Position" },
+    { action = "VR_RESET_SEAT", idField = "seatResetActionEventId", handler = "onSeatResetAction", loggedField = "seatResetLoggedOnce", fallback = "Reset VR Seat Position" },
 }
 
 local registered, priorities, active, visible, texts, contexts, logs
@@ -165,7 +166,7 @@ test("OnlyTheEventsTheEngineDroppedAreRegisteredAgain", function()
     VRCompanion:registerActionEvents(true)
     local before = nextEventId
     VRCompanion:registerActionEvents(false)
-    assert(nextEventId == before, "nothing is registered again while all six are in place")
+    assert(nextEventId == before, "nothing is registered again while all seven are in place")
     local dropped = VRCompanion.recenterActionEventId
     _G.g_inputBinding.events[dropped] = nil
     VRCompanion:registerActionEvents(false)
@@ -176,7 +177,7 @@ end)
 
 test("ASeventhRowIsRegisteredLoggedOnceAndForgottenOnMapUnloadWithoutOtherChanges", function()
     local rows = VRCompanion.ACTION_EVENTS
-    assert(type(rows) == "table" and #rows == 6, "the six events are described by one table of six rows")
+    assert(type(rows) == "table" and #rows == 7, "the seven events are described by one table of seven rows")
     installBinding()
     captureLogs()
     _G.g_i18n = {
@@ -288,7 +289,7 @@ test("AChangedBindingRegistersEveryVrEventAgainAtTheNextUpdate", function()
     assert(countLogs("Input bindings changed: the VR action events are registered again.") == 1,
         "the game log says so once for changes that come before the update")
     VRCompanion:update(16.6)
-    assert(nextEventId == before + #SIX, "all six are registered again, got " .. (nextEventId - before))
+    assert(nextEventId == before + #SIX, "all seven are registered again, got " .. (nextEventId - before))
     for _, row in ipairs(SIX) do
         local id = VRCompanion[row.idField]
         assert(id ~= old[row.action] and registered[row.action].id == id, row.action .. " has a fresh event")
@@ -329,7 +330,7 @@ test("TheFrameTheControlledVehicleChangesRegistersTheEventsBeforeTheTransitionDo
     assert(ok, err)
     assert(registeredWhenTheTransitionBegan == #SIX,
         "the update has moved the events to the vehicle's context before the transition runs, got " .. tostring(registeredWhenTheTransitionBegan))
-    assert(nextEventId - before == 2 * #SIX, "and the transition registers all six again, got " .. (nextEventId - before))
+    assert(nextEventId - before == 2 * #SIX, "and the transition registers all seven again, got " .. (nextEventId - before))
     assert(contexts[#contexts] == "VEHICLE", "into the vehicle's context")
 end)
 

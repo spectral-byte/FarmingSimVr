@@ -27,7 +27,7 @@ Two parts work together:
 - **2D view toggle** between full VR and a floating virtual screen.
 - **Snap Turn** by any angle above 0 up to 360 degrees (90 by default) on foot and in vehicles.
 - **Desktop Mirror Window** that stays unscaled whatever the headset resolution.
-- **Seat Offset**: lean to where you want your eyes in a cab and press *Set VR seat position*, or type the offset in metres with `vrSeatOffset`. Each in-cab camera of each vehicle model keeps its own.
+- **Seat Offset**: lean to where you want your eyes in a cab and press *Set VR seat position*, or type the offset in metres with `vrSeatOffset`. Bind *Reset VR seat position* in the Controls screen to clear it again from the headset. Each in-cab camera of each vehicle model keeps its own.
 - **Virtual Hands**: a gloved hand drawn where each Motion Controller is held. The trigger curls the index finger and the grip the other three. The Pointer Ray starts at the index fingertip and runs along the finger.
 - **Hand Tools** (on foot): the pressure washer lance, the flashlight, the chainsaw, the spray can, the horse brush and the fishing rod (Highlands Fishing DLC) sit in your Tool Hand, the right Motion Controller unless you choose the left with `vrToolHand left`. Switch it off with `vrHandTools off`.
 - **Wheel Grab** (in the in-cab camera): squeeze the grip with a Virtual Hand at the Steering Wheel's rim and turn it to steer, with one hand or both. Switch it off on its own with `vrWheelGrab off`, and scale how far the Steering Wheel turns for each turn of your hands with `vrWheelGrabGain` (1.0 by default, from 0.5 to 3.0).
@@ -80,6 +80,7 @@ To disable VR, rename or delete `version.dll`.
 | :--- | :--- | :--- |
 | Recenter view | `NumPad 5` | L3 (left stick click, Button 11) |
 | Set VR seat position | `Right Ctrl + NumPad 5` | none; bind a pad input in the Controls screen |
+| Reset VR seat position (in a cab) | none; bind it in the Controls screen | none; bind it in the Controls screen |
 | Toggle 3D VR / 2D window | `Right Ctrl + V` or `NumPad 0` | Back (Button 9); on the Virtual Gamepad L3 + Start |
 | Cycle HUD (Full, Streamlined, Hidden) | `Right Ctrl + H` | Start (Button 10) |
 | Snap Turn left | `NumPad 4` | LB |
