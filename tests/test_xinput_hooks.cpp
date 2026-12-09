@@ -3,14 +3,19 @@
 #include "core/injector_runtime.h"
 #include "fake_openxr_runtime.h"
 #include "input/virtual_gamepad.h"
+#include "core/logger.h"
 #include "luau/vr_bridge.h"
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -42,6 +47,43 @@ struct RealSlots {
             if (state[slot] != ERROR_SUCCESS) return slot;
         }
         return -1;
+    }
+};
+
+class XInputLogCapture {
+public:
+    XInputLogCapture() : m_path(std::filesystem::temp_directory_path() / "xinput_hooks_fallback.log") {
+        fs25vr::Logger::Instance().SetLogFile(m_path);
+    }
+    ~XInputLogCapture() {
+        fs25vr::Logger::Instance().SetLogFile(fs25vr::Logger::DefaultLogPath());
+        std::filesystem::remove(m_path);
+    }
+    std::string Text() const {
+        fs25vr::Logger::Instance().Flush();
+        std::ifstream file(m_path);
+        return std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    }
+
+private:
+    std::filesystem::path m_path;
+};
+
+struct XInputLoaderStub {
+    std::vector<std::wstring> asked;
+    std::vector<std::wstring> loadable;
+
+    fs25vr::VirtualGamepad::LibraryLoader Loader() {
+        return [this](const wchar_t* name) -> HMODULE {
+            asked.push_back(name);
+            for (const auto& available : loadable) {
+                if (available == name) {
+                    HMODULE real = GetModuleHandleW(L"xinput1_4.dll");
+                    return real ? real : LoadLibraryW(L"xinput1_4.dll");
+                }
+            }
+            return nullptr;
+        };
     }
 };
 
@@ -415,4 +457,73 @@ TEST_F(XInputHooksTest, ConcurrentEvaluateRealTrampolineProbesAndConfigureToggle
     stop.store(true);
     prober.join();
     EXPECT_FALSE(pad.AreHooksInstalled());
+}
+
+TEST_F(XInputHooksTest, WithXInput14LoadableTheHooksGoOnItAndTheLogIsUnchanged) {
+    XInputLogCapture log;
+    XInputLoaderStub stub;
+    stub.loadable = { L"xinput1_4.dll", L"xinput1_3.dll", L"xinput9_1_0.dll" };
+    bridge->GetVirtualGamepad().SetLibraryLoaderForTesting(stub.Loader());
+
+    InjectorRuntime::Dependencies deps;
+    deps.vrBridge = bridge;
+    InjectorRuntime runtime(std::move(deps));
+
+    EXPECT_TRUE(bridge->GetVirtualGamepad().AreHooksInstalled());
+    EXPECT_EQ(stub.asked, std::vector<std::wstring>({ L"xinput1_4.dll" }));
+    const std::string text = log.Text();
+    EXPECT_EQ(text.find("xinput1_3"), std::string::npos) << text;
+    EXPECT_EQ(text.find("xinput9_1_0"), std::string::npos) << text;
+    EXPECT_EQ(text.find("not available"), std::string::npos) << text;
+}
+
+TEST_F(XInputHooksTest, WithoutXInput14TheHooksGoOnXInput13AndTheLogNamesIt) {
+    XInputLogCapture log;
+    XInputLoaderStub stub;
+    stub.loadable = { L"xinput1_3.dll", L"xinput9_1_0.dll" };
+    bridge->GetVirtualGamepad().SetLibraryLoaderForTesting(stub.Loader());
+
+    InjectorRuntime::Dependencies deps;
+    deps.vrBridge = bridge;
+    InjectorRuntime runtime(std::move(deps));
+
+    EXPECT_TRUE(bridge->GetVirtualGamepad().AreHooksInstalled());
+    EXPECT_EQ(stub.asked, std::vector<std::wstring>({ L"xinput1_4.dll", L"xinput1_3.dll" }));
+    const std::string text = log.Text();
+    EXPECT_NE(text.find("xinput1_3.dll"), std::string::npos) << text;
+    EXPECT_EQ(text.find("xinput9_1_0"), std::string::npos) << text;
+}
+
+TEST_F(XInputHooksTest, WithOnlyXInput910TheHooksGoOnItAndTheLogNamesIt) {
+    XInputLogCapture log;
+    XInputLoaderStub stub;
+    stub.loadable = { L"xinput9_1_0.dll" };
+    bridge->GetVirtualGamepad().SetLibraryLoaderForTesting(stub.Loader());
+
+    InjectorRuntime::Dependencies deps;
+    deps.vrBridge = bridge;
+    InjectorRuntime runtime(std::move(deps));
+
+    EXPECT_TRUE(bridge->GetVirtualGamepad().AreHooksInstalled());
+    EXPECT_EQ(stub.asked, std::vector<std::wstring>({ L"xinput1_4.dll", L"xinput1_3.dll", L"xinput9_1_0.dll" }));
+    EXPECT_NE(log.Text().find("xinput9_1_0.dll"), std::string::npos);
+}
+
+TEST_F(XInputHooksTest, WithNoXInputLibraryLoadableThereIsNoPadTheReasonSaysSoAndTheGameIsUnaffected) {
+    XInputLogCapture log;
+    XInputLoaderStub stub;
+    bridge->GetVirtualGamepad().SetLibraryLoaderForTesting(stub.Loader());
+
+    InjectorRuntime::Dependencies deps;
+    deps.vrBridge = bridge;
+    InjectorRuntime runtime(std::move(deps));
+    bridge->GetVirtualGamepad().Configure(true, true);
+
+    EXPECT_FALSE(bridge->GetVirtualGamepad().AreHooksInstalled());
+    EXPECT_EQ(stub.asked, std::vector<std::wstring>({ L"xinput1_4.dll", L"xinput1_3.dll", L"xinput9_1_0.dll" }));
+    const auto status = bridge->GetVirtualGamepad().GetStatus();
+    EXPECT_FALSE(status.present);
+    EXPECT_NE(std::string(status.reason).find("hook"), std::string::npos) << status.reason;
+    EXPECT_NE(log.Text().find("not available"), std::string::npos);
+    EXPECT_EQ(XInputGetState(99, nullptr), static_cast<DWORD>(ERROR_BAD_ARGUMENTS));
 }

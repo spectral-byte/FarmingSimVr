@@ -75,6 +75,7 @@ set(CORE_SOURCES
     src/core/perf_trace.h
     src/core/math_utils.h
     src/core/raii_utils.h
+    src/core/hresult_text.h
     src/core/camera_records.cpp
     src/core/camera_records.h
     src/core/detour.cpp

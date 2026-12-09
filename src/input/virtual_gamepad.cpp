@@ -73,6 +73,11 @@ Fn RealFunction(const FunctionDetour& detour, const std::atomic<Fn>& kept, Fn un
     return detour.IsInstalled() ? nullptr : unhookedTarget;
 }
 
+HMODULE LoadXInputLibrary(const wchar_t* name) {
+    HMODULE module = GetModuleHandleW(name);
+    return module ? module : LoadLibraryW(name);
+}
+
 }
 
 VirtualGamepad::VirtualGamepad(std::shared_ptr<OpenXrManager> openXrManager)
@@ -177,6 +182,11 @@ void VirtualGamepad::SetClockForTesting(ClockMs clock) {
 double VirtualGamepad::NowMs() const {
     if (m_clock) return m_clock();
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void VirtualGamepad::SetLibraryLoaderForTesting(LibraryLoader loader) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_libraryLoader = std::move(loader);
 }
 
 void VirtualGamepad::SetRealPadProbeForTesting(RealPadProbe probe) {
@@ -494,8 +504,24 @@ void VirtualGamepad::PlayRumble() {
 
 void VirtualGamepad::InstallHooks(std::unique_lock<std::mutex>& lock) {
     if (!m_owned || m_hooksFailed || AllHooksInstalledLocked()) return;
-    HMODULE xinput = GetModuleHandleW(L"xinput1_4.dll");
-    if (!xinput) xinput = LoadLibraryW(L"xinput1_4.dll");
+    struct Candidate {
+        const wchar_t* wide;
+        const char* narrow;
+    };
+    static constexpr Candidate kCandidates[] = {
+        { L"xinput1_4.dll", "xinput1_4.dll" },
+        { L"xinput1_3.dll", "xinput1_3.dll" },
+        { L"xinput9_1_0.dll", "xinput9_1_0.dll" },
+    };
+    HMODULE xinput = nullptr;
+    for (const Candidate& candidate : kCandidates) {
+        xinput = m_libraryLoader ? m_libraryLoader(candidate.wide) : LoadXInputLibrary(candidate.wide);
+        if (!xinput) continue;
+        if (&candidate != &kCandidates[0]) {
+            LogInfo(std::string("VirtualGamepad: xinput1_4.dll is not available; hooking ") + candidate.narrow + " instead.");
+        }
+        break;
+    }
     if (!xinput) {
         LogWarn("VirtualGamepad: xinput1_4.dll is not available; the Virtual Gamepad cannot answer the game.");
         m_hooksFailed = true;
