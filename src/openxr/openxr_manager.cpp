@@ -303,6 +303,7 @@ void OpenXrManager::Shutdown() {
     m_loggedRenderedFovValid = false;
     m_fovOverscan = m_fovOverscanSuspended.load() ? 0.0f : m_requestedFovOverscan.load();
     m_loggedEyeCopySizeMismatch = false;
+    m_loggedLayerLimit = false;
     m_loggedMissingEyeProjection = false;
     m_headPoseLocateFailures = 0;
     m_menuQuad.ClearCustomSize();
@@ -1029,11 +1030,27 @@ bool OpenXrManager::CreateEyeSwapchains(uint32_t width, uint32_t height, DXGI_FO
         LogWarn("OpenXrManager: The OpenXR runtime offers no sRGB eye swapchain format; the headset image may look washed out and too bright.");
     }
 
+    uint32_t eyeWidths[2];
+    uint32_t eyeHeights[2];
     for (uint32_t i = 0; i < 2; ++i) {
-        uint32_t eyeWidth = (width != 0) ? width : GetRecommendedEyeWidth(i);
-        uint32_t eyeHeight = (height != 0) ? height : GetRecommendedEyeHeight(i);
-        if (eyeWidth == 0) eyeWidth = 1920;
-        if (eyeHeight == 0) eyeHeight = 1080;
+        eyeWidths[i] = (width != 0) ? width : GetRecommendedEyeWidth(i);
+        eyeHeights[i] = (height != 0) ? height : GetRecommendedEyeHeight(i);
+        if (eyeWidths[i] == 0) eyeWidths[i] = 1920;
+        if (eyeHeights[i] == 0) eyeHeights[i] = 1080;
+        const uint32_t maxWidth = m_runtimeInfo.maxSwapchainImageWidth;
+        const uint32_t maxHeight = m_runtimeInfo.maxSwapchainImageHeight;
+        if ((maxWidth != 0 && eyeWidths[i] > maxWidth) || (maxHeight != 0 && eyeHeights[i] > maxHeight)) {
+            LogWarn("OpenXrManager: The eye swapchain would be " + std::to_string(eyeWidths[i]) + "x" + std::to_string(eyeHeights[i]) +
+                    " but the OpenXR runtime allows at most " + std::to_string(maxWidth) + "x" + std::to_string(maxHeight) +
+                    ". No headset image is created; lower the game's render resolution.");
+            ReleaseAndEnterPassThrough("eye swapchain larger than the runtime's limit");
+            return false;
+        }
+    }
+
+    for (uint32_t i = 0; i < 2; ++i) {
+        const uint32_t eyeWidth = eyeWidths[i];
+        const uint32_t eyeHeight = eyeHeights[i];
 
         XrSwapchainCreateInfo createInfo{XR_TYPE_SWAPCHAIN_CREATE_INFO};
         createInfo.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
@@ -1525,11 +1542,19 @@ bool OpenXrManager::SubmitMenuQuad(const XrPosef* customPose, const XrExtent2Df*
     m_lastSubmittedQuadLayer = quadLayer;
 
     XrCompositionLayerQuad cursorQuadLayer{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    bool showCursor = m_cursorOverlay.PrepareCompositionLayer(
-        quadLayer, m_menuCursorState, m_localSpace, cursorQuadLayer,
-        m_device, m_queue, m_dispatch);
-    if (EnterPassThroughIfLost(m_cursorOverlay.GetLastXrResult())) {
-        return false;
+    bool showCursor = false;
+    if (m_runtimeInfo.maxLayerCount == 1) {
+        if (!m_loggedLayerLimit) {
+            m_loggedLayerLimit = true;
+            LogWarn("OpenXrManager: The OpenXR runtime reports maxLayerCount 1; the menu is shown without the cursor quad. Use the Pointer Ray to aim.");
+        }
+    } else {
+        showCursor = m_cursorOverlay.PrepareCompositionLayer(
+            quadLayer, m_menuCursorState, m_localSpace, cursorQuadLayer,
+            m_device, m_queue, m_dispatch);
+        if (EnterPassThroughIfLost(m_cursorOverlay.GetLastXrResult())) {
+            return false;
+        }
     }
 
     const XrCompositionLayerBaseHeader* layers[2] = {

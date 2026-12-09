@@ -262,6 +262,7 @@ private:
     float m_ipd = 0.064f;
     float m_lastLoggedIpd = 0.0f;
     bool m_loggedEyeCopySizeMismatch = false;
+    bool m_loggedLayerLimit = false;
     bool m_loggedMissingEyeProjection = false;
     uint32_t m_headPoseLocateFailures = 0;
     uint64_t m_submittedFramePairCount = 0;
