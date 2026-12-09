@@ -55,6 +55,8 @@ std::vector<std::string> ParseModDescSourceFiles(const std::string& modDescXml);
 std::filesystem::path ResolveProjectPath(const std::string& relativePath);
 
 int LoadCompanionMod(lua_State* L, std::string* errorOut = nullptr);
+int LuauLoadCachedSource(lua_State* L, const std::string& code, const char* chunkName);
+bool ReadCachedProjectFile(const std::filesystem::path& resolvedPath, std::string* contentOut);
 
 struct LuauExecutionResult {
     bool success = false;
@@ -87,6 +89,7 @@ private:
     std::vector<std::string> expectedHookErrors_;
 
     void InitializeEnvironment();
+    LuauExecutionResult ExecuteLoadedChunk(int loadResult, int errFuncIdx);
     static int LuauExpectHookError(lua_State* L);
     static int LuauPrint(lua_State* L);
     static int LuauLoadString(lua_State* L);

@@ -30,6 +30,7 @@ FetchContent_Declare(
     GIT_TAG f2448a8797c85814aa892efc1ab8707900fbcc78 # release-1.1.63
 )
 FetchContent_MakeAvailable(OpenXR)
+set_property(DIRECTORY "${openxr_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)
 if(MSVC)
     set_target_properties(openxr_loader PROPERTIES
         MSVC_RUNTIME_LIBRARY "${CMAKE_MSVC_RUNTIME_LIBRARY}")
@@ -41,7 +42,10 @@ FetchContent_Declare(
     GIT_TAG b514bdc898e2951020cbdca1304b75f5950d1f59 # v1.15.2
 )
 set(gtest_force_shared_crt OFF CACHE BOOL "" FORCE)
+set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
+set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(googletest)
+set_property(DIRECTORY "${googletest_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)
 
 set(LUAU_BUILD_CLI OFF CACHE BOOL "Do not build Luau CLI" FORCE)
 set(LUAU_BUILD_TESTS OFF CACHE BOOL "Do not build Luau tests" FORCE)
@@ -52,6 +56,7 @@ FetchContent_Declare(
     GIT_TAG c2e72666d9925b4d76d1e6689b176b770e52998c # 0.662 (FS25VR_LUAU_TAG)
 )
 FetchContent_MakeAvailable(luau)
+set_property(DIRECTORY "${luau_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)
 
 FetchContent_Declare(
     minhook
@@ -59,6 +64,7 @@ FetchContent_Declare(
     GIT_TAG c3fcafdc10146beb5919319d0683e44e3c30d537 # v1.3.4
 )
 FetchContent_MakeAvailable(minhook)
+set_property(DIRECTORY "${minhook_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)
 
 if(MSVC)
     set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "/Zi /DNDEBUG")
