@@ -96,6 +96,19 @@ TEST_F(HandToolOffsetPersistenceTest, AnEntryRemovedFromTheFileFallsBackToTheDef
     EXPECT_NEAR(Number("offset('spraycan').position.x"), sprayX, 1e-6);
 }
 
+TEST_F(HandToolOffsetPersistenceTest, ADirectCallOfTheLoadHookKeepsTheOffsetsTheFileDoesNotHave) {
+    Command(", 'lance', 'nudge', '0.05', '0', '0'");
+    const double lanceX = Number("offset('lance').position.x");
+    ASSERT_EQ(RunLuauChunk(L, R"luau(
+        for key in pairs(savedXml) do
+            if string.find(key, 'andToolOffset', 1, true) then savedXml[key] = nil end
+        end
+    )luau", "=removeOffsets"), 0);
+
+    ASSERT_EQ(RunLuauChunk(L, "VRCompanion:loadHandToolOffsets(2, { getFloat = getXMLFloat })", "=directLoad"), 0);
+    EXPECT_NEAR(Number("offset('lance').position.x"), lanceX, 1e-6);
+}
+
 TEST_F(HandToolOffsetPersistenceTest, AToolResetGoesBackToTheDefaultAndIsSaved) {
     const double lanceX = Number("offset('lance').position.x");
     Command(", 'lance', 'nudge', '0.05', '0', '0'");

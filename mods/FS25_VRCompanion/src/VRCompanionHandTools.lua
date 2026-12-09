@@ -216,6 +216,12 @@ local function offsetDiffersFromDefault(kind, offset)
     return false
 end
 
+local function normalizedRotation(q)
+    local length = math.sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w)
+    if not (length > 0) then return nil end
+    return { x = q.x / length, y = q.y / length, z = q.z / length, w = q.w / length }
+end
+
 function VRCompanion:resetHandToolOffsets()
     for kind, default in pairs(DEFAULT_HANDLE_OFFSETS) do
         self.HAND_TOOL_HANDLE_OFFSETS[kind] = copyOffset(default)
@@ -239,7 +245,6 @@ function VRCompanion:saveHandToolOffsets(xmlFile, xml)
 end
 
 function VRCompanion:loadHandToolOffsets(xmlFile, xml)
-    self:resetHandToolOffsets()
     if type(xml.getFloat) ~= "function" then return end
     for _, entry in ipairs(SUPPORTED_TOOLS) do
         local offset = self.HAND_TOOL_HANDLE_OFFSETS[entry.kind]
@@ -249,7 +254,7 @@ function VRCompanion:loadHandToolOffsets(xmlFile, xml)
                 local value = xml.getFloat(xmlFile, key .. ".position#" .. axis)
                 if VRCompanion.isFiniteNumber(value) then offset.position[axis] = value end
             end
-            local rotation, length = {}, 0
+            local rotation = {}
             for _, axis in ipairs(OFFSET_ROTATION_AXES) do
                 local value = xml.getFloat(xmlFile, key .. ".rotation#" .. axis)
                 if not VRCompanion.isFiniteNumber(value) then
@@ -257,12 +262,11 @@ function VRCompanion:loadHandToolOffsets(xmlFile, xml)
                     break
                 end
                 rotation[axis] = value
-                length = length + value * value
             end
-            if rotation ~= nil and length > 0 then
-                length = math.sqrt(length)
+            local normalized = rotation ~= nil and normalizedRotation(rotation) or nil
+            if normalized ~= nil then
                 for _, axis in ipairs(OFFSET_ROTATION_AXES) do
-                    offset.rotation[axis] = rotation[axis] / length
+                    offset.rotation[axis] = normalized[axis]
                 end
             end
         end
@@ -1498,12 +1502,7 @@ local function updateHaptics(self, dt)
     end
 end
 
-local function showBlinkingWarning(text)
-    local mission = g_currentMission or _G.g_currentMission
-    if mission ~= nil and type(mission.showBlinkingWarning) == "function" then
-        pcall(function() mission:showBlinkingWarning(text, 2500) end)
-    end
-end
+local showBlinkingWarning = VRCompanion.showBlinkingWarning
 
 local function l10nText(key)
     return VRCompanion.getLocalisedText(key, nil)
@@ -2128,8 +2127,7 @@ function VRCompanion:consoleCommandHandToolOffset(kind, action, a, b, c)
         end
         local turn = quaternionProduct(quaternionAbout("z", rz), quaternionProduct(quaternionAbout("y", ry), quaternionAbout("x", rx)))
         local q = quaternionProduct(turn, { x = offset.rotation.x, y = offset.rotation.y, z = offset.rotation.z, w = offset.rotation.w })
-        local length = math.sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w)
-        offset.rotation = { x = q.x / length, y = q.y / length, z = q.z / length, w = q.w / length }
+        offset.rotation = normalizedRotation(q) or offset.rotation
     else
         return TUNING_USAGE
     end
