@@ -29,17 +29,13 @@ function Invoke-ScriptInProcess {
         [Parameter(Mandatory = $true)]
         [string]$ScriptPath,
         [hashtable]$Parameters = @{},
-        [object[]]$Arguments = @(),
-        [hashtable]$Environment = @{},
-        [string]$WorkingDirectory = ""
+        [hashtable]$Environment = @{}
     )
 
     if ($null -eq $Parameters) { $Parameters = @{} }
-    if ($null -eq $Arguments) { $Arguments = @() }
     if ($null -eq $Environment) { $Environment = @{} }
 
     $resolvedScriptPath = (Resolve-Path -LiteralPath $ScriptPath -ErrorAction Stop).ProviderPath
-    $workDir = if ($WorkingDirectory) { (Resolve-Path -LiteralPath $WorkingDirectory -ErrorAction Stop).ProviderPath } else { (Get-Location).ProviderPath }
 
     $savedEnv = New-Object System.Collections.Hashtable([StringComparer]::OrdinalIgnoreCase)
     foreach ($entry in [Environment]::GetEnvironmentVariables().GetEnumerator()) {
@@ -59,24 +55,20 @@ function Invoke-ScriptInProcess {
         $iss = [InitialSessionState]::CreateDefault2()
         $runspace = [RunspaceFactory]::CreateRunspace($iss)
         $runspace.Open()
-        $runspace.SessionStateProxy.Path.SetLocation($workDir)
+        $runspace.SessionStateProxy.Path.SetLocation((Get-Location).ProviderPath)
 
         $ps = [PowerShell]::Create()
         $ps.Runspace = $runspace
         $ps.AddScript({
-            param([string]$__scriptPath, [hashtable]$__named, [object[]]$__positional)
+            param([string]$__scriptPath, [hashtable]$__named)
             $global:LASTEXITCODE = 0
-            if ($__named.Count -gt 0 -and $__positional.Count -gt 0) {
-                & $__scriptPath @__named @__positional
-            } elseif ($__named.Count -gt 0) {
+            if ($__named.Count -gt 0) {
                 & $__scriptPath @__named
-            } elseif ($__positional.Count -gt 0) {
-                & $__scriptPath @__positional
             } else {
                 & $__scriptPath
             }
             $__scriptOk = $?
-        }).AddArgument($resolvedScriptPath).AddArgument($Parameters).AddArgument($Arguments) | Out-Null
+        }).AddArgument($resolvedScriptPath).AddArgument($Parameters) | Out-Null
 
         $outputRecords = $null
         $thrownMessage = $null

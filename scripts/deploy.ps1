@@ -30,24 +30,7 @@ function Get-ModsDirectory([string]$myGamesDir) {
     $directory
 }
 
-function Assert-TarSucceeded([string]$zipPath) {
-    if ($LASTEXITCODE -ne 0) {
-        $exitCode = $LASTEXITCODE
-        Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
-        Write-Error "tar.exe failed to create $zipPath (exit code $exitCode)."
-    }
-}
-
-function Invoke-Tar([string]$zipPath, [string[]]$arguments) {
-    $previous = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    try {
-        & tar.exe -a -cf $zipPath @arguments
-    } finally {
-        $ErrorActionPreference = $previous
-    }
-    Assert-TarSucceeded $zipPath
-}
+. (Join-Path $PSScriptRoot "tar_archive.ps1")
 
 if (-not (Test-Path -LiteralPath $builtDll -PathType Leaf)) {
     Write-Error "build\version.dll not found. Build project first (cmake --build build --target injector)."

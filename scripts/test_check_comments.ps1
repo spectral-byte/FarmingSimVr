@@ -35,21 +35,17 @@ function Read-Baseline([string]$root) {
 function Invoke-CommentCheck([string]$root, [switch]$Update) {
     $parameters = @{ Root = $root }
     if ($Update) { $parameters["Update"] = $true }
-    $result = Invoke-ScriptInProcess -ScriptPath $script -Parameters $parameters
-    [pscustomobject]@{
-        ExitCode = $result.ExitCode
-        Message  = $result.Output
-    }
+    Invoke-ScriptInProcess -ScriptPath $script -Parameters $parameters
 }
 
 function Assert-Passed($result) {
-    if ($result.ExitCode -ne 0) { throw "expected the check to pass, it exited $($result.ExitCode): $($result.Message)" }
+    if ($result.ExitCode -ne 0) { throw "expected the check to pass, it exited $($result.ExitCode): $($result.Output)" }
 }
 
 function Assert-Rejected($result, [string[]]$mentioning) {
-    if ($result.ExitCode -eq 0) { throw "expected the check to fail, it passed: $($result.Message)" }
+    if ($result.ExitCode -eq 0) { throw "expected the check to fail, it passed: $($result.Output)" }
     foreach ($text in $mentioning) {
-        if (-not $result.Message.Contains($text)) { throw "expected the message to mention '$text', got: $($result.Message)" }
+        if (-not $result.Output.Contains($text)) { throw "expected the message to mention '$text', got: $($result.Output)" }
     }
 }
 

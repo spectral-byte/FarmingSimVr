@@ -11,24 +11,7 @@ $releaseDir = Join-Path $repoRoot "build\release"
 $modDescPath = Join-Path $companionDir "modDesc.xml"
 $licensePath = Join-Path $repoRoot "LICENSE"
 
-function Assert-TarSucceeded([string]$zipPath) {
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $zipPath)) {
-        $exitCode = $LASTEXITCODE
-        Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
-        Write-Error "tar.exe failed to create $zipPath (exit code $exitCode)."
-    }
-}
-
-function Invoke-Tar([string]$zipPath, [string[]]$arguments) {
-    $previous = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    try {
-        & tar.exe -a -cf $zipPath @arguments
-    } finally {
-        $ErrorActionPreference = $previous
-    }
-    Assert-TarSucceeded $zipPath
-}
+. (Join-Path $PSScriptRoot "tar_archive.ps1")
 
 Write-Host "Packaging FS25 VR Release..."
 
@@ -414,12 +397,8 @@ $iscc = @(
 if (-not $iscc) {
     Write-Error "Inno Setup compiler (ISCC.exe) not found. Install Inno Setup 6 (choco install innosetup)."
 }
-$previous = $ErrorActionPreference
-$ErrorActionPreference = "Continue"
-try {
+Invoke-NativeCommand {
     & $iscc "/DAppVersion=$version" "/DAssetVersion=$assetVersion" "/DStageDir=$bundleDir" "/DOutputDir=$releaseDir" (Join-Path $repoRoot "installer\fs25_vr.iss")
-} finally {
-    $ErrorActionPreference = $previous
 }
 if ($LASTEXITCODE -ne 0) {
     Write-Error "Inno Setup failed to build the Installer (exit code $LASTEXITCODE)."
