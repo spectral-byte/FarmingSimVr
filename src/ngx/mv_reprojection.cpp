@@ -296,12 +296,13 @@ RenderRegion ResolveRenderRegion(const RenderRegion& requested, uint32_t mvWidth
     RenderRegion full;
     full.width = (std::min)(mvWidth, depthWidth);
     full.height = (std::min)(mvHeight, depthHeight);
+    if (requested.width == 0 || requested.height == 0) return full;
     if (requested.mvBaseX >= mvWidth || requested.mvBaseY >= mvHeight || requested.depthBaseX >= depthWidth ||
         requested.depthBaseY >= depthHeight) {
         return full;
     }
     RenderRegion r = requested;
-    if (r.width == 0 || r.height == 0 || r.width > full.width || r.height > full.height) {
+    if (r.width > full.width || r.height > full.height) {
         r.width = full.width;
         r.height = full.height;
     }

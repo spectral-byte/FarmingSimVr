@@ -255,7 +255,16 @@ MvPassRunResult UpscalerMvPassRunner::Run(const MvPassInputs& inputs, std::vecto
     res.handled = true;
     res.swapped = (result.output != inputs.motionVectors);
     res.output = result.output;
+    res.regionResolved = result.regionResolved;
+    res.region = result.region;
     return res;
+}
+
+void ApplyResolvedRegion(MvProjectionDiag& diag, const MvPassRunResult& result) {
+    if (!result.regionResolved) return;
+    diag.hasRegion = true;
+    diag.region = result.region;
+    diag.aspect = mvreproj::RegionAspect(result.region);
 }
 
 bool BuildMvCorrectionRequest(const mvreproj::CorrectionPlan& plan, float mvScaleX, float mvScaleY,

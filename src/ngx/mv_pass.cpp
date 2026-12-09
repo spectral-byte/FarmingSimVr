@@ -493,6 +493,8 @@ public:
         ReleaseRetired();
 
         MvPassResult ok;
+        ok.regionResolved = true;
+        ok.region = region;
         ID3D12PipelineState* correctPso = m_correctPso.Get();
         bool capturing = false;
         if (in.correction && in.correction->objectMotion.mode != ObjectMotionMode::Off) {
@@ -1206,11 +1208,7 @@ std::string FormatMvProjectionLine(const char* logPrefix, const char* unit, uint
        << " projOffset=(" << d.projOffsetX << ", " << d.projOffsetY << ") aspect=" << d.aspect
        << " depthModel=" << (d.infinite ? "infinite" : "finite") << " depthSource=" << d.depthSource;
     if (d.hasRegion) {
-        if (d.region.width && d.region.height) {
-            ss << " subrect=" << d.region.width << "x" << d.region.height;
-        } else {
-            ss << " subrect=full-texture";
-        }
+        ss << " subrect=" << d.region.width << "x" << d.region.height;
         ss << " mvBase=(" << d.region.mvBaseX << ", " << d.region.mvBaseY << ") depthBase=(" << d.region.depthBaseX
            << ", " << d.region.depthBaseY << ")";
     }
