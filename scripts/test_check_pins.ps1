@@ -27,21 +27,17 @@ function Edit-File([string]$path, [string]$pattern, [string]$replacement) {
 }
 
 function Invoke-PinCheck([string]$root) {
-    $result = Invoke-ScriptInProcess -ScriptPath $script -Parameters @{ Root = $root }
-    [pscustomobject]@{
-        ExitCode = $result.ExitCode
-        Message  = $result.Output
-    }
+    Invoke-ScriptInProcess -ScriptPath $script -Parameters @{ Root = $root }
 }
 
 function Assert-Passed($result) {
-    if ($result.ExitCode -ne 0) { throw "expected the check to pass, it exited $($result.ExitCode): $($result.Message)" }
+    if ($result.ExitCode -ne 0) { throw "expected the check to pass, it exited $($result.ExitCode): $($result.Output)" }
 }
 
 function Assert-Rejected($result, [string[]]$mentioning) {
-    if ($result.ExitCode -eq 0) { throw "expected the check to fail, it passed: $($result.Message)" }
+    if ($result.ExitCode -eq 0) { throw "expected the check to fail, it passed: $($result.Output)" }
     foreach ($text in $mentioning) {
-        if ($result.Message -notlike "*$text*") { throw "expected the message to mention '$text', got: $($result.Message)" }
+        if ($result.Output -notlike "*$text*") { throw "expected the message to mention '$text', got: $($result.Output)" }
     }
 }
 
