@@ -100,6 +100,7 @@ const char* FidelityFxInterceptor::DescribeMvFixState() const {
 }
 
 bool FidelityFxInterceptor::ApplyMvCorrection(ffxDispatchDescUpscale& desc, uint32_t createFlags, uint32_t eye,
+                                              bool alternatesEyeContexts, bool discontinuity,
                                               uint64_t dispatchIndex, ffxApiResource& savedMv, const char*& state) {
     VRBridge* bridge = GetVRBridge();
     state = "off";
@@ -137,6 +138,10 @@ bool FidelityFxInterceptor::ApplyMvCorrection(ffxDispatchDescUpscale& desc, uint
                                  bridge->GetRenderingMode() == VRRenderingMode::AFR ? mvreproj::kAfrEyeStride : 1.0f,
                                  false, correctionRequest, state)) {
         correctionRequest.region = region;
+        if (alternatesEyeContexts) {
+            correctionRequest.objectMotion = m_mvRunner.PlanObjectMotion(
+                bridge->GetRenderingMode() == VRRenderingMode::SequentialDualPass, eye, discontinuity, resolved);
+        }
         correction = &correctionRequest;
     }
 
@@ -602,6 +607,7 @@ ffxReturnCode_t FidelityFxInterceptor::Intercept_Dispatch(ffxContext* context, c
     if (lastMode != -1 && lastMode != currentMode) {
         host->TriggerDiscontinuityFlush();
         host->ArmDiagnostics();
+        host->m_mvRunner.InvalidateObjectMotion();
     }
     bool isDualPass = bridge && bridge->GetRenderingMode() == VRRenderingMode::SequentialDualPass;
 
@@ -615,6 +621,7 @@ ffxReturnCode_t FidelityFxInterceptor::Intercept_Dispatch(ffxContext* context, c
         }
     }
     bool needReset = host->ConsumeDiscontinuity(contextIndex);
+    if (needReset) host->m_mvRunner.InvalidateObjectMotion();
     bool wroteReset = false;
     if (needReset && !upscale->reset) {
         upscale->reset = true;
@@ -625,8 +632,11 @@ ffxReturnCode_t FidelityFxInterceptor::Intercept_Dispatch(ffxContext* context, c
     ffxApiResource savedMv{};
     const char* mvState = "off";
     bool swappedMv = false;
-    if (!bypass) {
+    if (bypass) {
+        host->m_mvRunner.InvalidateObjectMotion();
+    } else {
         swappedMv = host->ApplyMvCorrection(*upscale, virtualContext->flags, contextIndex == 1 ? 1u : 0u,
+                                            virtualContext->right != nullptr, needReset,
                                             host->m_dispatchCount.load(), savedMv, mvState);
     }
 

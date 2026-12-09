@@ -157,6 +157,7 @@ public:
     bool SetMvFixEnabled(bool enabled);
     bool IsMvFixEnabled() const { return m_mvRunner.IsEnabled(); }
     bool IsMvFixDisabledForSession() const { return m_mvRunner.IsDisabledForSession(); }
+    bool IsObjectMotionDisabled() const { return m_mvRunner.IsObjectMotionDisabled(); }
     std::string GetMvFixDisableReason() const;
     void SetDepthModelInfinite(bool infinite);
     bool IsDepthModelInfinite() const { return m_depthModelInfinite.load(); }
