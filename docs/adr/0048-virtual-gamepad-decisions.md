@@ -212,7 +212,7 @@ This record holds the non-obvious decisions behind the Virtual Gamepad on both s
   - the Pointer Hand's trigger while the Pointer Ray is on a Click Point: it clicks it and reads released on the pad
     - the grip of a hand holding the Steering Wheel: it steers and reads released on the pad
 
-  and in both the held-input rule: an input already held on the pad when the use would begin keeps its binding until it is let go, and the use does not act on it. Prior art: test_wheel_grab_pointer.cpp and test_virtual_gamepad.cpp.
+  and in both the held-input rule: an input already held on the pad when the use would begin keeps its binding until it is let go, and the use does not act on it. Prior art: the `pointer` section of test_wheel_grab.cpp and test_virtual_gamepad.cpp.
 
   The cab is at the world origin facing +Z with the head at the tracking space origin (see wheel_grab_test_support.h).
 

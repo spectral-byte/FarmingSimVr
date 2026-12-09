@@ -269,17 +269,8 @@ add_executable(fs25_vr_tests
     tests/test_pointer_hand_switch.cpp
     tests/test_virtual_gamepad_buttons.cpp
     tests/test_menu_scroll_back.cpp
-    tests/test_wheel_grab_steering_wrap.cpp
-    tests/test_wheel_grab_shared_steering.cpp
+    tests/test_wheel_grab_steering.cpp
     tests/test_wheel_grab.cpp
-    tests/test_wheel_grab_pinned_hand.cpp
-    tests/test_wheel_grab_vehicles.cpp
-    tests/test_wheel_grab_pointer.cpp
-    tests/test_wheel_grab_ending.cpp
-    tests/test_wheel_grab_two_hands.cpp
-    tests/test_wheel_grab_gain.cpp
-    tests/test_wheel_grab_rim.cpp
-    tests/test_wheel_grab_gain_pull_away.cpp
     tests/test_grab_module.cpp
     tests/test_cab_joystick_input.cpp
     tests/test_cab_joystick_game_changes.cpp
@@ -338,16 +329,8 @@ add_executable(fs25_vr_tests
     tests/test_stereo_dialogs.cpp
     tests/test_fish_catch_auto_answer.cpp
     tests/test_settings_subsystems.cpp
-    tests/test_object_grab_aim.cpp
-    tests/test_object_grab_carry.cpp
-    tests/test_object_grab_diagnostics.cpp
-    tests/test_object_grab_feedback.cpp
-    tests/test_object_grab_game_actions.cpp
-    tests/test_object_grab_grip.cpp
-    tests/test_object_grab_off_hand.cpp
-    tests/test_object_grab_snap.cpp
-    tests/test_object_grab_throw.cpp
-    tests/test_object_grab_wraps.cpp
+    tests/test_object_grab.cpp
+    tests/test_object_grab_game.cpp
     tests/test_animated_objects.cpp
     tests/test_animated_objects_haptics.cpp
     tests/test_animated_objects_nearer.cpp
