@@ -95,10 +95,6 @@
 5 tests/test_menu_pointer.cpp
 5 tests/test_menu_pointer_panel.cpp
 108 tests/test_mv_reprojection.cpp
-5 tests/test_object_grab_aim.cpp
-1 tests/test_object_grab_carry.cpp
-2 tests/test_object_grab_off_hand.cpp
-1 tests/test_object_grab_snap.cpp
 19 tests/test_openxr_manager.cpp
 4 tests/test_openxr_motion_controllers.cpp
 9 tests/test_outside_camera.luau
@@ -126,11 +122,4 @@
 4 tests/test_vr_bridge.cpp
 1 tests/test_vr_bridge_collector.cpp
 8 tests/test_vr_bridge_per_frame_allocation.cpp
-4 tests/test_wheel_grab.cpp
-1 tests/test_wheel_grab_ending.cpp
-6 tests/test_wheel_grab_pinned_hand.cpp
-1 tests/test_wheel_grab_pointer.cpp
-2 tests/test_wheel_grab_steering_wrap.cpp
-4 tests/test_wheel_grab_two_hands.cpp
-2 tests/test_wheel_grab_vehicles.cpp
 8 tests/wheel_grab_test_support.h

@@ -172,27 +172,28 @@ This record holds the non-obvious decisions behind Object Grab: aiming the empty
 - **`VirtualGamepadObjectGrabTest`**: A test of Object Grab that reads what the game reads from the Virtual Gamepad: the mod started on a player on foot with the game's hands, the Virtual Gamepad on and the game clock set (the in-use timeout is measured on it). The suite name is one the filter for the Companion Mod tests (VirtualGamepad\*) covers.
 - **`VirtualGamepadObjectGrabTest`, `Pad`**: What the game reads from XInput slot 3, the highest free slot of a machine without real pads.
 
-### `tests/test_object_grab_aim.cpp`
+### `tests/test_object_grab.cpp`
 
 - **`CompanionModTest.OnFootWithEmptyHandsTheGameHoldsNoHandToolAndTheHandAimsThem`**: The game's empty hands are Player.hands, held while no Hand Tool is: Player:getHeldHandTool() is nil then (the game's holders and winches read it that way), and answers the Hand Tool once one is held.
 - **`CompanionModTest.ATouchingHandPicksUpWhatItTouchesAndAnObjectOutOfReachIsNotPickedUp`**: A hand that touches the object: its fingertip is at the surface (or has gone a few centimetres into it). The ray starts further back so that the hit is not under the 0.5 m minimum distance of the hands target type.
 - **`CompanionModTest.TheEmptyHandsAreNotAnUnsupportedHandTool`**: The game counts its empty hands as a hand tool; here they are none, so the Hand Tools' diagnostics do not call them an unsupported tool.
 
-### `tests/test_object_grab_carry.cpp`
-
 - **`VirtualGamepadObjectGrabCarryTest.TheRotationNodeGoesToWhereTheHandHoldsTheObjectWhateverTheKinematicNodesOffset`, `ASSERT_EQ(RunLuauChunk(L, "setTranslation(rotationNode(), 0.3, -0.2, 0.5)", "...`**: The rotation node's offset from the kinematic node is set by the game's server at the grab (the node is not at the kinematic node's origin): the kinematic node is placed so that the rotation node still lands in the hand.
 - **`VirtualGamepadObjectGrabCarryTest.TheDirtyFlagIsRaisedEachUpdateAndTheJointFrameIsSetWhenTheGameHasAJointOnTheServer`, `ASSERT_EQ(RunLuauChunk(L, "hands.isServer = false; StubHandTool.jointFrames =...`**: A client sends the rotation node's pose in the stream and the server applies it: it does not set the joint frame itself.
 - **`VirtualGamepadObjectGrabCarryTest.SwitchingObjectGrabOffWhileCarryingDropsTheObjectThroughTheGameOnce`**: A carry that Object Grab itself ends The game keeps carrying along its own look ray if nobody lets go: the object would jump to the head's ray with the grip still on the pad. So when Object Grab ends the carry (it is switched off, the Motion Controllers are, or it gave up) the hands drop what they hold.
 - **`VirtualGamepadObjectGrabCarryTest.TheCarrysPlacementLeavesTheNodesAloneForHandsThatAreNotHeldAsTheGamesOwnDoes`**: The game's guards stay The game's updateKinematicNode does nothing for hands that are not held, or whose player is not the owner. Taking over the placement must not place the nodes then either (a frame can run between the hands being put away and the carry being seen to end).
+- **`kKeepListenerStill`**: The Cyclopean Audio Listener Node (the head's place in the world) stays where it is from now on: the mod's camera chain may move it with the head pose every frame, and this makes it ignore that.
+- **`VirtualGamepadObjectGrabThrowTest.AJumpOfTheTrackingSpaceInTheWorldJustBeforeTheLetGoIsNotASwing`**: The Recenter above only drops the mod's own memory of the hand's movement. The tracking space moving UNDER the player with the head placement (the Cyclopean Audio Listener Node) staying put makes the hand's place in the world jump without the hand moving: the mod sees it in where the tracking space's origin is, and must not take it for a swing.
 
-### `tests/test_object_grab_off_hand.cpp`
+- **`kBaleAhead`, `kHandX`**: A small loose object straight ahead of a hand pointing at tracking (0.4, -0.2, -0.3). In the world of the on-foot harness the player looks along +Z and tracking x and z are mirrored, so the hand's fingertip is at world (-0.4, -0.2, 0.3) and the object 1.2 m ahead of it, level with the hand and well to the side of where the head looks; light enough for the game's hands.
+- **`aim`, `kReachBehind`**: The ray the targeter casts when the Pointer Hand aims starts at the Pointer Ray's origin moved back along the finger by the reach behind, so that an object a touching hand is in is above the hands target's 0.5 m minimum, and runs along the finger.
+- **`snap`, `SharpPulsesAfter`**: The haptic pulses counted are the sharp ones: the grab is 0.6 and the ray landing on an object 0.25.
+
+### `tests/test_object_grab_game.cpp`
 
 - **`kRaycastStub`**: The engine's physics ray cast the mod uses for the check (raycastClosest, synchronous, calling back with the node it hit), over every object the game knows (StubHandTool.looseObjects), and a targeter whose answer to a look ray comes one update late (the real targeter's ray cast is asynchronous).
 
-### `tests/test_object_grab_throw.cpp`
-
-- **`kKeepListenerStill`**: The Cyclopean Audio Listener Node (the head's place in the world) stays where it is from now on: the mod's camera chain may move it with the head pose every frame, and this makes it ignore that.
-- **`VirtualGamepadObjectGrabThrowTest.AJumpOfTheTrackingSpaceInTheWorldJustBeforeTheLetGoIsNotASwing`**: The Recenter above only drops the mod's own memory of the hand's movement. The tracking space moving UNDER the player with the head placement (the Cyclopean Audio Listener Node) staying put makes the hand's place in the world jump without the hand moving: the mod sees it in where the tracking space's origin is, and must not take it for a swing.
+- **`off_hand`**: The right hand points at tracking (kHandX + 0.8, ...), well beside the bale; the left hand is at the bale, a little to the side of where the right hand would be (the geometry is that of the `grip` section of test_object_grab.cpp: the bale is 1.2 m ahead of a fingertip at kHandX).
 
 ## Status
 Accepted.
