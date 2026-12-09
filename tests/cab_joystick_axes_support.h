@@ -6,9 +6,6 @@
 
 namespace cab_joystick_test {
 
-constexpr int kArm = 1;
-constexpr int kBucket = 2;
-
 inline const std::string& AxesStubs() {
     static const std::string stubs = StubChunk("cylindered_joystick_axes");
     return stubs;

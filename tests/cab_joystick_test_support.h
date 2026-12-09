@@ -19,6 +19,33 @@ using wheel_grab_test::Point;
 
 constexpr double kStickReach = 0.12;
 
+constexpr int kArm = 1;
+constexpr int kBucket = 2;
+constexpr int kTool = 2;
+
+inline bool Contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+
+inline double Distance(const Point& a, const Point& b) {
+    return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
+}
+
+inline size_t PulsesTo(const FakeTrackedHeadset& headset, int hand) {
+    size_t count = 0;
+    for (const auto& pulse : headset.HapticPulses()) {
+        if (pulse.hand == hand) ++count;
+    }
+    return count;
+}
+
+inline void FreshState(lua_State*& L) {
+    s_capturedLogs.clear();
+    lua_close(L);
+    L = luaL_newstate();
+    luaL_openlibs(L);
+    lua_pushcclosure(L, &MockPrint, "print", 0);
+    lua_setglobal(L, "print");
+}
+
 inline double Rad(double degrees) { return degrees * kPi / 180.0; }
 
 struct StartOptions {
