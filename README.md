@@ -95,6 +95,7 @@ Open the console with `` ` `` / `~`. Commands that take arguments print their us
 
 | Command | Purpose |
 | :--- | :--- |
+| `vrStatus` | Print a summary of the VR state, one field per line, to the console and `log.txt`, ready to paste into a bug report: the Companion Mod and Injector versions, the Stereo Presentation Mode, whether 2D Floating Window Mode is on, the camera (in-cab, Outside Camera or on foot) with its Seat Offset in a cab, the HUD Depth, Menu Distance and dialog depth, the active upscaler with its Per-Eye Motion Vector Correction state and auto-near estimate, and the OpenXR interaction profile of each hand. A field an older Injector cannot report reads `unavailable` |
 | `vrRenderingMode <afr\|dualpass\|toggle>` | Switch stereo mode |
 | `vrDesktopMirror [on\|off]` | Turn the Desktop Mirror Window on or off while the headset is in use, to save on a small amount of performance. Nothing changes in the headset. It shows by itself while the headset is asleep or on the dashboard and before a savegame has loaded. Saved, on by default. No arguments reports the current state |
 | `vrMouseConfinement [on\|off]` | Keep the Desk Mouse on the game picture while the headset is in use and the game window has focus. Takes effect at once. It always holds in the main menu until a savegame has loaded, and again after you leave to the main menu. Saved, on by default. No arguments reports the current state |
