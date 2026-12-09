@@ -467,6 +467,33 @@ function VRCompanion:consoleCommandDlssMvFix(arg)
     end
 end
 
+function VRCompanion:consoleCommandDlssObjMotion(arg)
+    local value = arg ~= nil and string.lower(tostring(arg)) or ""
+    local enable
+    if value == "on" or value == "true" or value == "1" then
+        enable = true
+    elseif value == "off" or value == "false" or value == "0" then
+        enable = false
+    else
+        return "Usage: vrDlssObjMotion <on|off>"
+    end
+    local bridge = VRBridge or (_G and _G.VRBridge)
+    if bridge == nil or type(bridge.setDlssObjMotion) ~= "function" then
+        return "VRBridge.setDlssObjMotion is not available."
+    end
+    local active = bridge.setDlssObjMotion(enable)
+    local message
+    if not enable then
+        message = "Object motion recovery (vrDlssObjMotion) is off"
+    elseif active then
+        message = "Object motion recovery (vrDlssObjMotion) is on"
+    else
+        message = "Object motion recovery (vrDlssObjMotion) is on but not active (it needs vrDlssMvFix on and stays off for the session after a failure; see fs25_vr.log)"
+    end
+    print("[FS25_VR] " .. message)
+    return message
+end
+
 function VRCompanion:consoleCommandDlssDepthModel(arg)
     local value = arg ~= nil and string.lower(tostring(arg)) or ""
     local infinite

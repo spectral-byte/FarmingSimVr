@@ -159,6 +159,9 @@ public:
     bool IsMvFixDisabledForSession() const { return m_mvRunner.IsDisabledForSession(); }
     bool IsObjectMotionDisabled() const { return m_mvRunner.IsObjectMotionDisabled(); }
     std::string GetMvFixDisableReason() const;
+    void SetObjectMotionEnabled(bool enabled) { m_mvRunner.SetObjectMotionEnabled(enabled); }
+    bool IsObjectMotionEnabled() const { return m_mvRunner.IsObjectMotionEnabled(); }
+    bool IsObjectMotionActive() const { return m_mvRunner.IsObjectMotionActive(); }
     void SetDepthModelInfinite(bool infinite);
     bool IsDepthModelInfinite() const { return m_depthModelInfinite.load(); }
     void SetNearClipOverride(float meters);

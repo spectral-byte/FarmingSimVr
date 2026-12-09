@@ -199,7 +199,7 @@ PERFORMANCE & SETTINGS
 
 - In-Game Console Commands (press ~ to open console). Commands that take
   arguments print their usage and current values when run without any. All of
-  these are saved:
+  these are saved except vrDlssObjMotion:
   * vrRenderingMode <afr|dualpass|toggle>
   * vrDesktopMirror [on|off]             (turn the Desktop Mirror Window on or off; on by default, untested with frame generation)
   * vrFovOverscan [0-20]                 (widen the field of view the eyes are rendered with, in percent, to hide black edges during head movement; 0 by default)
@@ -254,6 +254,9 @@ PERFORMANCE & SETTINGS
   * vrPointerLabels <on|off>             (Hover Labels: the text drawn above the end of the Pointer Ray naming what a pull would do;
                                           off by default)
   * vrFishCatch [ask|sell|release]       (answer the fish catch dialog of the Highlands Fishing DLC for you; ask by default)
+  * vrDlssObjMotion <on|off>             (compare the picture with and without the recovery of moving objects in the second
+                                          eye of Sequential Dual-Pass under DLSS/DLAA or FSR3, which needs vrDlssMvFix on;
+                                          on by default; not saved, it is on again at the next start)
 
 Settings are automatically saved in:
 Documents\My Games\FarmingSimulator2025\modSettings\FS25_VRCompanion\settings.xml

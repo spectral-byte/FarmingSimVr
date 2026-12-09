@@ -47,6 +47,8 @@ public:
     bool SetMvFixEnabled(bool enabled);
     bool IsMvFixEnabled() const;
     bool IsMvFixDisabledForSession() const;
+    void SetObjectMotionEnabled(bool enabled);
+    bool IsObjectMotionActive() const;
     const char* DescribeMvFixState() const;
 
     HeadPose GetHeadPose();
@@ -162,6 +164,7 @@ public:
     static int Lua_SetDlssPreset(lua_State* L);
     static int Lua_DlssDiag(lua_State* L);
     static int Lua_SetDlssMvFix(lua_State* L);
+    static int Lua_SetDlssObjMotion(lua_State* L);
     static int Lua_SetDlssDepthModel(lua_State* L);
     static int Lua_SetDlssNearClip(lua_State* L);
     static int Lua_SetDlssSdpMvScale(lua_State* L);
@@ -256,6 +259,7 @@ public:
         {"setDlssSdpMvScale", &Lua_SetDlssSdpMvScale, CallKind::Occasional},
         {"reportCameraRecord", &Lua_ReportCameraRecord, CallKind::PerFrame},
         {"setDlssMvFix", &Lua_SetDlssMvFix, CallKind::Occasional},
+        {"setDlssObjMotion", &Lua_SetDlssObjMotion, CallKind::Occasional},
         {"setDlssDepthModel", &Lua_SetDlssDepthModel, CallKind::Occasional},
         {"setDlssNearClip", &Lua_SetDlssNearClip, CallKind::Occasional},
         {"startPerfTrace", &Lua_StartPerfTrace, CallKind::Occasional},

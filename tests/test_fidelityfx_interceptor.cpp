@@ -1081,6 +1081,54 @@ protected:
     }
 };
 
+TEST_F(FfxMvProjectionDiagTest, TheRecoveryCountsOfAReadBackCheckAreLoggedNextToItsMvCheckLine) {
+    SetUpSdpWithRecords();
+    m_ffx.SetMvFixEnabled(true);
+    m_ffx.ArmDiagnostics(8);
+    auto desc = MakeDesc();
+    Dispatch(m_context, desc);
+    ASSERT_NE(m_pass, nullptr);
+
+    MvSelfCheckReport report;
+    report.eye = 1;
+    report.evalIndex = 7;
+    report.stats.recovery.measured = true;
+    report.stats.recovery.samples = 400;
+    report.stats.recovery.hit = 300;
+    report.stats.recovery.depthRejected = 60;
+    report.stats.recovery.outOfSubrect = 20;
+    report.stats.recovery.other = 20;
+    m_pass->pendingReports.push_back(report);
+    Dispatch(m_context, desc);
+
+    const std::string log = Log();
+    const size_t check = log.find("FidelityFxInterceptor: [Diag] MvCheck Eye=1 Dispatch #7");
+    const size_t recovery = log.find("FidelityFxInterceptor: [Diag] MvCheck Recovery Eye=1 Dispatch #7 hit=300 (75.0%) "
+                                     "depthRejected=60 (15.0%) outOfSubrect=20 (5.0%) other=20 (5.0%) of 400 measured samples");
+    ASSERT_NE(check, std::string::npos) << log;
+    ASSERT_NE(recovery, std::string::npos) << log;
+    EXPECT_LT(check, recovery);
+}
+
+TEST_F(FfxMvProjectionDiagTest, AReadBackCheckWithoutRecoveryLogsNoRecoveryLine) {
+    SetUpSdpWithRecords();
+    m_ffx.SetMvFixEnabled(true);
+    m_ffx.ArmDiagnostics(8);
+    auto desc = MakeDesc();
+    Dispatch(m_context, desc);
+    ASSERT_NE(m_pass, nullptr);
+
+    MvSelfCheckReport report;
+    report.eye = 0;
+    report.evalIndex = 3;
+    m_pass->pendingReports.push_back(report);
+    Dispatch(m_context, desc);
+
+    const std::string log = Log();
+    EXPECT_NE(log.find("FidelityFxInterceptor: [Diag] MvCheck Eye=0 Dispatch #3"), std::string::npos) << log;
+    EXPECT_EQ(log.find("MvCheck Recovery"), std::string::npos) << log;
+}
+
 TEST_F(FfxMvProjectionDiagTest, TheDispatchAndRecordProjectionsAreLoggedOncePerArming) {
     ffxContext context = nullptr;
     auto createDesc = MakeUpscaleCreateDesc(kSupportedCreateFlags | FFX_UPSCALE_ENABLE_DEPTH_INFINITE);

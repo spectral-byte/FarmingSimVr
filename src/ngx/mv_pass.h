@@ -37,6 +37,7 @@ bool BuildMvSelfCheckRequest(const ResolvedCameras& resolved, uint32_t eye, uint
                              std::string& skipReason);
 
 std::string FormatMvSelfCheckReport(const char* logPrefix, const char* unit, const MvSelfCheckReport& report);
+std::string FormatMvRecoveryReport(const char* logPrefix, const char* unit, const MvSelfCheckReport& report);
 std::string FormatMvRawRangeReport(const char* logPrefix, const char* unit, const MvSelfCheckReport& report);
 std::string FormatMvSelfCheckSkipped(const char* logPrefix, const char* unit, uint32_t eye, uint64_t index,
                                      const std::string& reason);

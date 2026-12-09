@@ -96,6 +96,9 @@ public:
     MvPassRunResult Run(const MvPassInputs& inputs, std::vector<MvSelfCheckReport>& reports);
     void Disable(const std::string& reason);
 
+    void SetObjectMotionEnabled(bool enabled);
+    bool IsObjectMotionEnabled() const { return m_objectMotionEnabled.load(); }
+    bool IsObjectMotionActive() const;
     bool IsObjectMotionDisabled() const { return m_objectMotionFailed.load(); }
     std::string GetObjectMotionFailure() const;
     void InvalidateObjectMotion();
@@ -114,6 +117,7 @@ private:
     std::atomic<bool> m_disabled{false};
     std::string m_objectMotionFailure;
     std::atomic<bool> m_objectMotionFailed{false};
+    std::atomic<bool> m_objectMotionEnabled{true};
 };
 
 ObjectMotionRequest PlanObjectMotion(bool sequentialDualPass, uint32_t eye, bool discontinuity,

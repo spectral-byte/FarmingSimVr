@@ -48,6 +48,7 @@ This record holds the non-obvious decisions behind VRBridge and the Luau interce
 - **`VRBridge::Lua_SetMenuDistance`, `self->SetMenuDistance(lua_isnumber(L, 1) ? static_cast<float>(lua_tonumber(L,...`**: Anything that is not a number is the default (lua_tonumber would make it 0, which clamps to the nearest distance)
 - **`VRBridge::Lua_Index`, `if (const char* key = StringArgument(L, 2)) {`**: A key that is not a string (a number, say) is not converted to one: that would allocate. It reads nil.
 - **`VRBridge::Lua_SetDlssMvFix`, `self->SetMvFixEnabled(enabled)`**: True when the request took effect on the active upscaler backend; turning the pass on after it disabled itself for the session reads false.
+- **`VRBridge::Lua_SetDlssObjMotion`, `self->SetObjectMotionEnabled(enabled)`**: Unlike its sibling it answers whether the recovery is active after the request, not whether the request took effect: it reads false with the toggle off, with `vrDlssMvFix` off, after a recovery failure of the active upscaler, and with no upscaler. The setting reaches both interceptors whether or not either is attached.
 - **`VRBridge::Lua_DlssDiag`, `self->ResolveFidelityFxInterceptor()`**: FSR3 dispatches are traced through the same command, even when NGX is absent.
 
 ### `src/luau/vr_bridge.h`
