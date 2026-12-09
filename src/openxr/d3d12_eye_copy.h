@@ -51,6 +51,8 @@ private:
     ScopedEventHandle m_fenceEvent;
     bool EnsureFence();
     bool WaitForFenceValue(uint64_t fenceValue);
+    void LogDeviceLost();
+    bool m_deviceLostLogged = false;
 
     Microsoft::WRL::ComPtr<ID3D12CommandAllocator> m_clearAllocator;
     Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> m_clearCommandList;
