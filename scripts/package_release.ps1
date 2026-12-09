@@ -19,6 +19,17 @@ function Assert-TarSucceeded([string]$zipPath) {
     }
 }
 
+function Invoke-Tar([string]$zipPath, [string[]]$arguments) {
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & tar.exe -a -cf $zipPath @arguments
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+    Assert-TarSucceeded $zipPath
+}
+
 Write-Host "Packaging FS25 VR Release..."
 
 & (Join-Path $PSScriptRoot "check_build_config.ps1") (Join-Path $repoRoot "build")
@@ -106,8 +117,7 @@ Write-Host "[Package] Staged LICENSE"
 
 Push-Location $companionDir
 try {
-    tar.exe -a -cf "$bundleDir\mods\FS25_VRCompanion.zip" modDesc.xml icon_vr.png src/*.lua models/* -C $repoRoot LICENSE
-    Assert-TarSucceeded "$bundleDir\mods\FS25_VRCompanion.zip"
+    Invoke-Tar "$bundleDir\mods\FS25_VRCompanion.zip" @("modDesc.xml", "icon_vr.png", "src/*.lua", "models/*", "-C", $repoRoot, "LICENSE")
     Copy-Item "$bundleDir\mods\FS25_VRCompanion.zip" "$releaseDir\FS25_VRCompanion.zip" -Force
     Write-Host "[Package] Packaged FS25_VRCompanion.zip"
 } finally {
@@ -386,16 +396,14 @@ Set-Content -Path "$bundleDir\README.txt" -Value $readmeContent -Encoding utf8
 $zipBundle = Join-Path $releaseDir "$bundleName.zip"
 Push-Location $bundleDir
 try {
-    tar.exe -a -cf $zipBundle x64/version.dll mods/FS25_VRCompanion.zip README.txt LICENSE THIRD_PARTY_NOTICES.txt
-    Assert-TarSucceeded $zipBundle
+    Invoke-Tar $zipBundle @("x64/version.dll", "mods/FS25_VRCompanion.zip", "README.txt", "LICENSE", "THIRD_PARTY_NOTICES.txt")
     Write-Host "[Package] Created $zipBundle"
 } finally {
     Pop-Location
 }
 
 $symbolsZip = Join-Path $releaseDir "${bundleName}_Symbols.zip"
-tar.exe -a -cf $symbolsZip -C $releaseDir version.pdb
-Assert-TarSucceeded $symbolsZip
+Invoke-Tar $symbolsZip @("-C", $releaseDir, "version.pdb")
 Write-Host "[Package] Created $symbolsZip"
 
 $iscc = @(
@@ -406,7 +414,13 @@ $iscc = @(
 if (-not $iscc) {
     Write-Error "Inno Setup compiler (ISCC.exe) not found. Install Inno Setup 6 (choco install innosetup)."
 }
-& $iscc "/DAppVersion=$version" "/DAssetVersion=$assetVersion" "/DStageDir=$bundleDir" "/DOutputDir=$releaseDir" (Join-Path $repoRoot "installer\fs25_vr.iss")
+$previous = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+try {
+    & $iscc "/DAppVersion=$version" "/DAssetVersion=$assetVersion" "/DStageDir=$bundleDir" "/DOutputDir=$releaseDir" (Join-Path $repoRoot "installer\fs25_vr.iss")
+} finally {
+    $ErrorActionPreference = $previous
+}
 if ($LASTEXITCODE -ne 0) {
     Write-Error "Inno Setup failed to build the Installer (exit code $LASTEXITCODE)."
 }
