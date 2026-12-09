@@ -53,6 +53,7 @@ struct MvProjectionDiag {
     float projOffsetX = 0.0f; // the record's; the correction ignores it
     float projOffsetY = 0.0f;
     float aspect = 1.0f;      // render width / render height
+    bool hasRegion = false;
     mvreproj::RenderRegion region;
     bool infinite = false;
     bool staticGate = false;  // the correction passes non-static-consistent pixels through (NGX only)

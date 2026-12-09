@@ -1343,6 +1343,7 @@ NVSDK_NGX_Result NgxInterceptor::Intercept_EvaluateFeature(
                         diag.projOffsetY = resolvedCameras->current->projOffsetY;
                         diag.aspect = region.width ? mvreproj::RegionAspect(region)
                                       : (renderH ? static_cast<float>(renderW) / static_cast<float>(renderH) : 1.0f);
+                        diag.hasRegion = true;
                         diag.region = region;
                         diag.infinite = infiniteDepth;
                         diag.staticGate = true;

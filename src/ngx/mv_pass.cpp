@@ -962,13 +962,15 @@ std::string FormatMvProjectionLine(const char* logPrefix, const char* unit, uint
        << " fovY=" << d.used.fovY << " tanHalfFovY=" << std::tan(d.used.fovY * 0.5f)
        << " projOffset=(" << d.projOffsetX << ", " << d.projOffsetY << ") aspect=" << d.aspect
        << " depthModel=" << (d.infinite ? "infinite" : "finite") << " depthSource=" << d.depthSource;
-    if (d.region.width && d.region.height) {
-        ss << " subrect=" << d.region.width << "x" << d.region.height;
-    } else {
-        ss << " subrect=full-texture";
+    if (d.hasRegion) {
+        if (d.region.width && d.region.height) {
+            ss << " subrect=" << d.region.width << "x" << d.region.height;
+        } else {
+            ss << " subrect=full-texture";
+        }
+        ss << " mvBase=(" << d.region.mvBaseX << ", " << d.region.mvBaseY << ") depthBase=(" << d.region.depthBaseX
+           << ", " << d.region.depthBaseY << ")";
     }
-    ss << " mvBase=(" << d.region.mvBaseX << ", " << d.region.mvBaseY << ") depthBase=(" << d.region.depthBaseX
-       << ", " << d.region.depthBaseY << ")";
     if (d.staticGate) {
         ss << std::setprecision(0) << " staticGate=on(" << mvreproj::kStaticGateAbsPx << " px or "
            << mvreproj::kStaticGateRelative * 100.0f << "% of the predicted motion; gated and inlier fractions are on the MvCheck lines)"
