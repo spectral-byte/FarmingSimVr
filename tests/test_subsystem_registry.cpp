@@ -372,7 +372,7 @@ TEST_F(SubsystemRegistryTest, EveryConsoleCommandTheModAddsExistsAfterMapLoadAnd
             "vrDesktopMirror", "vrFovOverscan", "vrMenuDistance", "vrMouseConfinement", "vrPerfTrace", "vrStatus", "vrSeatOffset",
             "vrFishCatch", "vrDialogDiagnostics", "vrDialogDepth", "vrDualPassPhysicsPause", "vrEyePairTrace",
             "vrMotionControllers", "vrMotionControllerStatus", "vrPointerCone", "vrPointerLabels", "vrPointerDiagnostics",
-            "vrVirtualHandsGeometry", "vrVirtualHandsDiagnostics", "vrVirtualHandsTrace", "vrVirtualGamepad", "vrVirtualGamepadRumble",
+            "vrVirtualHandsGeometry", "vrVirtualHandsDiagnostics", "vrVirtualHandsTrace", "vrVirtualGamepad", "vrVirtualGamepadRumble", "vrVirtualGamepadTrackpad",
             "vrHandTools", "vrHandToolsDiagnostics", "vrHandToolOffset", "vrToolHand", "vrChainsawReach",
             "vrObjectGrab", "vrObjectGrabDiagnostics", "vrWheelGrab", "vrWheelGrabGain", "vrWheelGrabDiagnostics", "vrCabControls", "vrCabControlsDeadzone", "vrCabControlsFullDeflection", "vrCabControlsDiagnostics",
         }

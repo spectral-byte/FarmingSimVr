@@ -22,6 +22,10 @@ public:
         bool buttonLower = false;
         bool buttonUpper = false;
         bool menu = false;
+        bool trackpadTouch = false;
+        float trackpadX = 0.0f;
+        float trackpadY = 0.0f;
+        float trackpadForce = 0.0f;
     };
 
     struct Hand {
@@ -218,33 +222,44 @@ public:
     }
 
     XrResult GetActionStateBoolean(const XrActionStateGetInfo* info, XrActionStateBoolean* state) {
-        return ReadState(info, XR_ACTION_TYPE_BOOLEAN_INPUT, [&](const std::string& name, const Hand& h) {
-            state->isActive = XR_TRUE;
+        return ReadState(info, XR_ACTION_TYPE_BOOLEAN_INPUT, [&](const std::string& name, const Hand& h, int hand) {
+            state->isActive = (name == OpenXrInput::kTrackpadTouchAction && !BoundOnProfile(hand, name)) ? XR_FALSE : XR_TRUE;
             bool value = false;
             if (name == OpenXrInput::kThumbstickClickAction) value = h.inputs.thumbClick;
             else if (name == OpenXrInput::kButtonLowerAction) value = h.inputs.buttonLower;
             else if (name == OpenXrInput::kButtonUpperAction) value = h.inputs.buttonUpper;
             else if (name == OpenXrInput::kMenuAction) value = h.inputs.menu;
+            else if (name == OpenXrInput::kTrackpadTouchAction) value = h.inputs.trackpadTouch;
             state->currentState = value ? XR_TRUE : XR_FALSE;
         }, [&] { state->isActive = XR_FALSE; state->currentState = XR_FALSE; });
     }
 
     XrResult GetActionStateFloat(const XrActionStateGetInfo* info, XrActionStateFloat* state) {
-        return ReadState(info, XR_ACTION_TYPE_FLOAT_INPUT, [&](const std::string& name, const Hand& h) {
+        return ReadState(info, XR_ACTION_TYPE_FLOAT_INPUT, [&](const std::string& name, const Hand& h, int hand) {
+            if (name == OpenXrInput::kTrackpadForceAction) {
+                state->isActive = BoundOnProfile(hand, name) ? XR_TRUE : XR_FALSE;
+                state->currentState = h.inputs.trackpadForce;
+                return;
+            }
             state->isActive = XR_TRUE;
             state->currentState = name == OpenXrInput::kTriggerAction ? h.inputs.trigger : h.inputs.grip;
         }, [&] { state->isActive = XR_FALSE; state->currentState = 0.0f; });
     }
 
     XrResult GetActionStateVector2f(const XrActionStateGetInfo* info, XrActionStateVector2f* state) {
-        return ReadState(info, XR_ACTION_TYPE_VECTOR2F_INPUT, [&](const std::string&, const Hand& h) {
+        return ReadState(info, XR_ACTION_TYPE_VECTOR2F_INPUT, [&](const std::string& name, const Hand& h, int hand) {
+            if (name == OpenXrInput::kTrackpadAction) {
+                state->isActive = BoundOnProfile(hand, name) ? XR_TRUE : XR_FALSE;
+                state->currentState = { h.inputs.trackpadX, h.inputs.trackpadY };
+                return;
+            }
             state->isActive = XR_TRUE;
             state->currentState = { h.inputs.thumbX, h.inputs.thumbY };
         }, [&] { state->isActive = XR_FALSE; state->currentState = { 0.0f, 0.0f }; });
     }
 
     XrResult GetActionStatePose(const XrActionStateGetInfo* info, XrActionStatePose* state) {
-        return ReadState(info, XR_ACTION_TYPE_POSE_INPUT, [&](const std::string& name, const Hand& h) {
+        return ReadState(info, XR_ACTION_TYPE_POSE_INPUT, [&](const std::string& name, const Hand& h, int) {
             const bool grip = name == OpenXrInput::kGripPoseAction;
             state->isActive = (h.tracked && (!grip || h.gripTracked)) ? XR_TRUE : XR_FALSE;
         }, [&] { state->isActive = XR_FALSE; });
@@ -362,6 +377,15 @@ private:
     bool m_profilesKnown = false;
     std::string m_boundProfiles[2];
 
+    bool BoundOnProfile(int hand, const std::string& actionName) const {
+        const auto it = suggestedBindings.find(m_boundProfiles[hand]);
+        if (it == suggestedBindings.end()) return false;
+        for (const auto& entry : it->second) {
+            if (entry.first == actionName) return true;
+        }
+        return false;
+    }
+
     int HandOf(XrPath path) const {
         const std::string s = PathString(path);
         if (s == "/user/hand/left") return 0;
@@ -381,7 +405,7 @@ private:
         if (!m_latchedValid || !m_latched[hand].tracked) {
             onInactive();
         } else {
-            onActive(it->second.name, m_latched[hand]);
+            onActive(it->second.name, m_latched[hand], hand);
         }
         return XR_SUCCESS;
     }

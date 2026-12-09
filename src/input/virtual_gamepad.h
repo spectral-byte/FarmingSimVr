@@ -30,6 +30,7 @@ public:
     static constexpr float kDefaultRumbleScale = 0.5f;
     struct Options {
         float rumbleScale = kDefaultRumbleScale;
+        bool indexTrackpadStartBack = false;
     };
     void SetOptions(const Options& options);
 
@@ -40,6 +41,7 @@ public:
     static constexpr uint32_t kInputLowerButton = 1u << 4;  // A (right) / X (left)
     static constexpr uint32_t kInputUpperButton = 1u << 5;  // B (right) / Y (left)
     static constexpr uint32_t kInputMenuButton = 1u << 6;   // Start (left hand only)
+    static constexpr uint32_t kInputTrackpadPress = 1u << 7;
     void SetInputsInUse(uint32_t hand, uint32_t inputs);
 
     static std::span<const char* const> Reasons();

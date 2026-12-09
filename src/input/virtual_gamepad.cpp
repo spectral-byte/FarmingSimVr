@@ -357,6 +357,7 @@ XINPUT_GAMEPAD VirtualGamepad::BuildGamepadLocked() {
         if (used & kInputLowerButton) state.buttonLower = false;
         if (used & kInputUpperButton) state.buttonUpper = false;
         if (used & kInputMenuButton) state.menu = false;
+        if (used & kInputTrackpadPress) state.trackpadPress = false;
 
         (left ? pad.bLeftTrigger : pad.bRightTrigger) = ToTrigger(state.trigger);
         (left ? pad.sThumbLX : pad.sThumbRX) = ToAxis(state.thumbX);
@@ -366,6 +367,7 @@ XINPUT_GAMEPAD VirtualGamepad::BuildGamepadLocked() {
         if (state.buttonLower) pad.wButtons |= left ? XINPUT_GAMEPAD_X : XINPUT_GAMEPAD_A;
         if (state.buttonUpper) pad.wButtons |= left ? XINPUT_GAMEPAD_Y : XINPUT_GAMEPAD_B;
         if (left && state.menu) pad.wButtons |= XINPUT_GAMEPAD_START;
+        if (m_options.indexTrackpadStartBack && state.trackpadPress) pad.wButtons |= left ? XINPUT_GAMEPAD_START : XINPUT_GAMEPAD_BACK;
         if (!left) ApplyRightStickChordLocked(state, pad, (used & kInputStickClick) != 0);
     }
     return pad;

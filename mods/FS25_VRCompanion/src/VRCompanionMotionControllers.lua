@@ -82,6 +82,7 @@ local function untrackedHand()
         gripPoseQx = 0, gripPoseQy = 0, gripPoseQz = 0, gripPoseQw = 1,
         trigger = 0, grip = 0, thumbX = 0, thumbY = 0,
         thumbClick = false, buttonLower = false, buttonUpper = false, menu = false,
+        trackpadTouch = false, trackpadX = 0, trackpadY = 0, trackpadPress = false,
     }
 end
 
