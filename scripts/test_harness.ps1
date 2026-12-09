@@ -4,15 +4,15 @@ function Initialize-TestSuite([string]$Filter = "") {
     $script:TestSuiteRan = 0
 }
 
-function Test-Case([string]$Name, [scriptblock]$Body) {
-    if ($script:TestSuiteFilter -and $Name -notlike $script:TestSuiteFilter) { return }
+function Test-Case([string]$CaseName, [scriptblock]$CaseBody) {
+    if ($script:TestSuiteFilter -and $CaseName -notlike $script:TestSuiteFilter) { return }
     $script:TestSuiteRan++
     try {
-        & $Body
-        Write-Host "PASS  $Name"
+        & $CaseBody
+        Write-Host "PASS  $CaseName"
     } catch {
-        $script:TestSuiteFailures.Add($Name)
-        Write-Host "FAIL  $Name -- $($_.Exception.Message)"
+        $script:TestSuiteFailures.Add($CaseName)
+        Write-Host "FAIL  $CaseName -- $($_.Exception.Message)"
     }
 }
 
@@ -128,14 +128,19 @@ function Invoke-ScriptInProcess {
     } finally {
         if ($null -ne $ps) { $ps.Dispose() }
         if ($null -ne $runspace) { $runspace.Dispose() }
-        $currentEnv = [Environment]::GetEnvironmentVariables()
+        $currentEnv = New-Object System.Collections.Hashtable([StringComparer]::OrdinalIgnoreCase)
+        foreach ($entry in [Environment]::GetEnvironmentVariables().GetEnumerator()) {
+            $currentEnv[$entry.Key] = $entry.Value
+        }
         foreach ($key in @($currentEnv.Keys)) {
             if (-not $savedEnv.ContainsKey($key)) {
                 [Environment]::SetEnvironmentVariable($key, $null)
             }
         }
         foreach ($key in $savedEnv.Keys) {
-            [Environment]::SetEnvironmentVariable($key, $savedEnv[$key])
+            if (-not $currentEnv.ContainsKey($key) -or $currentEnv[$key] -cne $savedEnv[$key]) {
+                [Environment]::SetEnvironmentVariable($key, $savedEnv[$key])
+            }
         }
         [Environment]::CurrentDirectory = $savedCurrentDir
         if ($null -ne $savedOutputEncoding) {

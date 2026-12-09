@@ -93,11 +93,11 @@ function Get-BundledReadme([string]$root) {
 function Get-PublishedVersion([string]$root) { (Get-ReleaseVersion $root) -replace '\.0$', '' }
 function Assert-Exists([string]$path, [string]$what) { Assert-True (Test-Path $path) "$what should exist: $path" }
 
-function Test-ScratchCase([string]$name, [scriptblock]$body) {
-    Test-Case $name {
+function Test-ScratchCase([string]$caseName, [scriptblock]$action) {
+    Test-Case $caseName {
         $root = New-ScratchRepo
         try {
-            & $body $root
+            & $action $root
         } finally {
             Remove-ScratchRepo $root
         }
