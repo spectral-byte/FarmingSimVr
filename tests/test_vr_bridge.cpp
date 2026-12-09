@@ -1607,6 +1607,7 @@ TEST_F(VrBridgeTest, ExposesAllExpectedBridgeKeysAndPreallocatesCapacity) {
         "setDlssMvFix",
         "setDlssDepthModel",
         "setDlssNearClip",
+        "getUpscalerStatus",
         "startPerfTrace",
         "stopPerfTrace",
         "isPerfTracing",
