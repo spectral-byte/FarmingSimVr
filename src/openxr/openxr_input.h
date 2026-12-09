@@ -28,7 +28,7 @@ public:
     static constexpr const char* kMenuAction = "menu";
     static constexpr const char* kHapticAction = "haptic";
 
-    bool Create(IOpenXrDispatch& dispatch, XrInstance instance, XrSession session);
+    bool Create(IOpenXrDispatch& dispatch, XrInstance instance, XrSession session, bool hpMixedRealityController = false);
 
     bool IsReady() const { return m_ready.load(); }
 
@@ -78,7 +78,7 @@ private:
     bool CreateAction(IOpenXrDispatch& dispatch, const char* name, const char* localizedName,
                       XrActionType type, XrAction* out);
     void CreateGripPoseAction(IOpenXrDispatch& dispatch);
-    bool SuggestBindings(IOpenXrDispatch& dispatch, XrInstance instance);
+    bool SuggestBindings(IOpenXrDispatch& dispatch, XrInstance instance, bool hpMixedRealityController);
     void ResetHands();
     void FailCreate(IOpenXrDispatch& dispatch, const char* step, XrResult result);
 };
