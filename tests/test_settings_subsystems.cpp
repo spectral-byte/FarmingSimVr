@@ -51,6 +51,7 @@ TEST_F(SettingsSubsystemsTest, EachConsoleCommandExistsAfterMapLoadIsGoneAfterMa
             vrMenuDistance = "consoleCommandSetMenuDistance",
             vrMouseConfinement = "consoleCommandSetMouseConfinement",
             vrPerfTrace = "consoleCommandPerfTrace",
+            vrStatus = "consoleCommandStatus",
             vrSeatOffset = "consoleCommandSeatOffset",
             vrFishCatch = "consoleCommandSetFishCatch",
             vrDialogDiagnostics = "consoleCommandDialogDiagnostics",

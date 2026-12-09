@@ -49,6 +49,24 @@ local function newDefaultHudGroupLayouts()
 end
 VRCompanion.hudGroupLayout = newDefaultHudGroupLayouts()
 
+local function restoreHudGroupVisibilityDefaults(self)
+    for _, groupName in ipairs(self.HUD_GROUP_NAMES) do
+        local group = (self.HUD_GROUPS or {})[groupName]
+        if group ~= nil then
+            group.streamlined = self.DEFAULT_HUD_GROUP_STREAMLINED[groupName]
+            group.full = self.DEFAULT_HUD_GROUP_FULL[groupName]
+        end
+    end
+end
+
+function VRCompanion:restoreHudSettingDefaults()
+    self.hudGroupLayout = newDefaultHudGroupLayouts()
+    restoreHudGroupVisibilityDefaults(self)
+    self.showHudLoadNotification = self.DEFAULT_SHOW_HUD_LOAD_NOTIFICATION
+    self:configureHudSafeArea(self.DEFAULT_HUD_SAFE_AREA_HORIZONTAL, self.DEFAULT_HUD_SAFE_AREA_VERTICAL)
+    self:setHudConvergenceDepth(self.DEFAULT_HUD_DEPTH)
+end
+
 VRCompanion.HUD_FILL_LEVEL_GAP = 0.004
 
 VRCompanion.DEFAULT_HUD_STATE = 0
@@ -291,13 +309,7 @@ function VRCompanion:loadConfiguration(xmlPath)
     local controlsExpanded = self.DEFAULT_CONTROLS_EXPANDED
     local renderingModeLoaded = false
 
-    for _, groupName in ipairs(self.HUD_GROUP_NAMES) do
-        local group = (self.HUD_GROUPS or {})[groupName]
-        if group ~= nil then
-            group.streamlined = self.DEFAULT_HUD_GROUP_STREAMLINED[groupName]
-            group.full = self.DEFAULT_HUD_GROUP_FULL[groupName]
-        end
-    end
+    restoreHudGroupVisibilityDefaults(self)
 
     local loadXmlFn = loadXMLFile or _G.loadXMLFile
     local getXmlFloatFn = getXMLFloat or _G.getXMLFloat

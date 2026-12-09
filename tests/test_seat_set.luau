@@ -548,6 +548,153 @@ test("PressInAVehicleFacingAwayFromTheMapsForwardTakesTheLeanInTheVehiclesFrame"
     assert(string.find(offsetText(), "forward -0.100, up 0.050, right 0.200", 1, true), "got: " .. tostring(offsetText()))
 end)
 
+test("SeatResetPutsTheHeadBackAtTheVehiclesOwnEyePointRecentersSavesAndConfirms", function()
+    setup()
+    local cam = trackedCab(0)
+    enter(makeVehicle(freshModel(), { cam }))
+    local base = viewAfterUpdate(cam)
+    VRCompanion:consoleCommandSeatOffset("0.1", "-0.1", "0.2")
+    local seated = viewAfterUpdate(cam)
+    assertMoved(seated, base, -0.2, -0.1, 0.1, "the seat offset")
+    local flushes, savesBefore = state.flushes, saves
+    state.pose = poseAt(0.3, 0.1, -0.2)
+
+    VRCompanion:onSeatResetAction()
+
+    assert(string.find(offsetText(), "forward 0.000, up 0.000, right 0.000", 1, true), "the offset is cleared, got: " .. tostring(offsetText()))
+    assertMoved(viewAfterUpdate(cam), base, 0, 0, 0, "the head rests at the vehicle's own eye point")
+    assert(state.recenters == 1, "the tracking space is re-zeroed once, got " .. state.recenters)
+    assert(motionControllerResets == 1, "the Motion Controller references are reset, got " .. motionControllerResets)
+    assert(state.flushes == flushes + 1, "one Discontinuity Flush, got " .. (state.flushes - flushes))
+    assert(saves == savesBefore + 1, "the settings are saved once, got " .. (saves - savesBefore))
+    assert(#warnings == 1 and warnings[1] == "VR seat position reset", "one confirmation, got: " .. tostring(warnings[1]))
+end)
+
+test("SeatResetClearsOnlyTheCameraYouAreInAndLeavesOtherCamerasAndVehiclesTheirs", function()
+    setup()
+    local driver, passenger = trackedCab(0), trackedCab(0)
+    local model = freshModel()
+    local veh = makeVehicle(model, { driver, passenger })
+    local otherVeh = makeVehicle(freshModel(), { trackedCab(0) })
+    enter(veh)
+    VRCompanion:consoleCommandSeatOffset("0.1", "0", "0")
+    veh.spec_enterable.camIndex = 2
+    VRCompanion:consoleCommandSeatOffset("0", "0.2", "0")
+    VRCompanion:setSeatOffset(otherVeh.configFileName, 1, 0, 0, 0.3)
+
+    VRCompanion:onSeatResetAction()
+
+    assert(string.format("%.3f %.3f %.3f", VRCompanion:getSeatOffset(model, 2)) == "0.000 0.000 0.000", "the passenger camera is cleared")
+    assert(string.format("%.3f %.3f %.3f", VRCompanion:getSeatOffset(model, 1)) == "0.100 0.000 0.000", "the driver camera keeps its own")
+    assert(string.format("%.3f %.3f %.3f", VRCompanion:getSeatOffset(otherVeh.configFileName, 1)) == "0.000 0.000 0.300", "another vehicle keeps its own")
+end)
+
+test("SeatResetIsNotSavedAsAnOffsetAndSeatSetStaysSilent", function()
+    setup()
+    local cam = trackedCab(0)
+    local model = freshModel()
+    enter(makeVehicle(model, { cam }))
+    VRCompanion:consoleCommandSeatOffset("0.1", "0", "0")
+    viewAfterUpdate(cam)
+    VRCompanion:onSeatResetAction()
+
+    local written = {}
+    VRCompanion:saveSeatOffsetSettings("file", {
+        setString = function(_, key, value) written[key] = value end,
+        setInt = function(_, key, value) written[key] = value end,
+        setFloat = function(_, key, value) written[key] = value end,
+    })
+    assert(next(written) == nil, "the cleared offset is not written to settings.xml")
+
+    warnings = {}
+    state.pose = poseAt(0.1, 0.05, -0.2)
+    VRCompanion:onSeatSetAction()
+    assert(#warnings == 0, "an ordinary Seat Set press stays silent, got: " .. tostring(warnings[1]))
+end)
+
+local function assertResetDoesNothing(label)
+    local flushes, savesBefore = state.flushes, saves
+    VRCompanion:onSeatResetAction()
+    assert(state.recenters == 0, label .. ": the tracking space is not re-zeroed")
+    assert(motionControllerResets == 0, label .. ": the Motion Controller references are left alone")
+    assert(state.flushes == flushes, label .. ": no Discontinuity Flush")
+    assert(saves == savesBefore, label .. ": nothing saved")
+    assert(#warnings == 0, label .. ": nothing shown, got: " .. tostring(warnings[1]))
+end
+
+test("SeatResetOnFootDoesNothing", function()
+    local _, veh = leaningInCab()
+    VRCompanion:onLeaveVehicle(veh)
+    _G.g_currentMission = newMission(nil)
+    assertResetDoesNothing("on foot")
+    _G.g_currentMission = newMission(veh)
+    assertOffsetUnchanged("back in the cab")
+end)
+
+test("SeatResetInAnOutsideCameraDoesNothing", function()
+    setup(poseAt(0.1, 0.05, -0.2))
+    local cabCam = trackedCab(0)
+    nextCameraNode = nextCameraNode + 1
+    local outsideCam = { isInside = false, cameraNode = nextCameraNode, rotY = 0, rotX = 0 }
+    local veh = makeVehicle(freshModel(), { cabCam, outsideCam })
+    enter(veh)
+    VRCompanion:consoleCommandSeatOffset("0.1", "0", "0")
+    veh.spec_enterable.camIndex = 2
+    assertResetDoesNothing("in an Outside Camera")
+    veh.spec_enterable.camIndex = 1
+    assertOffsetUnchanged("back in the cab")
+end)
+
+test("SeatResetIn2DFloatingWindowModeDoesNothing", function()
+    leaningInCab()
+    VRCompanion.is2DViewActive = true
+    assertResetDoesNothing("in 2D Floating Window Mode")
+    VRCompanion.is2DViewActive = false
+    assertOffsetUnchanged("back in the stereoscopic view")
+end)
+
+test("SeatResetWhileAMenuIsShownDoesNothing", function()
+    leaningInCab()
+    VRCompanion.isMenuVisible = true
+    assertResetDoesNothing("with the menu quad shown")
+    VRCompanion.isMenuVisible = false
+    VRCompanion.menuTakesInput = true
+    assertResetDoesNothing("with a menu taking the input")
+    VRCompanion.menuTakesInput = false
+    assertOffsetUnchanged("with the menu gone")
+end)
+
+test("SeatResetWhileTheGameShowsACameraOfItsOwnDoesNothing", function()
+    leaningInCab()
+    _G.g_cameraManager = { getActiveCamera = function() return 424242 end }
+    assertResetDoesNothing("with another camera shown")
+    _G.g_cameraManager = nil
+    assertOffsetUnchanged("with the cab camera back")
+end)
+
+test("UnderTheGamesGermanTextsTheSeatResetConfirmationIsGerman", function()
+    setup()
+    enter(makeVehicle(freshModel(), { trackedCab(0) }))
+    _G.g_i18n = {
+        hasText = function(self, name) return name == "vrSeatOffset_reset" end,
+        getText = function(self, name) return name == "vrSeatOffset_reset" and "VR-Sitzposition zurückgesetzt" or name end,
+    }
+    VRCompanion:onSeatResetAction()
+    _G.g_i18n = nil
+    assert(#warnings == 1 and warnings[1] == "VR-Sitzposition zurückgesetzt", "got: " .. tostring(warnings[1]))
+end)
+
+test("TheSeatResetActionEventIsRegisteredAndForgottenWithTheMap", function()
+    installAcceptingInputBinding()
+    local id = VRCompanion.seatResetActionEventId
+    local event = _G.g_inputBinding.events[id]
+    assert(event ~= nil and event.actionName == "VR_RESET_SEAT", "VR_RESET_SEAT is registered with g_inputBinding")
+    VRCompanion:deleteMap()
+    local forgotten, logged = VRCompanion.seatResetActionEventId, VRCompanion.seatResetLoggedOnce
+    _G.g_inputBinding = nil
+    assert(forgotten == nil and logged == false, "the event id is forgotten with the map")
+end)
+
 print(string.format("Seat Set Action Tests: %d passed, %d failed", passed, failed))
 if failed > 0 then
     error(string.format("%d Seat Set Action test(s) failed", failed))

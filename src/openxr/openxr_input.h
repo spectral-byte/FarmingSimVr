@@ -5,6 +5,8 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <mutex>
+#include <string>
 
 namespace fs25vr {
 
@@ -40,12 +42,21 @@ public:
 
     void Destroy(IOpenXrDispatch& dispatch);
 
+    void RefreshInteractionProfiles(IOpenXrDispatch& dispatch);
+
+    std::array<std::string, kHandCount> GetInteractionProfiles() const;
+
     bool PulseHaptic(IOpenXrDispatch& dispatch, XrSession session, uint32_t hand, int64_t durationNs, float amplitude);
 
 private:
     bool m_attempted = false;
     std::atomic<bool> m_ready{false};
+    XrInstance m_instance = XR_NULL_HANDLE;
     XrSession m_session = XR_NULL_HANDLE;
+    std::atomic<bool> m_profilesRead{false};
+    std::mutex m_runtimeAccessMutex;
+    mutable std::mutex m_profileMutex;
+    std::array<std::string, kHandCount> m_profiles{};
     XrActionSet m_actionSet = XR_NULL_HANDLE;
     std::array<XrPath, kHandCount> m_handPaths{};
     XrAction m_aimPoseAction = XR_NULL_HANDLE;

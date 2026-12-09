@@ -200,6 +200,79 @@ for kind, offset in pairs(VRCompanion.HAND_TOOL_HANDLE_OFFSETS) do
     DEFAULT_HANDLE_OFFSETS[kind] = copyOffset(offset)
 end
 
+local OFFSET_SETTINGS_KEY = "vrSettings.handToolOffsets"
+local OFFSET_SAME_WITHIN = 1e-6
+local OFFSET_POSITION_AXES = { "x", "y", "z" }
+local OFFSET_ROTATION_AXES = { "x", "y", "z", "w" }
+
+local function offsetDiffersFromDefault(kind, offset)
+    local default = DEFAULT_HANDLE_OFFSETS[kind]
+    for _, axis in ipairs(OFFSET_POSITION_AXES) do
+        if math.abs(offset.position[axis] - default.position[axis]) > OFFSET_SAME_WITHIN then return true end
+    end
+    for _, axis in ipairs(OFFSET_ROTATION_AXES) do
+        if math.abs(offset.rotation[axis] - default.rotation[axis]) > OFFSET_SAME_WITHIN then return true end
+    end
+    return false
+end
+
+local function normalizedRotation(q)
+    local length = math.sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w)
+    if not (length > 0) then return nil end
+    return { x = q.x / length, y = q.y / length, z = q.z / length, w = q.w / length }
+end
+
+function VRCompanion:resetHandToolOffsets()
+    for kind, default in pairs(DEFAULT_HANDLE_OFFSETS) do
+        self.HAND_TOOL_HANDLE_OFFSETS[kind] = copyOffset(default)
+    end
+end
+
+function VRCompanion:saveHandToolOffsets(xmlFile, xml)
+    if type(xml.setFloat) ~= "function" then return end
+    for _, entry in ipairs(SUPPORTED_TOOLS) do
+        local offset = self.HAND_TOOL_HANDLE_OFFSETS[entry.kind]
+        if offset ~= nil and offsetDiffersFromDefault(entry.kind, offset) then
+            local key = OFFSET_SETTINGS_KEY .. "." .. entry.kind
+            for _, axis in ipairs(OFFSET_POSITION_AXES) do
+                xml.setFloat(xmlFile, key .. ".position#" .. axis, offset.position[axis])
+            end
+            for _, axis in ipairs(OFFSET_ROTATION_AXES) do
+                xml.setFloat(xmlFile, key .. ".rotation#" .. axis, offset.rotation[axis])
+            end
+        end
+    end
+end
+
+function VRCompanion:loadHandToolOffsets(xmlFile, xml)
+    if type(xml.getFloat) ~= "function" then return end
+    for _, entry in ipairs(SUPPORTED_TOOLS) do
+        local offset = self.HAND_TOOL_HANDLE_OFFSETS[entry.kind]
+        if offset ~= nil then
+            local key = OFFSET_SETTINGS_KEY .. "." .. entry.kind
+            for _, axis in ipairs(OFFSET_POSITION_AXES) do
+                local value = xml.getFloat(xmlFile, key .. ".position#" .. axis)
+                if VRCompanion.isFiniteNumber(value) then offset.position[axis] = value end
+            end
+            local rotation = {}
+            for _, axis in ipairs(OFFSET_ROTATION_AXES) do
+                local value = xml.getFloat(xmlFile, key .. ".rotation#" .. axis)
+                if not VRCompanion.isFiniteNumber(value) then
+                    rotation = nil
+                    break
+                end
+                rotation[axis] = value
+            end
+            local normalized = rotation ~= nil and normalizedRotation(rotation) or nil
+            if normalized ~= nil then
+                for _, axis in ipairs(OFFSET_ROTATION_AXES) do
+                    offset.rotation[axis] = normalized[axis]
+                end
+            end
+        end
+    end
+end
+
 local function chainsawMinimumCutDistance()
     local class = engine("HandToolChainsaw")
     local minimum = type(class) == "table" and class.MINIMUM_CUT_DISTANCE or nil
@@ -1429,12 +1502,7 @@ local function updateHaptics(self, dt)
     end
 end
 
-local function showBlinkingWarning(text)
-    local mission = g_currentMission or _G.g_currentMission
-    if mission ~= nil and type(mission.showBlinkingWarning) == "function" then
-        pcall(function() mission:showBlinkingWarning(text, 2500) end)
-    end
-end
+local showBlinkingWarning = VRCompanion.showBlinkingWarning
 
 local function l10nText(key)
     return VRCompanion.getLocalisedText(key, nil)
@@ -2007,7 +2075,7 @@ local function describeOffset(kind, offset)
 end
 
 local TUNING_USAGE = "Usage: vrHandToolOffset <lance|flashlight|chainsaw|spraycan|horsebrush|fishingrod> <nudge dx dy dz | turn rx ry rz | reset> "
-    .. "(nudge: metres, turn: degrees about the hand's X, Y, Z axes; this session only)"
+    .. "or vrHandToolOffset reset for every tool (nudge: metres, turn: degrees about the hand's X, Y, Z axes; saved)"
 
 local function replaceHeldToolInTheHand(self)
     local tool = state.linkedTool
@@ -2025,6 +2093,14 @@ function VRCompanion:consoleCommandHandToolOffset(kind, action, a, b, c)
             table.insert(lines, describeOffset(entry.kind, offsets[entry.kind]))
         end
         return table.concat(lines, "\n") .. "\n" .. TUNING_USAGE
+    end
+    if name == "reset" then
+        self:resetHandToolOffsets()
+        replaceHeldToolInTheHand(self)
+        self:saveConfiguration()
+        showBlinkingWarning(VRCompanion.getLocalisedText("vrHandToolOffset_resetAll", "VR Hand Tool offsets: all reset (Saved)"))
+        print("[FS25_VR] Hand Tools offsets: all reset")
+        return "Hand Tool offsets: all reset (Saved)"
     end
     local offset = offsets[name]
     if offset == nil then return TUNING_USAGE end
@@ -2051,8 +2127,7 @@ function VRCompanion:consoleCommandHandToolOffset(kind, action, a, b, c)
         end
         local turn = quaternionProduct(quaternionAbout("z", rz), quaternionProduct(quaternionAbout("y", ry), quaternionAbout("x", rx)))
         local q = quaternionProduct(turn, { x = offset.rotation.x, y = offset.rotation.y, z = offset.rotation.z, w = offset.rotation.w })
-        local length = math.sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w)
-        offset.rotation = { x = q.x / length, y = q.y / length, z = q.z / length, w = q.w / length }
+        offset.rotation = normalizedRotation(q) or offset.rotation
     else
         return TUNING_USAGE
     end
@@ -2061,7 +2136,13 @@ function VRCompanion:consoleCommandHandToolOffset(kind, action, a, b, c)
     replaceHeldToolInTheHand(self)
     local text = describeOffset(name, offset)
     print("[FS25_VR] Hand Tools offset " .. text)
-    return text
+    self:saveConfiguration()
+    if action == "reset" then
+        showBlinkingWarning(VRCompanion.formatLocalisedText("vrHandToolOffset_reset", "VR Hand Tool offset: %s reset (Saved)", name))
+    else
+        showBlinkingWarning(VRCompanion.formatLocalisedText("vrHandToolOffset_saved", "VR Hand Tool offset: %s (Saved)", name))
+    end
+    return text .. " (Saved)"
 end
 
 function VRCompanion:releaseHandToolsFromHands()
@@ -2096,15 +2177,22 @@ VRCompanion:registerSubsystem("handTools", {
         checkWraps()
     end,
     mapUnload = function(self) self:resetHandTools() end,
-    saveSettings = function(self, xmlFile, xml) self:saveHandToolsSetting(xmlFile, xml) end,
-    loadSettings = function(self, xmlFile, xml) self:loadHandToolsSetting(xmlFile, xml) end,
+    saveSettings = function(self, xmlFile, xml)
+        self:saveHandToolsSetting(xmlFile, xml)
+        self:saveHandToolOffsets(xmlFile, xml)
+    end,
+    loadSettings = function(self, xmlFile, xml)
+        self:loadHandToolsSetting(xmlFile, xml)
+        self:loadHandToolOffsets(xmlFile, xml)
+    end,
     resetSettings = function(self)
         self.handToolsEnabled = self.DEFAULT_HAND_TOOLS_ENABLED
         self.toolHand = nil
         self.chainsawReach = nil
+        self:resetHandToolOffsets()
     end,
     consoleCommands = {
-        { name = "vrHandToolOffset", description = "Move or turn a Hand Tool in the Tool Hand while you look at it, this session only: vrHandToolOffset <lance|flashlight|chainsaw|spraycan|horsebrush|fishingrod> <nudge dx dy dz | turn rx ry rz | reset>", method = "consoleCommandHandToolOffset" },
+        { name = "vrHandToolOffset", description = "Move or turn a Hand Tool in the Tool Hand while you look at it (saved): vrHandToolOffset <lance|flashlight|chainsaw|spraycan|horsebrush|fishingrod> <nudge dx dy dz | turn rx ry rz | reset>, or vrHandToolOffset reset for every tool", method = "consoleCommandHandToolOffset" },
         { name = "vrHandTools", description = "Turn Hand Tools, the flashlight, chainsaw, pressure washer lance, spray can, horse brush and fishing rod held in a Motion Controller, on or off (saved): vrHandTools [on|off]", method = "consoleCommandSetHandTools" },
         { name = "vrToolHand", description = "Choose the Motion Controller that holds Hand Tools, left or right (saved; right by default): vrToolHand [left|right]", method = "consoleCommandSetToolHand" },
         { name = "vrChainsawReach", description = "How far past the tip of its bar the chainsaw in the Tool Hand still finds a tree: metres (0 to 3; 0.15 for contact-only cutting), or default / game (the game's own reach and end of cut, the default), saved: vrChainsawReach [<metres> | default | game]", method = "consoleCommandSetChainsawReach" },

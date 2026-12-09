@@ -20,9 +20,13 @@ VRCompanion.ACTION_EVENTS = {
         textKey = "input_VR_TOGGLE_VIEW", fallbackText = "Toggle VR / 2D View", loggedField = "toggleViewLoggedOnce" },
     { idField = "seatSetActionEventId", action = "VR_SET_SEAT", handler = "onSeatSetAction",
         textKey = "input_VR_SET_SEAT", fallbackText = "Set VR Seat Position", loggedField = "seatSetLoggedOnce" },
+    { idField = "seatResetActionEventId", action = "VR_RESET_SEAT", handler = "onSeatResetAction",
+        textKey = "input_VR_RESET_SEAT", fallbackText = "Reset VR Seat Position", loggedField = "seatResetLoggedOnce" },
 }
 
 local activeEventsScratch = {}
+
+VRCompanion.refusedActionEvents = {}
 
 function VRCompanion:registerActionEvents(force)
     local inputBinding = g_inputBinding or _G.g_inputBinding
@@ -140,6 +144,12 @@ function VRCompanion:registerActionEventsInContext(inputBinding, force, active)
                     print("[FS25_VR] Registered in-engine " .. row.action .. " event.")
                     self[row.loggedField] = true
                 end
+                self.refusedActionEvents[row.idField] = nil
+            else
+                if not self.refusedActionEvents[row.idField] then
+                    print("[FS25_VR] [Warning] Could not register in-engine " .. row.action .. " event.")
+                end
+                self.refusedActionEvents[row.idField] = true
             end
         end
     end
@@ -304,6 +314,18 @@ function VRCompanion:consoleCommandHudGroupShow(groupStr, stateStr, onOffStr)
     end
     return string.format("VR HUD %s group (%s) %s in the %s HUD and saved.",
         label, groupName, enabled and "shown" or "hidden", stateLabel)
+end
+
+function VRCompanion:consoleCommandHudReset()
+    self:restoreHudSettingDefaults()
+    if not self.is2DViewActive then
+        self:applyHudSafeArea()
+    end
+    self:applyHudState(self:getHudState())
+    self:saveConfiguration()
+
+    VRCompanion.showBlinkingWarning(VRCompanion.getLocalisedText("vrHud_resetDone", "VR HUD: Reset to defaults (Saved)"))
+    return "VR HUD settings restored to their defaults and saved. Nothing else in settings.xml changed."
 end
 
 function VRCompanion:consoleCommandSetRecenterMode(modeStr)
@@ -621,9 +643,18 @@ function VRCompanion:consoleCommandSetRenderingMode(modeStr)
     return string.format("Stereo Presentation Mode set to: %s (%s, Saved)", tostring(newMode), modeLabel)
 end
 
+function VRCompanion:hasUnattemptedActionEvent()
+    for _, row in ipairs(self.ACTION_EVENTS) do
+        if self[row.idField] == nil and not self.refusedActionEvents[row.idField] then
+            return true
+        end
+    end
+    return false
+end
+
 function VRCompanion:updateActionEvents()
     local bindingsChanged = self.inputBindingsChanged == true
-    if bindingsChanged or (self.frameTicks % 30 == 0) or (self.hudToggleActionEventId == nil) or (self.recenterActionEventId == nil) or (self.snapLeftActionEventId == nil) or (self.snapRightActionEventId == nil) or (self.toggleViewActionEventId == nil) or (self.seatSetActionEventId == nil) then
+    if bindingsChanged or (self.frameTicks % 30 == 0) or self:hasUnattemptedActionEvent() then
         self.inputBindingsChanged = false
         self:registerActionEvents(bindingsChanged)
     end
@@ -642,5 +673,6 @@ VRCompanion:registerSubsystem("input", {
         end
         self.actionEventsContextName = nil
         self.missingInputEventsLogged = false
+        self.refusedActionEvents = {}
     end,
 })

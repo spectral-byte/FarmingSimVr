@@ -27,6 +27,7 @@ local SIX = {
     { action = "VR_SNAP_TURN_RIGHT", idField = "snapRightActionEventId", handler = "onSnapTurnRightAction", loggedField = "snapRightLoggedOnce", fallback = "VR Snap Turn Right" },
     { action = "VR_TOGGLE_VIEW", idField = "toggleViewActionEventId", handler = "onToggleVrViewAction", loggedField = "toggleViewLoggedOnce", fallback = "Toggle VR / 2D View" },
     { action = "VR_SET_SEAT", idField = "seatSetActionEventId", handler = "onSeatSetAction", loggedField = "seatSetLoggedOnce", fallback = "Set VR Seat Position" },
+    { action = "VR_RESET_SEAT", idField = "seatResetActionEventId", handler = "onSeatResetAction", loggedField = "seatResetLoggedOnce", fallback = "Reset VR Seat Position" },
 }
 
 local registered, priorities, active, visible, texts, contexts, logs
@@ -54,6 +55,7 @@ local function installBinding()
     }
     _G.g_currentMission = nil
     VRCompanion.actionEventsContextName = nil
+    VRCompanion.refusedActionEvents = {}
     for _, row in ipairs(SIX) do
         VRCompanion[row.idField] = nil
         VRCompanion[row.loggedField] = false
@@ -165,7 +167,7 @@ test("OnlyTheEventsTheEngineDroppedAreRegisteredAgain", function()
     VRCompanion:registerActionEvents(true)
     local before = nextEventId
     VRCompanion:registerActionEvents(false)
-    assert(nextEventId == before, "nothing is registered again while all six are in place")
+    assert(nextEventId == before, "nothing is registered again while all seven are in place")
     local dropped = VRCompanion.recenterActionEventId
     _G.g_inputBinding.events[dropped] = nil
     VRCompanion:registerActionEvents(false)
@@ -176,7 +178,7 @@ end)
 
 test("ASeventhRowIsRegisteredLoggedOnceAndForgottenOnMapUnloadWithoutOtherChanges", function()
     local rows = VRCompanion.ACTION_EVENTS
-    assert(type(rows) == "table" and #rows == 6, "the six events are described by one table of six rows")
+    assert(type(rows) == "table" and #rows == 7, "the seven events are described by one table of seven rows")
     installBinding()
     captureLogs()
     _G.g_i18n = {
@@ -288,7 +290,7 @@ test("AChangedBindingRegistersEveryVrEventAgainAtTheNextUpdate", function()
     assert(countLogs("Input bindings changed: the VR action events are registered again.") == 1,
         "the game log says so once for changes that come before the update")
     VRCompanion:update(16.6)
-    assert(nextEventId == before + #SIX, "all six are registered again, got " .. (nextEventId - before))
+    assert(nextEventId == before + #SIX, "all seven are registered again, got " .. (nextEventId - before))
     for _, row in ipairs(SIX) do
         local id = VRCompanion[row.idField]
         assert(id ~= old[row.action] and registered[row.action].id == id, row.action .. " has a fresh event")
@@ -329,8 +331,74 @@ test("TheFrameTheControlledVehicleChangesRegistersTheEventsBeforeTheTransitionDo
     assert(ok, err)
     assert(registeredWhenTheTransitionBegan == #SIX,
         "the update has moved the events to the vehicle's context before the transition runs, got " .. tostring(registeredWhenTheTransitionBegan))
-    assert(nextEventId - before == 2 * #SIX, "and the transition registers all six again, got " .. (nextEventId - before))
+    assert(nextEventId - before == 2 * #SIX, "and the transition registers all seven again, got " .. (nextEventId - before))
     assert(contexts[#contexts] == "VEHICLE", "into the vehicle's context")
+end)
+
+local function refuseRegistration(refusedAction)
+    local registerActionEvent = _G.g_inputBinding.registerActionEvent
+    _G.g_inputBinding.registerActionEvent = function(self, actionName, ...)
+        if actionName == refusedAction then
+            return false, nil
+        end
+        return registerActionEvent(self, actionName, ...)
+    end
+end
+
+test("AnActionTheEngineRefusesIsRetriedOnlyOnThePeriodicTickAndNotEveryFrame", function()
+    installBinding()
+    refuseRegistration("VR_RESET_SEAT")
+    captureLogs()
+    VRCompanion:deleteMap()
+    VRCompanion:registerActionEvents(true)
+    assert(VRCompanion.seatResetActionEventId == nil, "the refused action has no id")
+    local modifications = #contexts
+
+    for tick = 1, 29 do
+        VRCompanion.frameTicks = tick
+        VRCompanion:updateActionEvents()
+    end
+    assert(#contexts == modifications, "no frame off the periodic tick registers again, got " .. (#contexts - modifications))
+
+    VRCompanion.frameTicks = 30
+    VRCompanion:updateActionEvents()
+    assert(#contexts == modifications + 1, "the periodic tick tries once more")
+    assert(countLogs("Could not register in-engine VR_RESET_SEAT event.") == 1, "the refusal is logged once, got "
+        .. countLogs("Could not register in-engine VR_RESET_SEAT event."))
+    cleanup()
+end)
+
+test("AnActionTheEngineRefusedIsRegisteredOnceItIsAccepted", function()
+    installBinding()
+    local registerActionEvent = _G.g_inputBinding.registerActionEvent
+    refuseRegistration("VR_RESET_SEAT")
+    VRCompanion:deleteMap()
+    VRCompanion:registerActionEvents(true)
+    _G.g_inputBinding.registerActionEvent = registerActionEvent
+
+    VRCompanion.frameTicks = 30
+    VRCompanion:updateActionEvents()
+    assert(VRCompanion.seatResetActionEventId ~= nil, "the next periodic tick registers it")
+    local modifications = #contexts
+    VRCompanion.frameTicks = 31
+    VRCompanion:updateActionEvents()
+    assert(#contexts == modifications, "and nothing is registered again afterwards")
+    cleanup()
+end)
+
+test("EveryActionEventRowIsWatchedForAMissingId", function()
+    installBinding()
+    VRCompanion:deleteMap()
+    VRCompanion:registerActionEvents(true)
+    for _, row in ipairs(VRCompanion.ACTION_EVENTS) do
+        VRCompanion[row.idField] = nil
+        local modifications = #contexts
+        VRCompanion.frameTicks = 1
+        VRCompanion:updateActionEvents()
+        assert(#contexts == modifications + 1, row.idField .. " that was never registered is registered at the next update")
+        assert(VRCompanion[row.idField] ~= nil, row.idField .. " has an id again")
+    end
+    cleanup()
 end)
 
 print(string.format("Action Event Tests: %d passed, %d failed", passed, failed))

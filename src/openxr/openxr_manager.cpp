@@ -384,6 +384,9 @@ void OpenXrManager::PollEvents() {
             }
             break;
         }
+        case XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED:
+            m_input.RefreshInteractionProfiles(*m_dispatch);
+            break;
         case XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING:
             ReleaseAndEnterPassThrough("instance loss pending");
             break;

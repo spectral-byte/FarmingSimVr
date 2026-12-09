@@ -1058,7 +1058,7 @@ test("ActionEventsRegisterIntoTheGameplayContextAndFollowItIntoAndOutOfVehicles"
     }
     _G.g_inputBinding = inputBinding
     _G.g_currentMission = {}
-    for _, field in ipairs({ "hudToggleActionEventId", "recenterActionEventId", "snapLeftActionEventId", "snapRightActionEventId", "toggleViewActionEventId", "seatSetActionEventId" }) do
+    for _, field in ipairs({ "hudToggleActionEventId", "recenterActionEventId", "snapLeftActionEventId", "snapRightActionEventId", "toggleViewActionEventId", "seatSetActionEventId", "seatResetActionEventId" }) do
         VRCompanion[field] = nil
     end
     VRCompanion.actionEventsContextName = nil
@@ -1071,7 +1071,7 @@ test("ActionEventsRegisterIntoTheGameplayContextAndFollowItIntoAndOutOfVehicles"
 
     VRCompanion:registerActionEvents(true)
     assert(eventsIn("MENU") == 0, "no VR action event may land in the loading screen's menu context")
-    assert(eventsIn("PLAYER") == 6, "all six VR action events must be in the on-foot context, got " .. eventsIn("PLAYER"))
+    assert(eventsIn("PLAYER") == 7, "all seven VR action events must be in the on-foot context, got " .. eventsIn("PLAYER"))
     assert(inputBinding.registrationContextName == nil, "the registration context must be reset afterwards")
 
     local before = nextEventId
@@ -1080,15 +1080,15 @@ test("ActionEventsRegisterIntoTheGameplayContextAndFollowItIntoAndOutOfVehicles"
 
     _G.g_currentMission.controlledVehicle = {}
     VRCompanion:registerActionEvents(false)
-    assert(eventsIn("PLAYER") == 0 and eventsIn("VEHICLE") == 6, "the events must move to the vehicle context")
+    assert(eventsIn("PLAYER") == 0 and eventsIn("VEHICLE") == 7, "the events must move to the vehicle context")
     assert(contexts.VEHICLE.VR_SNAP_TURN_LEFT.id == VRCompanion.snapLeftActionEventId, "the stored id must be the new event's")
 
     VRCompanion:registerActionEvents(true)
-    assert(eventsIn("VEHICLE") == 6, "a forced registration must not duplicate events")
+    assert(eventsIn("VEHICLE") == 7, "a forced registration must not duplicate events")
 
     _G.g_currentMission.controlledVehicle = nil
     VRCompanion:registerActionEvents(false)
-    assert(eventsIn("VEHICLE") == 0 and eventsIn("PLAYER") == 6, "the events must move back to the on-foot context")
+    assert(eventsIn("VEHICLE") == 0 and eventsIn("PLAYER") == 7, "the events must move back to the on-foot context")
 
     _G.g_inputBinding = nil
     _G.g_currentMission = nil

@@ -20,6 +20,7 @@ This record holds the non-obvious decisions behind the Companion Mod core: the s
 - **`readSettingsFromXml`, `loadedSafeAreaHorizontal`**: The old hudInsetHorizontal, hudInsetVertical and hudInsetTop keys are ignored (ADR-0022)
 - **`readSettingsFromXml`, `if loadedDepth ~= nil then`**: A depth out of vrHudDepth's range (older versions allowed 0.5 m) loads as the nearest one allowed; non-finite values are rejected by `readXmlFloat` so the default remains.
 - **`VRCompanion:loadConfiguration`, `runSubsystemResetSettings`**: When `loadXMLFile` is present, resets all core scalar settings and invokes every subsystem's `resetSettings` hook before reading XML, so missing files or missing/non-finite keys cannot retain stale in-memory values across map reloads while direct calls to a subsystem's `loadSettings` hook still preserve current values on missing keys (and tests that pre-seed fields without XML stubs are unaffected).
+- **`VRCompanion:restoreHudSettingDefaults`**: The one place that knows every HUD default for `vrHudReset`: HUD Safe Area, every HUD Group's margins, scale and Streamlined/Full visibility, HUD Depth and the HUD load notification. The HUD settings live in the core and its configuration, not in a subsystem's `resetSettings` hook, which `loadConfiguration` runs for subsystems only. `vrHudReset` changes these fields and saves the file as it is, so every other setting is written back as it was (Seat Offsets, Menu Distance, Motion Controller, the Controls group's expanded state, the persisted HUD state).
 - **`VRCompanion:loadConfiguration`, `if not renderingModeLoaded and not self.renderingModeExplicit then`**: No saved Stereo Presentation Mode and none chosen this session: apply the default through setRenderingMode so it reaches VRBridge and is marked explicit (otherwise a parity-only bridge reads as AFR).
 
 ### `mods/FS25_VRCompanion/src/VRCompanionCore.lua`
@@ -417,6 +418,34 @@ This record holds the non-obvious decisions behind the Companion Mod core: the s
   ```
 
 - **`registerSubsystem "perfTrace"`**: No update hook: the Injector ends a trace by itself, and the core's update notices (refreshPerfTracing), as the very first step of the update, a direct call because no run point is that early: a camera hook that runs in the steps after it, and the update's own sections, must not time into a trace the Injector has ended. Map unload: the registry removes the command, then a running trace ends with its summary. Order: none matters against the other subsystems.
+
+### `mods/FS25_VRCompanion/src/VRCompanionStatus.lua`
+
+- **the file**:
+
+  ```text
+  FS25 VR Companion Mod: vrStatus
+
+  The console command `vrStatus` prints a one-glance summary of the VR state, one `Label: value` line per field, to the console
+  and the log, for a bug report: the Companion Mod and Injector versions, Stereo Presentation Mode, Pass-Through Mode, 2D Floating Window Mode, the
+  camera (in-cab, Outside Camera or on foot) with its Seat Offset in a cab, HUD Depth, Menu Distance and Stereo Dialog depth,
+  then the upscaler fields and the OpenXR interaction profile of each hand.
+
+  The last two groups come from VRBridge getters an older Injector does not have. A getter that is missing, raises or returns
+  no table reads `unavailable`; a table that lacks a field reads `n/a` for it. The only code that knows what the getters
+  return is upscalerLines and interactionProfileLines at the top of the file:
+    VRBridge.getUpscalerStatus()      { upscaler = "DLSS"|"FSR3"|"none", mvCorrection = "active"|"disabled"|nil,
+                                        mvCorrectionReason = string|nil, autoNear = metres|nil }
+    VRBridge.getInteractionProfiles() { left = path, right = path }; an empty or missing path reads `unbound`
+
+  PUBLIC SURFACE
+    VRCompanion:describeStatus()        the summary as a list of lines
+    VRCompanion:consoleCommandStatus()  logs each line with the [FS25_VR] prefix and returns them joined by newlines
+    Console: vrStatus
+  ```
+
+- **`passThroughText`**: Pass-Through Mode is read from the Companion Mod's own `isPassThroughMode` (VRBridge.isReady and the handshake, the answer the rest of the mod acts on), not from a VRBridge getter, so it needs no new Injector function. With no VRBridge at all the mod cannot tell an Injector without a session from no Injector, and the line reads `unavailable` like the other fields that come from the Injector.
+- **`registerSubsystem "status"`**: Console command only; it reads other subsystems' fields and changes nothing. Order: after Perf Trace (file order); none matters.
 
 ### `tests/test_companion_mod.cpp`
 

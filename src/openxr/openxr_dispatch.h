@@ -233,6 +233,16 @@ public:
         XrSession, const XrHapticActionInfo*) {
         return XR_ERROR_FUNCTION_UNSUPPORTED;
     }
+
+    virtual XrResult GetCurrentInteractionProfile(
+        XrSession, XrPath, XrInteractionProfileState*) {
+        return XR_ERROR_FUNCTION_UNSUPPORTED;
+    }
+
+    virtual XrResult PathToString(
+        XrInstance, XrPath, uint32_t, uint32_t*, char*) {
+        return XR_ERROR_FUNCTION_UNSUPPORTED;
+    }
 };
 
 class NativeOpenXrDispatch : public IOpenXrDispatch {
@@ -527,6 +537,16 @@ public:
 
     XrResult StopHapticFeedback(XrSession session, const XrHapticActionInfo* hapticActionInfo) override {
         return xrStopHapticFeedback(session, hapticActionInfo);
+    }
+
+    XrResult GetCurrentInteractionProfile(
+        XrSession session, XrPath topLevelUserPath, XrInteractionProfileState* interactionProfile) override {
+        return xrGetCurrentInteractionProfile(session, topLevelUserPath, interactionProfile);
+    }
+
+    XrResult PathToString(
+        XrInstance instance, XrPath path, uint32_t bufferCapacityInput, uint32_t* bufferCountOutput, char* buffer) override {
+        return xrPathToString(instance, path, bufferCapacityInput, bufferCountOutput, buffer);
     }
 
 private:

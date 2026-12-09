@@ -48,7 +48,9 @@ This record holds the non-obvious decisions behind VRBridge and the Luau interce
 - **`VRBridge::Lua_SetMenuDistance`, `self->SetMenuDistance(lua_isnumber(L, 1) ? static_cast<float>(lua_tonumber(L,...`**: Anything that is not a number is the default (lua_tonumber would make it 0, which clamps to the nearest distance)
 - **`VRBridge::Lua_Index`, `if (const char* key = StringArgument(L, 2)) {`**: A key that is not a string (a number, say) is not converted to one: that would allocate. It reads nil.
 - **`VRBridge::Lua_SetDlssMvFix`, `self->SetMvFixEnabled(enabled)`**: True when the request took effect on the active upscaler backend; turning the pass on after it disabled itself for the session reads false.
+- **`VRBridge::DescribeUpscaler`, `VRBridge::Lua_GetUpscalerStatus`**: The upscaler is found by the same rule that decides which backend `vrDlssMvFix` and `DescribeMvFixState` act on (`FindActiveUpscalers`): a backend holding a live virtual handle or context is the one in use, and only when none does is whichever is attached the active backend. The status names an upscaler only for a backend in use (DLSS first when both are): a module that is loaded with nothing upscaling, or both modules loaded with no live feature, read `none` with no correction state, so a bug report never names the upscaler the player is not using. The Luau table is `{ upscaler, mvCorrection = "active"|"disabled", mvCorrectionReason, autoNear }` and is the shape ADR-0042 records for `vrStatus`. A correction the user turned off reads `disabled` with the reason `turned off with vrDlssMvFix`; one that disabled itself for the session carries the runner's own reason. `autoNear` is set only for DLSS and only once the estimator has published a value; FSR3 has no estimate. Occasional, so the call holds the collector.
 - **`VRBridge::Lua_DlssDiag`, `self->ResolveFidelityFxInterceptor()`**: FSR3 dispatches are traced through the same command, even when NGX is absent.
+- **`VRBridge::Lua_GetInteractionProfiles`**: VRBridge.getInteractionProfiles() -> { left, right }: the OpenXR interaction profile path the runtime has bound to each hand, or the empty string for an unbound hand (and for both hands without a runtime), which `vrStatus` shows as `unbound`. An Occasional function: the table and the strings it makes are new on every call, so it runs behind `RunOccasional` with the collector held. The paths come from a copy OpenXrInput keeps (ADR-0056): this function itself makes no runtime call and never waits for one. The copy is refreshed by whichever thread syncs the actions (the first sync after Create, which `OpenXrManager::GetHandState` can make from Lua like any other hand read) or polls events.
 
 ### `src/luau/vr_bridge.h`
 
@@ -83,6 +85,7 @@ This record holds the non-obvious decisions behind VRBridge and the Luau interce
 
 - **`VRBridge`, `RunOccasional`**: What Inject() registers in place of an Occasional function: runs the function named by kEntryUpvalue (its table entry) with the game's collector held off, so that no collection step starts from the Injector's copy of Luau during the call. The one place the hold is applied to a function-table function.
 - **`VRBridge`, `UpdateFovOverscanSuspension`**: The OpenXR manager renders without the overscan while a menu or 2D Floating Window Mode is shown.
+- **`VRBridge`, `GetInteractionProfiles`**: The cached interaction profile path of each hand, empty while unbound or without a runtime.
 
 ### `tests/test_luau_interceptor.cpp`
 

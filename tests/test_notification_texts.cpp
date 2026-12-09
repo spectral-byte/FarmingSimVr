@@ -94,6 +94,8 @@ std::string Command(const std::string& name, const std::vector<std::string>& arg
     return chunk + ")";
 }
 
+std::string FromDefaultOffsets(const std::string& chunk) { return "VRCompanion:resetHandToolOffsets()\n" + chunk; }
+
 std::string CycleHud(int presses, const std::string& before = "") {
     std::string chunk = before + "\nrunCommand('vrHudState', '0')";
     for (int i = 0; i < presses; ++i) chunk += "\n_G.shown = {}\nVRCompanion.lastHudToggleTime = nil\nVRCompanion:cycleHudState()";
@@ -116,6 +118,14 @@ const std::vector<Notification>& Notifications() {
         { "chainsaw reach of the game", Command("vrChainsawReach", { "default" }),
           "VR Chainsaw reach: the game's own distance (default) (Saved)",
           "VR-Kettensägen-Reichweite: die Reichweite des Spiels (Standard) (Gespeichert)" },
+        { "Hand Tool offset nudge", FromDefaultOffsets(Command("vrHandToolOffset", { "lance", "nudge", "0.01", "0", "0" })),
+          "VR Hand Tool offset: lance (Saved)", "VR-Handwerkzeug-Versatz: lance (Gespeichert)" },
+        { "Hand Tool offset turn", FromDefaultOffsets(Command("vrHandToolOffset", { "chainsaw", "turn", "0", "10", "0" })),
+          "VR Hand Tool offset: chainsaw (Saved)", "VR-Handwerkzeug-Versatz: chainsaw (Gespeichert)" },
+        { "Hand Tool offset reset", Command("vrHandToolOffset", { "lance", "reset" }),
+          "VR Hand Tool offset: lance reset (Saved)", "VR-Handwerkzeug-Versatz: lance zurückgesetzt (Gespeichert)" },
+        { "Hand Tool offsets reset", Command("vrHandToolOffset", { "reset" }),
+          "VR Hand Tool offsets: all reset (Saved)", "VR-Handwerkzeug-Versätze: alle zurückgesetzt (Gespeichert)" },
         { "Motion Controllers off", Command("vrMotionControllers", { "off" }),
           "VR Motion Controllers: off (Saved)", "VR-Motion-Controller: aus (Gespeichert)" },
         { "Motion Controllers on", Command("vrMotionControllers", { "on" }),
@@ -152,6 +162,8 @@ const std::vector<Notification>& Notifications() {
           "VR HUD: Load Notification: Enabled (Saved)", "VR-HUD: Hinweis beim Kartenladen: Aktiviert (Gespeichert)" },
         { "HUD Load Notification off", Command("vrHudLoadNotification", { "false" }),
           "VR HUD: Load Notification: Disabled (Saved)", "VR-HUD: Hinweis beim Kartenladen: Deaktiviert (Gespeichert)" },
+        { "HUD reset", Command("vrHudReset", {}),
+          "VR HUD: Reset to defaults (Saved)", "VR-HUD: Auf Standardwerte zurückgesetzt (Gespeichert)" },
         { "HUD Group hidden", Command("vrHudGroupShow", { "map", "full", "off" }),
           "VR HUD: Map group off in Full HUD (Saved)",
           "VR-HUD: Gruppe Karte ausgeblendet im HUD-Modus Vollständig (Gespeichert)" },

@@ -93,10 +93,24 @@ enum class DualBackendCombine {
     ActiveAllInactiveAny,
 };
 
+struct ActiveUpscalers {
+    bool ngx;
+    bool ffx;
+    bool inUse;
+};
+
+ActiveUpscalers FindActiveUpscalers(const NgxInterceptor* ngx, const FidelityFxInterceptor* ffx) {
+    const bool ngxInUse = ngx && ngx->GetActiveVirtualHandleCount() > 0;
+    const bool ffxInUse = ffx && ffx->GetActiveVirtualContextCount() > 0;
+    if (ngxInUse || ffxInUse) return {ngxInUse, ffxInUse, true};
+    return {ngx && ngx->IsAttached(), ffx && ffx->IsAttached(), false};
+}
+
 bool CombineUpscalerBackends(const NgxInterceptor* ngx, const FidelityFxInterceptor* ffx,
                              bool ngxValue, bool ffxValue, DualBackendCombine combine) {
-    const bool ngxActive = ngx && (ngx->IsAttached() || ngx->GetActiveVirtualHandleCount() > 0);
-    const bool ffxActive = ffx && (ffx->IsAttached() || ffx->GetActiveVirtualContextCount() > 0);
+    const ActiveUpscalers active = FindActiveUpscalers(ngx, ffx);
+    const bool ngxActive = active.ngx;
+    const bool ffxActive = active.ffx;
 
     if (ngxActive && !ffxActive) return ngxValue;
     if (ffxActive && !ngxActive) return ffxValue;
@@ -109,6 +123,15 @@ bool CombineUpscalerBackends(const NgxInterceptor* ngx, const FidelityFxIntercep
     if (ngx) return ngxValue;
     if (ffx) return ffxValue;
     return false;
+}
+
+template <typename Backend>
+void FillCorrectionState(VRBridge::UpscalerStatus& status, const Backend& backend) {
+    const bool disabledForSession = backend.IsMvFixDisabledForSession();
+    status.correctionActive = backend.IsMvFixEnabled() && !disabledForSession;
+    if (!status.correctionActive) {
+        status.correctionReason = disabledForSession ? backend.GetMvFixDisableReason() : "turned off with vrDlssMvFix";
+    }
 }
 
 }
@@ -162,6 +185,26 @@ const char* VRBridge::DescribeMvFixState() const {
     if (!m_ngxInterceptor && !ResolveFidelityFxInterceptor()) return "unavailable";
     if (IsMvFixDisabledForSession()) return "failed";
     return IsMvFixEnabled() ? "on" : "off";
+}
+
+VRBridge::UpscalerStatus VRBridge::DescribeUpscaler() const {
+    const NgxInterceptor* ngx = m_ngxInterceptor.get();
+    const FidelityFxInterceptor* ffx = ResolveFidelityFxInterceptor();
+    const ActiveUpscalers active = FindActiveUpscalers(ngx, ffx);
+
+    UpscalerStatus status;
+    if (!active.inUse) return status;
+
+    status.hasCorrection = true;
+    if (active.ngx) {
+        status.upscaler = "DLSS";
+        FillCorrectionState(status, *ngx);
+        status.autoNear = ngx->GetAutoNearEstimate();
+    } else {
+        status.upscaler = "FSR3";
+        FillCorrectionState(status, *ffx);
+    }
+    return status;
 }
 
 bool VRBridge::IsInjected(lua_State* L) {
@@ -1405,6 +1448,27 @@ int VRBridge::Lua_DlssDiag(lua_State* L) {
     return 1;
 }
 
+int VRBridge::Lua_GetUpscalerStatus(lua_State* L) {
+    VRBridge* self = &FromUpvalue(L);
+    const UpscalerStatus status = self->DescribeUpscaler();
+    lua_createtable(L, 0, 4);
+    lua_pushstring(L, status.upscaler);
+    lua_setfield(L, -2, "upscaler");
+    if (status.hasCorrection) {
+        lua_pushstring(L, status.correctionActive ? "active" : "disabled");
+        lua_setfield(L, -2, "mvCorrection");
+        if (!status.correctionReason.empty()) {
+            lua_pushstring(L, status.correctionReason.c_str());
+            lua_setfield(L, -2, "mvCorrectionReason");
+        }
+    }
+    if (status.autoNear > 0.0f) {
+        lua_pushnumber(L, static_cast<double>(status.autoNear));
+        lua_setfield(L, -2, "autoNear");
+    }
+    return 1;
+}
+
 int VRBridge::Lua_StartPerfTrace(lua_State* L) {
     FromUpvalue(L);
     FS25VR_TRACE_THREAD("VRBridge.startPerfTrace");
@@ -1438,6 +1502,22 @@ int VRBridge::Lua_PerfTraceEnd(lua_State* L) {
     PerfSection section;
     if (PerfSectionFromLuaName(StringArgument(L, 1), section)) PerfTrace::Instance().End(section);
     return 0;
+}
+
+std::array<std::string, OpenXrInput::kHandCount> VRBridge::GetInteractionProfiles() const {
+    if (!m_openXrManager) return {};
+    return m_openXrManager->GetInteractionProfiles();
+}
+
+int VRBridge::Lua_GetInteractionProfiles(lua_State* L) {
+    VRBridge* self = &FromUpvalue(L);
+    const auto profiles = self->GetInteractionProfiles();
+    lua_createtable(L, 0, 2);
+    lua_pushstring(L, profiles[OpenXrInput::kLeft].c_str());
+    lua_setfield(L, -2, "left");
+    lua_pushstring(L, profiles[OpenXrInput::kRight].c_str());
+    lua_setfield(L, -2, "right");
+    return 1;
 }
 
 }

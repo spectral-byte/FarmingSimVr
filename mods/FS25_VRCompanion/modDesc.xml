@@ -44,6 +44,7 @@ CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), modified: scaled, rigg
         <sourceFile filename="src/VRCompanionMenuDistance.lua"/>
         <sourceFile filename="src/VRCompanionMouseConfinement.lua"/>
         <sourceFile filename="src/VRCompanionPerfTrace.lua"/>
+        <sourceFile filename="src/VRCompanionStatus.lua"/>
         <sourceFile filename="src/VRCompanionInteractiveControl.lua"/>
         <sourceFile filename="src/VRCompanionAnimatedObjects.lua"/>
         <sourceFile filename="src/VRCompanionManualAttach.lua"/>
@@ -57,6 +58,10 @@ CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), modified: scaled, rigg
         <text name="input_VR_SET_SEAT">
             <en>Set VR Seat Position</en>
             <de>VR-Sitzposition festlegen</de>
+        </text>
+        <text name="input_VR_RESET_SEAT">
+            <en>Reset VR Seat Position</en>
+            <de>VR-Sitzposition zurücksetzen</de>
         </text>
         <text name="input_VR_HUD_TOGGLE">
             <en>Toggle VR HUD Mode</en>
@@ -125,6 +130,18 @@ CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), modified: scaled, rigg
         <text name="vrHandTools_chainsawReachOfTheGame">
             <en>the game's own distance (default)</en>
             <de>die Reichweite des Spiels (Standard)</de>
+        </text>
+        <text name="vrHandToolOffset_saved">
+            <en>VR Hand Tool offset: %s (Saved)</en>
+            <de>VR-Handwerkzeug-Versatz: %s (Gespeichert)</de>
+        </text>
+        <text name="vrHandToolOffset_reset">
+            <en>VR Hand Tool offset: %s reset (Saved)</en>
+            <de>VR-Handwerkzeug-Versatz: %s zurückgesetzt (Gespeichert)</de>
+        </text>
+        <text name="vrHandToolOffset_resetAll">
+            <en>VR Hand Tool offsets: all reset (Saved)</en>
+            <de>VR-Handwerkzeug-Versätze: alle zurückgesetzt (Gespeichert)</de>
         </text>
         <text name="vrMotionControllers_set">
             <en>VR Motion Controllers: %s (Saved)</en>
@@ -226,6 +243,10 @@ CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), modified: scaled, rigg
             <en>off</en>
             <de>ausgeblendet</de>
         </text>
+        <text name="vrHud_resetDone">
+            <en>VR HUD: Reset to defaults (Saved)</en>
+            <de>VR-HUD: Auf Standardwerte zurückgesetzt (Gespeichert)</de>
+        </text>
         <text name="vrSnapTurn_angleSet">
             <en>VR Snap Turn Angle: %.1f deg (Saved)</en>
             <de>VR-Blickdrehungswinkel: %.1f° (Gespeichert)</de>
@@ -257,6 +278,10 @@ CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), modified: scaled, rigg
         <text name="vrSeatOffset_axisRight">
             <en>right</en>
             <de>seitwärts</de>
+        </text>
+        <text name="vrSeatOffset_reset">
+            <en>VR seat position reset</en>
+            <de>VR-Sitzposition zurückgesetzt</de>
         </text>
         <text name="vrVersion_mismatch">
             <en>FS25 VR: The Companion Mod is version %s but the Injector is %s. Install both files from the same release.</en>
@@ -290,6 +315,7 @@ CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), modified: scaled, rigg
     <actions>
         <action name="VR_RECENTER_VIEW" category="ONFOOT VEHICLE"/>
         <action name="VR_SET_SEAT" category="ONFOOT VEHICLE"/>
+        <action name="VR_RESET_SEAT" category="VEHICLE"/>
         <action name="VR_HUD_TOGGLE" category="ONFOOT VEHICLE"/>
         <action name="VR_SNAP_TURN_LEFT" category="ONFOOT VEHICLE"/>
         <action name="VR_SNAP_TURN_RIGHT" category="ONFOOT VEHICLE"/>
