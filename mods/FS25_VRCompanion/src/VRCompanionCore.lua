@@ -256,6 +256,7 @@ VRCompanion.CORE_CONSOLE_COMMANDS = {
     { name = "vrDlssDiag", description = "Trace DLSS evaluations to fs25_vr.log: vrDlssDiag [evaluations]", method = "consoleCommandDlssDiag" },
     { name = "vrRenderingMode", description = "Set Stereo Presentation Mode: vrRenderingMode <afr|dualpass|toggle>", method = "consoleCommandSetRenderingMode" },
     { name = "vrHudGroupShow", description = "Show or hide a HUD Group in the Streamlined or Full HUD: vrHudGroupShow <map|speedometer|info|controls> <streamlined|full> <on|off>", method = "consoleCommandHudGroupShow" },
+    { name = "vrHudReset", description = "Put every HUD setting back to its default (HUD Safe Area, HUD Group margins, scales and visibility, HUD Depth, HUD load notification) and save; nothing else is changed: vrHudReset", method = "consoleCommandHudReset" },
 }
 
 local function mismatchedInjector(self, injectorVersion, older, version)

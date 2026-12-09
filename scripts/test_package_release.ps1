@@ -284,7 +284,7 @@ Test-Case "The bundled README.txt warns against the in-engine TAA like README.md
 
 $commandsLeftOutOfReadme = @(
     "vrHudTrace", "vrHudEyeTest", "vrEyeSnapshot", "vrDialogDiagnostics", "vrDualPassPhysicsPause", "vrEyePairTrace",
-    "vrHandToolOffset", "vrHandToolsDiagnostics", "vrPointerDiagnostics", "vrMotionControllerStatus",
+    "vrHandToolsDiagnostics", "vrPointerDiagnostics", "vrMotionControllerStatus",
     "vrObjectGrabDiagnostics", "vrPerfTrace", "vrVirtualHandsDiagnostics", "vrVirtualHandsGeometry",
     "vrVirtualHandsTrace", "vrWheelGrabDiagnostics", "vrCabControlsDiagnostics", "vr2DView", "vrToggleView",
     "vrDlssMvScale", "vrDlssSharpness", "vrDlssPreset", "vrDlssSdpMvScale", "vrDlssMvFix", "vrDlssDepthModel",

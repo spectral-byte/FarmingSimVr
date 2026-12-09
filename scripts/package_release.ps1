@@ -219,6 +219,8 @@ PERFORMANCE & SETTINGS
                                           the middle of the view; 2.5 by default)
   * vrHudState <0|1|2>                   (the HUD state: 0 = Hidden, 1 = Streamlined, 2 = Full)
   * vrHudLoadNotification <true|false>   (show the HUD state in a notice when a savegame loads; off by default)
+  * vrHudReset                           (put every HUD setting back to its default and save; Seat Offsets, Menu
+                                          Distance, Motion Controllers and all other settings stay as they were)
   * vrDialogDepth [0.5-5.0]              (how far back the fish catch dialog reads in the headset, in metres; 2.5 by default)
   * vrMenuDistance [1.0-5.0]             (how far away menus, the main menu included, and 2D Floating Window Mode
                                           are shown, in metres; 1.5 by default)
@@ -253,6 +255,10 @@ PERFORMANCE & SETTINGS
   * vrChainsawReach [<metres> | default | game]
                                          (how far past the tip of its bar the chainsaw finds a tree: 0 to 3 metres, or
                                           the game's own reach; the game's own by default)
+  * vrHandToolOffset [<tool> <nudge dx dy dz | turn rx ry rz | reset> | reset]
+                                         (move or turn where a tool sits in your Tool Hand: <tool> is lance, flashlight,
+                                          chainsaw, spraycan, horsebrush or fishingrod; nudge is in metres, turn in degrees.
+                                          Each change is saved per tool; "<tool> reset" puts one tool back, "reset" all of them)
   * vrObjectGrab <on|off>                (pick up objects with a Motion Controller's grip while on foot; on by default)
   * vrPointerCone [degrees]              (how wide the cone around the Pointer Ray is inside which the nearest Click Point
                                           or Manual Attach Coupling Point is selected, 0.5 to 45; 5 by default)

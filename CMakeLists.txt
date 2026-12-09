@@ -224,6 +224,7 @@ add_executable(fs25_vr_tests
     tests/test_injector_version_warning.cpp
     tests/test_hud_load_alert.cpp
     tests/test_notification_texts.cpp
+    tests/test_hud_reset.cpp
     tests/test_motion_controllers.cpp
     tests/test_pointer_ray.cpp
     tests/test_virtual_hands.cpp
@@ -294,6 +295,7 @@ add_executable(fs25_vr_tests
     tests/test_hand_tools_haptics.cpp
     tests/test_hand_tools_wrist_roll.cpp
     tests/test_hand_tools_offset_tuning.cpp
+    tests/test_hand_tool_offset_persistence.cpp
     tests/test_hand_tools_describe_unsupported.cpp
     tests/test_hand_tools_spray_can.cpp
     tests/test_hand_tools_spray_can_feedback.cpp

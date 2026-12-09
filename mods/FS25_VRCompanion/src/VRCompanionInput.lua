@@ -308,6 +308,24 @@ function VRCompanion:consoleCommandHudGroupShow(groupStr, stateStr, onOffStr)
         label, groupName, enabled and "shown" or "hidden", stateLabel)
 end
 
+function VRCompanion:consoleCommandHudReset()
+    self:restoreHudSettingDefaults()
+    if not self.is2DViewActive then
+        self:applyHudSafeArea()
+    end
+    self:applyHudState(self:getHudState())
+    self:saveConfiguration()
+
+    local mission = g_currentMission or _G.g_currentMission
+    if mission ~= nil and type(mission.showBlinkingWarning) == "function" then
+        pcall(function()
+            mission:showBlinkingWarning(VRCompanion.getLocalisedText("vrHud_resetDone",
+                "VR HUD: Reset to defaults (Saved)"), 2500)
+        end)
+    end
+    return "VR HUD settings restored to their defaults and saved. Nothing else in settings.xml changed."
+end
+
 function VRCompanion:consoleCommandSetRecenterMode(modeStr)
     local curMode = self:getRecenterMode()
     if modeStr == nil or modeStr == "" or string.lower(tostring(modeStr)) == "status" then
