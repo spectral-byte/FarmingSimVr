@@ -49,6 +49,15 @@ public:
     bool IsMvFixDisabledForSession() const;
     const char* DescribeMvFixState() const;
 
+    struct UpscalerStatus {
+        const char* upscaler = "none";
+        bool hasCorrection = false;
+        bool correctionActive = false;
+        std::string correctionReason;
+        float autoNear = 0.0f;
+    };
+    UpscalerStatus DescribeUpscaler() const;
+
     HeadPose GetHeadPose();
     HeadPose GetHeadPoseForEye(uint32_t eyeIndex);
     HandState GetHandState(uint32_t hand);
@@ -164,6 +173,7 @@ public:
     static int Lua_SetDlssMvFix(lua_State* L);
     static int Lua_SetDlssDepthModel(lua_State* L);
     static int Lua_SetDlssNearClip(lua_State* L);
+    static int Lua_GetUpscalerStatus(lua_State* L);
     static int Lua_SetDlssSdpMvScale(lua_State* L);
     static int Lua_StartPerfTrace(lua_State* L);
     static int Lua_StopPerfTrace(lua_State* L);
@@ -258,6 +268,7 @@ public:
         {"setDlssMvFix", &Lua_SetDlssMvFix, CallKind::Occasional},
         {"setDlssDepthModel", &Lua_SetDlssDepthModel, CallKind::Occasional},
         {"setDlssNearClip", &Lua_SetDlssNearClip, CallKind::Occasional},
+        {"getUpscalerStatus", &Lua_GetUpscalerStatus, CallKind::Occasional},
         {"startPerfTrace", &Lua_StartPerfTrace, CallKind::Occasional},
         {"stopPerfTrace", &Lua_StopPerfTrace, CallKind::Occasional},
         {"isPerfTracing", &Lua_IsPerfTracing, CallKind::PerFrame},

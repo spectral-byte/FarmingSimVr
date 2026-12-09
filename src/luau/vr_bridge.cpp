@@ -164,6 +164,39 @@ const char* VRBridge::DescribeMvFixState() const {
     return IsMvFixEnabled() ? "on" : "off";
 }
 
+VRBridge::UpscalerStatus VRBridge::DescribeUpscaler() const {
+    const NgxInterceptor* ngx = m_ngxInterceptor.get();
+    const FidelityFxInterceptor* ffx = ResolveFidelityFxInterceptor();
+    const bool ngxInUse = ngx && ngx->GetActiveVirtualHandleCount() > 0;
+    const bool ffxInUse = ffx && ffx->GetActiveVirtualContextCount() > 0;
+    const bool ngxAttached = ngx && ngx->IsAttached();
+    const bool ffxAttached = ffx && ffx->IsAttached();
+
+    UpscalerStatus status;
+    const bool dlss = ngxInUse || (!ffxInUse && ngxAttached);
+    const bool fsr3 = !dlss && (ffxInUse || ffxAttached);
+    if (!dlss && !fsr3) return status;
+
+    status.hasCorrection = true;
+    if (dlss) {
+        status.upscaler = "DLSS";
+        const bool disabledForSession = ngx->IsMvFixDisabledForSession();
+        status.correctionActive = ngx->IsMvFixEnabled() && !disabledForSession;
+        if (!status.correctionActive) {
+            status.correctionReason = disabledForSession ? ngx->GetMvFixDisableReason() : "turned off with vrDlssMvFix";
+        }
+        status.autoNear = ngx->GetAutoNearEstimate();
+    } else {
+        status.upscaler = "FSR3";
+        const bool disabledForSession = ffx->IsMvFixDisabledForSession();
+        status.correctionActive = ffx->IsMvFixEnabled() && !disabledForSession;
+        if (!status.correctionActive) {
+            status.correctionReason = disabledForSession ? ffx->GetMvFixDisableReason() : "turned off with vrDlssMvFix";
+        }
+    }
+    return status;
+}
+
 bool VRBridge::IsInjected(lua_State* L) {
     if (!L) return false;
     int origTop = lua_gettop(L);
@@ -1402,6 +1435,27 @@ int VRBridge::Lua_DlssDiag(lua_State* L) {
         ffx->ArmDiagnostics(static_cast<uint32_t>(evaluations));
     }
     lua_pushboolean(L, 1);
+    return 1;
+}
+
+int VRBridge::Lua_GetUpscalerStatus(lua_State* L) {
+    VRBridge* self = &FromUpvalue(L);
+    const UpscalerStatus status = self->DescribeUpscaler();
+    lua_createtable(L, 0, 4);
+    lua_pushstring(L, status.upscaler);
+    lua_setfield(L, -2, "upscaler");
+    if (status.hasCorrection) {
+        lua_pushstring(L, status.correctionActive ? "active" : "disabled");
+        lua_setfield(L, -2, "mvCorrection");
+        if (!status.correctionReason.empty()) {
+            lua_pushstring(L, status.correctionReason.c_str());
+            lua_setfield(L, -2, "mvCorrectionReason");
+        }
+    }
+    if (status.autoNear > 0.0f) {
+        lua_pushnumber(L, static_cast<double>(status.autoNear));
+        lua_setfield(L, -2, "autoNear");
+    }
     return 1;
 }
 
