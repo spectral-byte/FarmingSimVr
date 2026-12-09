@@ -269,7 +269,7 @@ RenderRegion ResolveRenderRegion(const RenderRegion& requested, uint32_t mvWidth
         return full;
     }
     RenderRegion r = requested;
-    if (r.width == 0 || r.height == 0) {
+    if (r.width == 0 || r.height == 0 || r.width > full.width || r.height > full.height) {
         r.width = full.width;
         r.height = full.height;
     }

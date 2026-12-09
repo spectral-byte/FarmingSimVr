@@ -830,6 +830,52 @@ TEST_F(FfxMvCorrectionTest, SequentialDualPassCorrectsWithoutTheEyeStride) {
     EXPECT_FLOAT_EQ(m_pass->corrections[0].objectMotionFactor, 1.0f);
 }
 
+TEST_F(FfxMvCorrectionTest, TheDispatchsRenderSizeReachesTheCorrectionAsTheRegionWithAZeroBase) {
+    SetUpSdpWithRecords();
+    m_ffx.SetMvFixEnabled(true);
+    auto desc = MakeDesc();
+    desc.renderSize = {960, 540};
+    Dispatch(m_context, desc);
+    ASSERT_EQ(m_pass->corrections.size(), 1u);
+    const mvreproj::RenderRegion& region = m_pass->corrections[0].region;
+    EXPECT_EQ(region.width, 960u);
+    EXPECT_EQ(region.height, 540u);
+    EXPECT_EQ(region.mvBaseX, 0u);
+    EXPECT_EQ(region.mvBaseY, 0u);
+    EXPECT_EQ(region.depthBaseX, 0u);
+    EXPECT_EQ(region.depthBaseY, 0u);
+}
+
+TEST_F(FfxMvCorrectionTest, TheDispatchsRenderSizeReachesTheSelfCheckAsTheRegionWithAZeroBase) {
+    SetUpSdpWithRecords();
+    m_ffx.SetMvFixEnabled(true);
+    m_ffx.ArmDiagnostics(4);
+    auto desc = MakeDesc();
+    desc.renderSize = {960, 540};
+    Dispatch(m_context, desc);
+    ASSERT_EQ(m_pass->selfChecks.size(), 1u);
+    const mvreproj::RenderRegion& region = m_pass->selfChecks[0].region;
+    EXPECT_EQ(region.width, 960u);
+    EXPECT_EQ(region.height, 540u);
+    EXPECT_EQ(region.mvBaseX, 0u);
+    EXPECT_EQ(region.depthBaseY, 0u);
+}
+
+TEST_F(FfxMvCorrectionTest, AZeroRenderSizeLeavesTheRegionToTheFullTexture) {
+    SetUpSdpWithRecords();
+    m_ffx.SetMvFixEnabled(true);
+    m_ffx.ArmDiagnostics(4);
+    auto desc = MakeDesc();
+    desc.renderSize = {0, 0};
+    Dispatch(m_context, desc);
+    ASSERT_EQ(m_pass->corrections.size(), 1u);
+    EXPECT_EQ(m_pass->corrections[0].region.width, 0u);
+    EXPECT_EQ(m_pass->corrections[0].region.height, 0u);
+    ASSERT_EQ(m_pass->selfChecks.size(), 1u);
+    EXPECT_EQ(m_pass->selfChecks[0].region.width, 0u);
+    EXPECT_EQ(m_pass->selfChecks[0].region.height, 0u);
+}
+
 TEST_F(FfxMvCorrectionTest, AlternateFrameRenderingSelfChecksTheCorrectedVectors) {
     SetUpSdpWithRecords(VRRenderingMode::AFR);
     m_ffx.SetMvFixEnabled(true);
@@ -1030,6 +1076,29 @@ TEST_F(FfxMvProjectionDiagTest, TheDispatchAndRecordProjectionsAreLoggedOncePerA
     EXPECT_NE(log.find("depthModel=infinite depthSource=create-flags"), std::string::npos) << log;
     EXPECT_NE(log.find("record{nearClip=0.150 farClip=2000.000 fovY=1.000"), std::string::npos) << log;
     EXPECT_NE(log.find("recordMinusDispatch{nearClip=-0.050 fovY=0.200}"), std::string::npos) << log;
+}
+
+TEST_F(FfxMvProjectionDiagTest, TheProjectionLineReportsTheRenderSizeAndTakesItsAspectFromIt) {
+    SetUpSdpWithRecords();
+    m_ffx.SetMvFixEnabled(true);
+    m_ffx.ArmDiagnostics(8);
+    auto desc = MakeDesc();
+    desc.renderSize = {960, 540};
+    Dispatch(m_context, desc);
+    const std::string log = Log();
+    EXPECT_NE(log.find("aspect=1.778"), std::string::npos) << log;
+    EXPECT_NE(log.find("subrect=960x540 mvBase=(0, 0) depthBase=(0, 0)"), std::string::npos) << log;
+}
+
+TEST_F(FfxMvProjectionDiagTest, TheProjectionLineSaysFullTextureForAZeroRenderSize) {
+    SetUpSdpWithRecords();
+    m_ffx.SetMvFixEnabled(true);
+    m_ffx.ArmDiagnostics(8);
+    auto desc = MakeDesc();
+    desc.renderSize = {0, 0};
+    Dispatch(m_context, desc);
+    const std::string log = Log();
+    EXPECT_NE(log.find("subrect=full-texture mvBase=(0, 0) depthBase=(0, 0)"), std::string::npos) << log;
 }
 
 TEST_F(FfxMvCorrectionTest, DispatchWithoutCommandListOrInputsPassesThroughWithoutDisabling) {

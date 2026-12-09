@@ -1390,6 +1390,18 @@ TEST(MvRenderSubrectTest, ASubrectThatOverrunsATextureIsClippedToWhatBothTexture
     EXPECT_EQ(r.depthBaseX, 100u);
 }
 
+TEST(MvRenderSubrectTest, ASizeLargerThanTheTexturesFallsBackToTheFullTexture) {
+    const RenderRegion wider = ResolveRenderRegion(MakeRegion(300, 50, 0, 0, 0, 0), 200, 100, 200, 100);
+    EXPECT_EQ(wider.width, 200u);
+    EXPECT_EQ(wider.height, 100u);
+    const RenderRegion taller = ResolveRenderRegion(MakeRegion(100, 150, 0, 0, 0, 0), 200, 100, 200, 100);
+    EXPECT_EQ(taller.width, 200u);
+    EXPECT_EQ(taller.height, 100u);
+    const RenderRegion both = ResolveRenderRegion(MakeRegion(400, 300, 0, 0, 0, 0), 200, 100, 200, 100);
+    EXPECT_EQ(both.width, 200u);
+    EXPECT_EQ(both.height, 100u);
+}
+
 TEST(MvRenderSubrectTest, ABaseOutsideATextureFallsBackToTheFullTexture) {
     const RenderRegion r = ResolveRenderRegion(MakeRegion(100, 50, 200, 0, 0, 0), 200, 100, 200, 100);
     EXPECT_EQ(r.width, 200u);
@@ -2182,6 +2194,29 @@ TEST(D3D12MotionVectorPassTest, CorrectionDispatchesOnlyOverTheSubrect) {
     ASSERT_EQ(spy.dispatchSizes.size(), 1u);
     EXPECT_EQ(spy.dispatchSizes[0][0], 13u);
     EXPECT_EQ(spy.dispatchSizes[0][1], 7u);
+}
+
+TEST(D3D12MotionVectorPassTest, ASubrectLargerThanTheTexturesDispatchesOverTheWholeTexture) {
+    WarpMvPassContext gpu;
+    ASSERT_TRUE(gpu.Init());
+
+    auto pass = CreateD3D12MotionVectorPass();
+    auto mv = gpu.CreateTex2D(200, 100, DXGI_FORMAT_R32G32_FLOAT);
+    auto depth = gpu.CreateTex2D(200, 100, DXGI_FORMAT_R32_FLOAT);
+    ASSERT_TRUE(mv && depth);
+
+    SpyGraphicsCommandList spy(gpu.cmdList.Get());
+    MvCorrectionRequest correction = MakeCorrectionRequest(MakeRegion(1280, 1440, 0, 0, 0, 0));
+    MvPassInputs inputs;
+    inputs.cmdList = &spy;
+    inputs.depth = depth.Get();
+    inputs.motionVectors = mv.Get();
+    inputs.correction = &correction;
+    MvPassResult res = pass->Record(inputs);
+    ASSERT_TRUE(res.ok) << res.failureReason;
+    ASSERT_EQ(spy.dispatchSizes.size(), 1u);
+    EXPECT_EQ(spy.dispatchSizes[0][0], 25u);
+    EXPECT_EQ(spy.dispatchSizes[0][1], 13u);
 }
 
 TEST(D3D12MotionVectorPassTest, AnUnsetSubrectDispatchesOverTheWholeTexture) {
