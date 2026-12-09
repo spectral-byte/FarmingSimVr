@@ -158,6 +158,24 @@ test("TheStatesOfTheModAreReportedAsTheyAre", function()
     assert(field(reply, "Stereo Dialog depth") == "4 m", reply)
 end)
 
+test("PassThroughModeIsOffWhileTheInjectorHasASessionAndOnWhenItHasNone", function()
+    resetCompanion()
+    VRCompanion.handshakeComplete = true
+    installBridge(newBridge())
+    assert(field(status(), "Pass-Through Mode") == "off", status())
+    installBridge(newBridge({ isReady = function() return false end }))
+    assert(field(status(), "Pass-Through Mode") == "on", status())
+    VRCompanion.handshakeComplete = false
+    installBridge(newBridge())
+end)
+
+test("PassThroughModeReadsUnavailableWithNoInjector", function()
+    resetCompanion()
+    installBridge(nil)
+    assert(field(status(), "Pass-Through Mode") == "unavailable", status())
+    installBridge(newBridge())
+end)
+
 local UNAVAILABLE_LABELS = {
     "Upscaler", "Per-Eye Motion Vector Correction", "Auto-near estimate",
     "Interaction profile left", "Interaction profile right",

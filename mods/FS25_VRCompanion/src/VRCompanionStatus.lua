@@ -74,6 +74,11 @@ local function presentationModeText(self)
     return "Alternate Frame Rendering (AFR)"
 end
 
+local function passThroughText(self)
+    if bridge() == nil then return UNAVAILABLE end
+    return self:isPassThroughMode() and "on" or "off"
+end
+
 local function describeCamera(self)
     local vehicle = self:getControlledVehicle()
     if vehicle == nil then
@@ -95,6 +100,7 @@ function VRCompanion:describeStatus()
         { "Companion Mod", self.VERSION },
         { "Injector", injectorVersion() },
         { "Stereo Presentation Mode", presentationModeText(self) },
+        { "Pass-Through Mode", passThroughText(self) },
         { "2D Floating Window Mode", self.is2DViewActive == true and "on" or "off" },
         { "Camera", camera },
         { "Seat Offset", seatOffset or "none (only an in-cab camera has one)" },
@@ -119,6 +125,6 @@ end
 
 VRCompanion:registerSubsystem("status", {
     consoleCommands = {
-        { name = "vrStatus", description = "Print a summary of the VR state, ready to paste into a bug report: versions, Stereo Presentation Mode, 2D Floating Window Mode, camera and Seat Offset, HUD, menu and dialog depths, upscaler and controller interaction profiles: vrStatus", method = "consoleCommandStatus" },
+        { name = "vrStatus", description = "Print a summary of the VR state, ready to paste into a bug report: versions, Stereo Presentation Mode, Pass-Through Mode, 2D Floating Window Mode, camera and Seat Offset, HUD, menu and dialog depths, upscaler and controller interaction profiles: vrStatus", method = "consoleCommandStatus" },
     },
 })
