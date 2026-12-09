@@ -4,8 +4,10 @@
 #include "fake_openxr_controllers.h"
 #include "fake_openxr_events.h"
 #include "fake_openxr_tracking.h"
+#include <algorithm>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace fs25vr {
@@ -16,17 +18,30 @@ public:
     FakeOpenXrControllers controllers{tracking};
     FakeOpenXrEventQueue events;
 
+    std::vector<std::string> extraExtensions;
+    std::vector<std::string> enabledExtensions;
+
+    bool ExtensionEnabled(const char* name) const {
+        return std::find(enabledExtensions.begin(), enabledExtensions.end(), name) != enabledExtensions.end();
+    }
+
     XrResult EnumerateInstanceExtensionProperties(const char*, uint32_t capacity, uint32_t* count, XrExtensionProperties* properties) override {
-        if (count) *count = 1;
-        if (capacity > 0 && properties) {
-            properties[0].type = XR_TYPE_EXTENSION_PROPERTIES;
-            properties[0].next = nullptr;
-            strncpy_s(properties[0].extensionName, XR_KHR_D3D12_ENABLE_EXTENSION_NAME, XR_MAX_EXTENSION_NAME_SIZE - 1);
-            properties[0].extensionVersion = 1;
+        std::vector<std::string> names = { XR_KHR_D3D12_ENABLE_EXTENSION_NAME };
+        names.insert(names.end(), extraExtensions.begin(), extraExtensions.end());
+        if (count) *count = static_cast<uint32_t>(names.size());
+        for (uint32_t i = 0; i < capacity && i < names.size() && properties; ++i) {
+            properties[i].type = XR_TYPE_EXTENSION_PROPERTIES;
+            properties[i].next = nullptr;
+            strncpy_s(properties[i].extensionName, names[i].c_str(), XR_MAX_EXTENSION_NAME_SIZE - 1);
+            properties[i].extensionVersion = 1;
         }
         return XR_SUCCESS;
     }
-    XrResult CreateInstance(const XrInstanceCreateInfo*, XrInstance* instance) override {
+    XrResult CreateInstance(const XrInstanceCreateInfo* info, XrInstance* instance) override {
+        enabledExtensions.clear();
+        for (uint32_t i = 0; info && i < info->enabledExtensionCount; ++i) {
+            enabledExtensions.push_back(info->enabledExtensionNames[i]);
+        }
         if (instance) *instance = reinterpret_cast<XrInstance>(static_cast<uintptr_t>(0xDEADBEEF));
         return XR_SUCCESS;
     }

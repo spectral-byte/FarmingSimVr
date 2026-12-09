@@ -35,6 +35,7 @@ struct OpenXrRuntimeInfo {
     std::string systemName;
     bool d3d12ExtensionSupported = false;
     bool win32TimeConversionEnabled = false;
+    bool hpMixedRealityControllerEnabled = false;
 
     uint32_t recommendedEyeWidth = 0;
     uint32_t recommendedEyeHeight = 0;
@@ -278,6 +279,7 @@ private:
     std::mutex m_frameBeginObserversMutex;
     std::shared_ptr<const FrameBeginObserverList> m_frameBeginObservers = std::make_shared<const FrameBeginObserverList>();
     bool m_win32TimeConversionAvailable = false;
+    bool m_hpMixedRealityControllerAvailable = false;
     PerformanceCounterSample ReadPerformanceCounter() const;
     XrTime m_lastPolledTime = 0;
     XrTime m_lastLocatedViewsTime = 0;

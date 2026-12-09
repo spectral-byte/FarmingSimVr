@@ -8,6 +8,10 @@
   #define OutputDir "."
 #endif
 
+#ifndef AssetVersion
+  #define AssetVersion AppVersion
+#endif
+
 #define GameExe "x64\FarmingSimulator2025Game.exe"
 
 [Setup]
@@ -18,7 +22,7 @@ AppPublisher=FS25 VR
 AppPublisherURL=https://github.com/spectral-byte/FarmingSimVr
 UninstallDisplayName=FS25 VR
 OutputDir={#OutputDir}
-OutputBaseFilename=FS25_VR_v{#AppVersion}_Setup
+OutputBaseFilename=FS25_VR_v{#AssetVersion}_Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

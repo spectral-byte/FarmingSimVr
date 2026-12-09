@@ -1,3 +1,6 @@
+param(
+    [string]$ReleaseVersion = ""
+)
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -38,7 +41,17 @@ if ([string]::IsNullOrWhiteSpace($version)) {
     Write-Error "No <version> element found in $modDescPath."
 }
 $publishedVersion = $version -replace '\.0$', ''
-$bundleName = "FS25_VR_v$version"
+if ($ReleaseVersion -ne "") {
+    if ($ReleaseVersion -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[a-z0-9]+(\.[a-z0-9]+)*)?$') {
+        Write-Error "The release version '$ReleaseVersion' is not a version. Expected MAJOR.MINOR.PATCH, optionally followed by a pre-release suffix (1.2.0, 1.2.0-pre.1), without the leading v."
+    }
+    if (($ReleaseVersion -replace '-.*$', '') -ne $publishedVersion) {
+        Write-Error "The release version '$ReleaseVersion' is not the Companion Mod's version $version (in $modDescPath), which is released as $publishedVersion."
+    }
+    $publishedVersion = $ReleaseVersion
+}
+$assetVersion = if ($ReleaseVersion -ne "") { $ReleaseVersion } else { $version }
+$bundleName = "FS25_VR_v$assetVersion"
 $bundleDir = Join-Path $releaseDir $bundleName
 
 if (Test-Path $releaseDir) {
@@ -389,7 +402,7 @@ $iscc = @(
 if (-not $iscc) {
     Write-Error "Inno Setup compiler (ISCC.exe) not found. Install Inno Setup 6 (choco install innosetup)."
 }
-& $iscc "/DAppVersion=$version" "/DStageDir=$bundleDir" "/DOutputDir=$releaseDir" (Join-Path $repoRoot "installer\fs25_vr.iss")
+& $iscc "/DAppVersion=$version" "/DAssetVersion=$assetVersion" "/DStageDir=$bundleDir" "/DOutputDir=$releaseDir" (Join-Path $repoRoot "installer\fs25_vr.iss")
 if ($LASTEXITCODE -ne 0) {
     Write-Error "Inno Setup failed to build the Installer (exit code $LASTEXITCODE)."
 }

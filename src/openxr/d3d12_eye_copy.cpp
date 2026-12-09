@@ -1,5 +1,6 @@
 #include "d3d12_eye_copy.h"
 #include "core/dll_lifecycle.h"
+#include "core/hresult_text.h"
 #include "core/logger.h"
 #include "core/perf_trace.h"
 #include <algorithm>
@@ -25,16 +26,28 @@ D3D12EyeCopy::~D3D12EyeCopy() {
 void D3D12EyeCopy::SetDeviceAndQueue(ID3D12Device* device, ID3D12CommandQueue* queue) {
     if (m_device != device || m_queue != queue) {
         Release();
+        m_deviceLostLogged = false;
     }
     m_device = device;
     m_queue = queue;
+}
+
+void D3D12EyeCopy::LogDeviceLost() {
+    if (m_deviceLostLogged) return;
+    m_deviceLostLogged = true;
+    const HRESULT reason = m_device ? m_device->GetDeviceRemovedReason() : S_OK;
+    LogError("D3D12EyeCopy: The copy fence reads as lost; the D3D12 device's removed reason is " + HresultHex(reason) + ".");
 }
 
 bool D3D12EyeCopy::WaitForFenceValue(uint64_t fenceValue) {
     if (!m_fence || fenceValue == 0) return true;
     if (fenceValue == UINT64_MAX) return false;
     const UINT64 completed = m_fence->GetCompletedValue();
-    if (completed == UINT64_MAX) return false;
+    if (completed == UINT64_MAX) {
+        LogDeviceLost();
+        return false;
+    }
+    m_deviceLostLogged = false;
     if (completed >= fenceValue) return true;
     if (!m_fenceEvent.IsValid()) return false;
     if (FAILED(m_fence->SetEventOnCompletion(fenceValue, m_fenceEvent.Get()))) {

@@ -64,6 +64,9 @@ public:
     using RealPadProbe = std::function<bool(DWORD slot)>;
     void SetRealPadProbeForTesting(RealPadProbe probe);
 
+    using LibraryLoader = std::function<HMODULE(const wchar_t* name)>;
+    void SetLibraryLoaderForTesting(LibraryLoader loader);
+
     using ClockMs = std::function<double()>;
     void SetClockForTesting(ClockMs clock);
 
@@ -147,6 +150,7 @@ private:
 
     double NowMs() const;
     RealPadProbe m_realPadProbe;
+    LibraryLoader m_libraryLoader;
     FunctionDetour m_detourGetState;
     FunctionDetour m_detourGetCapabilities;
     FunctionDetour m_detourSetState;
