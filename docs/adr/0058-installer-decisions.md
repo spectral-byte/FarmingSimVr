@@ -13,6 +13,7 @@ This record holds the non-obvious decisions behind the Installer: finding the ga
   Inno Setup script for the FS25 VR Installer (see CONTEXT.md: Installer, Injector, Companion Mod).
   Built by scripts\package_release.ps1, which passes:
     /DAppVersion=<modDesc version>   /DStageDir=<staged bundle folder>   /DOutputDir=<where to write the Setup exe>
+    /DAssetVersion=<release name>    optional: the version in the Setup exe's file name (1.2.0-pre.2), AppVersion without it
   The staged bundle folder is the one the zip bundle is made from, so both carry identical files:
     x64\version.dll, mods\FS25_VRCompanion.zip, LICENSE, THIRD_PARTY_NOTICES.txt
 
