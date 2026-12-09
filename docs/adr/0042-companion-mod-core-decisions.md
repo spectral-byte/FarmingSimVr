@@ -15,6 +15,7 @@ This record holds the non-obvious decisions behind the Companion Mod core: the s
 - **`VRCompanion.DEFAULT_HUD_STATE`**: The HUD state (Hidden, Streamlined or Full) a map starts in: the one the player last chose, saved between sessions. A first install starts Hidden (VRCompanion.HUD_STATE_HIDDEN).
 - **`VRCompanion.DLSS_NEAR_CLIP_CAB`**: DLSS near plane per camera mode (vrDlssNearClipCab / Outside / OnFoot), in metres; 0 = auto, which the Injector estimates from the engine's motion vectors. The renderer's near differs between a vehicle's inside camera, its other cameras and the on-foot camera, so each can be fixed on its own. The cab and on-foot defaults are the renderer's known nears; the outside cameras vary, so they default to auto.
 - **`VRCompanion.isFiniteNumber`, `VRCompanion.parseFiniteNumber`**: Shared finite-number validation rejecting `NaN`, positive/negative infinity, and (in `parseFiniteNumber`) out-of-range or non-integer values across `VRCompanion:clamp`, XML float reads, and console commands.
+- **`VRCompanion.registerBooleanSetting`, `VRCompanion.registerNumericSetting`**: The one declaration a saved on/off or bounded-number setting is written as (Desktop Mirror, Mouse Confinement, Menu Distance, FOV Overscan; each stays a Subsystem in its own file). From `name` ("DesktopMirror") they define `applyX`, `setX`, `saveXSetting` and `loadXSetting` on VRCompanion, and the console command's method (`consoleCommand.method`, e.g. `consoleCommandSetDesktopMirror`), and register the Subsystem `field` with a map-load hook that sends the value to VRBridge through `bridgeSetter`, save and load hooks for `key`, a reset to `default` and the console command (`consoleCommand` is the registry's own entry, written in full in the Subsystem file so the README parity test finds it); the status, usage and "set to" texts are built from `label`, `usage` and, for numbers, `describe`. A boolean reads `getBool` then falls back to parsing `getString`; a number is accepted only when `parseFiniteNumber` takes it between `min` and `max`. `afterSet` (FOV Overscan moves the HUD) runs after a number is applied and before it is saved; `statusExtra` (FOV Overscan's rendered FOV) adds a sentence to the status text. Constants and the initial field value stay in the Subsystem's file. They call `registerSubsystem`, so they run from a Subsystem file, after the core has loaded.
 - **`VRCompanion:saveConfiguration`**: Checks both the `pcall` result and `saveXMLFile`'s return value (`false` or raise logs `[FS25_VR] [Error]` and returns `false`, while `nil` from void test stubs still succeeds); invalid handles from `createXMLFile` also log an error and return `false`.
 - **`VRCompanion:saveConfiguration`, `modeStr`**: Persist the mode last requested, not VRBridge's: while the compositor is active the bridge only queues a change until the next frame boundary, so it still reports the old mode here.
 - **`readSettingsFromXml`, `loadedSafeAreaHorizontal`**: The old hudInsetHorizontal, hudInsetVertical and hudInsetTop keys are ignored (ADR-0022)
@@ -205,7 +206,7 @@ This record holds the non-obvious decisions behind the Companion Mod core: the s
     Console: vrDesktopMirror [on|off]
   ```
 
-- **`registerSubsystem "desktopMirror"`**: Map load: the saved setting goes to the Injector (the core has done the handshake and read settings.xml by then). Map unload: the registry removes the command; the saved setting stays as it is, and the next map load reads it again (the Injector's VRBridge flag is reset by VRBridge.onMapUnload). Order: the saved settings reach VRBridge in file order, Desktop Mirror first, then FOV Overscan, Menu Distance and Mouse Confinement (each registers after this file). None matters: each sets an Injector field of its own (src/luau/vr_bridge.cpp).
+- **`registerBooleanSetting "DesktopMirror"`**: Map load: the saved setting goes to the Injector (the core has done the handshake and read settings.xml by then). Map unload: the registry removes the command; the saved setting stays as it is, and the next map load reads it again (the Injector's VRBridge flag is reset by VRBridge.onMapUnload). Order: the saved settings reach VRBridge in file order, Desktop Mirror first, then FOV Overscan, Menu Distance and Mouse Confinement (each registers after this file). None matters: each sets an Injector field of its own (src/luau/vr_bridge.cpp).
 
 ### `mods/FS25_VRCompanion/src/VRCompanionFovOverscan.lua`
 
@@ -238,8 +239,8 @@ This record holds the non-obvious decisions behind the Companion Mod core: the s
   ```
 
 - **`renderedFovProjection`**: The table VRBridge.getEyeProjection fills in place, kept so a call allocates nothing on the game's heap (spec #245)
-- **`VRCompanion:setFovOverscan`, `if not self.is2DViewActive then`**: The HUD is placed against the overscan (VRCompanionHud.lua), so it moves with it. 2D Floating Window Mode keeps the engine's layout.
-- **`registerSubsystem "fovOverscan"`**: Map load: the saved setting goes to the Injector (a map unload put it back to 0 there). The core has done the handshake and read settings.xml by then. Map unload: the registry removes the command; the saved setting stays as it is, and the next map load reads it again (the Injector's VRBridge value is reset by VRBridge.onMapUnload). Order: Desktop Mirror (VRCompanionDesktopMirror.lua) sends its setting before this file does, then this file, then Menu Distance and Mouse Confinement, which load after it: file order. None matters: each sets an Injector field of its own.
+- **`registerNumericSetting "FovOverscan"`, `afterSet`**: The HUD is placed against the overscan (VRCompanionHud.lua), so it moves with it. 2D Floating Window Mode keeps the engine's layout.
+- **`registerNumericSetting "FovOverscan"`**: Map load: the saved setting goes to the Injector (a map unload put it back to 0 there). The core has done the handshake and read settings.xml by then. Map unload: the registry removes the command; the saved setting stays as it is, and the next map load reads it again (the Injector's VRBridge value is reset by VRBridge.onMapUnload). Order: Desktop Mirror (VRCompanionDesktopMirror.lua) sends its setting before this file does, then this file, then Menu Distance and Mouse Confinement, which load after it: file order. None matters: each sets an Injector field of its own.
 
 ### `mods/FS25_VRCompanion/src/VRCompanionGameWraps.lua`
 
@@ -355,8 +356,8 @@ This record holds the non-obvious decisions behind the Companion Mod core: the s
     Console: vrMenuDistance [1.0-5.0]
   ```
 
-- **`registerSubsystem "menuDistance"`**: Map load: the saved setting goes to the Injector (the Injector read settings.xml at launch, and this sends what it holds now). The core has done the handshake and read settings.xml by then. Map unload: the registry removes the command; the saved setting stays as it is, and the next map load reads it again. VRBridge keeps its value, so the main menu stays at the distance. Order: after FOV Overscan and before Mouse Confinement (file order); none matters, each sets an Injector field of its own.
-- **`registerSubsystem "menuDistance"`, `saveSettings`**: The key and its values stay as they are: the Injector reads vrSettings.menuDistance from this file at launch (ADR-0036)
+- **`registerNumericSetting "MenuDistance"`**: Map load: the saved setting goes to the Injector (the Injector read settings.xml at launch, and this sends what it holds now). The core has done the handshake and read settings.xml by then. Map unload: the registry removes the command; the saved setting stays as it is, and the next map load reads it again. VRBridge keeps its value, so the main menu stays at the distance. Order: after FOV Overscan and before Mouse Confinement (file order); none matters, each sets an Injector field of its own.
+- **`registerNumericSetting "MenuDistance"`, `saveSettings`**: The key and its values stay as they are: the Injector reads vrSettings.menuDistance from this file at launch (ADR-0036)
 
 ### `mods/FS25_VRCompanion/src/VRCompanionMouseConfinement.lua`
 
@@ -385,7 +386,7 @@ This record holds the non-obvious decisions behind the Companion Mod core: the s
     Console: vrMouseConfinement [on|off]
   ```
 
-- **`registerSubsystem "mouseConfinement"`**: Map load: the saved setting goes to the Injector (the core has done the handshake and read settings.xml by then). Map unload: the registry removes the command; the saved setting stays as it is, and the next map load reads it again (the Injector's VRBridge flag is reset by VRBridge.onMapUnload). Order: after Desktop Mirror, FOV Overscan and Menu Distance (file order); none matters, each sets an Injector field of its own.
+- **`registerBooleanSetting "MouseConfinement"`**: Map load: the saved setting goes to the Injector (the core has done the handshake and read settings.xml by then). Map unload: the registry removes the command; the saved setting stays as it is, and the next map load reads it again (the Injector's VRBridge flag is reset by VRBridge.onMapUnload). Order: after Desktop Mirror, FOV Overscan and Menu Distance (file order); none matters, each sets an Injector field of its own.
 
 ### `mods/FS25_VRCompanion/src/VRCompanionPerfTrace.lua`
 
