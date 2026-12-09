@@ -27,7 +27,7 @@ This record holds the non-obvious decisions behind the Animated Objects of the g
   (not when it moves to another part of the same one), a firmer one for each pull that toggled. Never the other hand.
 
   What it relies on (release of the game this was written against: the SDK's AnimatedObject.lua, AnimatedObjectActivatable.lua; pinned by
-  tests/test_animated_objects_wraps.cpp against stand-ins, with the game's functions missing or reshaped):
+  tests/test_animated_objects.cpp against stand-ins, with the game's functions missing or reshaped):
     AnimatedObject.triggerCallback(self, triggerId, otherId, onEnter, onLeave, onStay)   wrapped
     AnimatedObject.getCanBeTriggered(self)       the game's "can be triggered" check, asked of the object itself (an own copy on a
         placeable's object, which also asks the farm, answers the question the prompt asks)
@@ -105,7 +105,7 @@ This record holds the non-obvious decisions behind the Animated Objects of the g
   candidate fields to its hitch's and runs the handler's own execute path for the attachment of that Coupling Point, guarded so that an error
   never reaches the game.
 
-  What it relies on (release 1.1.0.0; pinned by tests/test_manual_attach_wraps.cpp against stand-ins, with the functions missing or reshaped):
+  What it relies on (release 1.1.0.0; pinned by tests/test_manual_attach.cpp against stand-ins, with the functions missing or reshaped):
     FS25_manualAttach.g_manualAttach (the global table is the fallback)   canPlayerPerformManualAttachment, vehicleAttachmentHandler
     FS25_manualAttach.VehicleAttachmentHandler (the global table is the fallback)   the constants MAX_ATTACH_DISTANCE_SQ, MAX_ATTACH_ANGLE and
         PLAYER_MIN_DISTANCE_SQ; the static getAttachableInJointRange(vehicleSystem, vehicle, attacherJoint, maxDistanceSq, maxAngle, isPlayerBased)
@@ -178,7 +178,7 @@ This record holds the non-obvious decisions behind the Animated Objects of the g
 
 ### `tests/animated_object_test_support.h`
 
-- **the file**: What the Animated Objects tests (tests/test_animated_objects\*.cpp, ADR-0034, spec #180) share, on top of object_grab_test_support.h (the player on foot with the game's empty hands, the Lua helpers that read the rays, the macros that point a Motion Controller): the game's Animated Objects as a stub (StubAnimatedObject, shaped after AnimatedObject, AnimatedObjectActivatable and PlaceableAnimatedObjects in the SDK's gameSource.zip), the engine's raycastClosest over the boxes of its parts, and a fixture. Header-only (inline), in its own namespace; a test file brings it in with `using namespace animated_object_test;` inside its anonymous namespace.
+- **the file**: What the Animated Objects tests (tests/test_animated_objects.cpp, ADR-0034, spec #180) share, on top of object_grab_test_support.h (the player on foot with the game's empty hands, the Lua helpers that read the rays, the macros that point a Motion Controller): the game's Animated Objects as a stub (StubAnimatedObject, shaped after AnimatedObject, AnimatedObjectActivatable and PlaceableAnimatedObjects in the SDK's gameSource.zip), the engine's raycastClosest over the boxes of its parts, and a fixture. Header-only (inline), in its own namespace; a test file brings it in with `using namespace animated_object_test;` inside its anonymous namespace.
 
   The stub is a chunk of its own (animated_objects.luau), like the Hand Tools' tool chunks, passed as StartOptions::extraStubs (AnimatedObjectStubs(variant)): it runs after the Companion Mod's files are loaded and before the map is, so the mod finds the game's classes when it looks. A door is made with StubAnimatedObject.door(options) after the scene exists (the zone is entered by the local player's root node, the node the scene's player stands on).
 
@@ -189,7 +189,7 @@ This record holds the non-obvious decisions behind the Animated Objects of the g
 
 ### `tests/manual_attach_test_support.h`
 
-- **the file**: What the Manual Attach tests (tests/test_manual_attach\*.cpp, ADR-0035, spec #227, ticket #228) share, on top of animated_object_test_support.h (the player on foot with the game's empty hands, the Lua helpers that read the rays, the macros that point a Motion Controller): a stand-in for the Manual Attach mod (FS25_manualAttach, release 1.1.0.0, shaped after its src/ files), the vehicles it works on as scene nodes, and a fixture. Header-only (inline), in its own namespace; a test file brings it in with `using namespace manual_attach_test;` inside its anonymous namespace.
+- **the file**: What the Manual Attach tests (tests/test_manual_attach.cpp, ADR-0035, spec #227, ticket #228) share, on top of animated_object_test_support.h (the player on foot with the game's empty hands, the Lua helpers that read the rays, the macros that point a Motion Controller): a stand-in for the Manual Attach mod (FS25_manualAttach, release 1.1.0.0, shaped after its src/ files), the vehicles it works on as scene nodes, and a fixture. Header-only (inline), in its own namespace; a test file brings it in with `using namespace manual_attach_test;` inside its anonymous namespace.
 
   The stand-in is two chunks (manual_attach.luau, manual_attach_vehicles.luau), like the Hand Tools' tool chunks, passed as StartOptions::extraStubs (ManualAttachStubs(variant)): they run after the Companion Mod's files are loaded and before the map is, so the mod finds Manual Attach when it looks. The vehicles are made after the scene exists. The game of a frame runs StubManualAttach.tick() (Manual Attach's own update: the "can attach by hand" flag from the player, and its handler's candidate update); this header defines HAND_TOOLS_PRE_FRAME_EXTRA_LUA to do so (and Interactive Control's update of its Click Points, when a test has them), so it is included FIRST by a test file.
 
@@ -200,15 +200,19 @@ This record holds the non-obvious decisions behind the Animated Objects of the g
 
 ### `tests/test_animated_objects.cpp`
 
-- **the file**: Animated Objects, the Pointer Ray working a door or gate on foot (ADR-0034, spec #180, ticket #181), seen from outside: the real Companion Mod runs against the real VRBridge over FakeTrackedHeadset, with the game stood in by Lua stubs (the game's Animated Objects and the engine's ray cast over the boxes of their parts in animated_object_test_support.h). The test enters and leaves the zone the way the engine does (through the trigger callback), moves the fake Motion Controllers and pulls the trigger, and asserts what the game would see: the end of the Pointer Ray that was drawn, and the runs of the toggle handler the prompt's own button runs. Never the mod's own state. Prior art: test_object_grab_feedback.cpp (the ray drawn where the target is) and test_virtual_gamepad_cab_use.cpp (the trigger and the Virtual Gamepad). The pad rules and the gates are in test_animated_objects_pointer.cpp, the game giving the mod the wrong functions in test_animated_objects_wraps.cpp.
-
-### `tests/test_animated_objects_nearer.cpp`
+- **the file**: Animated Objects, the Pointer Ray working a door or gate on foot (ADR-0034, spec #180, ticket #181), seen from outside: the real Companion Mod runs against the real VRBridge over FakeTrackedHeadset, with the game stood in by Lua stubs (the game's Animated Objects and the engine's ray cast over the boxes of their parts in animated_object_test_support.h). The test enters and leaves the zone the way the engine does (through the trigger callback), moves the fake Motion Controllers and pulls the trigger, and asserts what the game would see: the end of the Pointer Ray that was drawn, and the runs of the toggle handler the prompt's own button runs. Never the mod's own state. Prior art: test_object_grab_feedback.cpp (the ray drawn where the target is) and test_virtual_gamepad_cab_use.cpp (the trigger and the Virtual Gamepad). The pad rules, the gates and the game giving the mod the wrong functions are in the same file.
 
 - **`VirtualGamepadAnimatedObjectsNearerTest.TheObjectInFrontStillWinsWhenTheEnginesCastDoesNotSeeIt`, `ASSERT_NO_FATAL_FAILURE(StartWithDoorAndObject("1.5"));`**: The engine's ray cast stops at any rigid body, so a pallet hides the door behind it from the cast. Where it did not (a collision the cast leaves out), the rule is the nearer of the two hits: the object's distance comes from Object Grab's report.
+- **`ObjectAt`**: A loose object the hands can pick up (0.05 t; the hands' limit is 0.1 t) straight ahead of the fingertip (at z = 0.3), centred at the given z: its near surface is 0.15 m nearer (z = 1.35 for 1.5, 1.05 m from the fingertip). The door's leaf (z = 2.0) is 1.65 m from the fingertip.
 
-### `tests/test_manual_attach_wraps.cpp`
+### `tests/test_manual_attach.cpp`
 
 - **`VirtualGamepadManualAttachWrapsTest.ManualAttachsInstanceAppearingAfterTheFirstTrackedUpdateIsStillFound`**: Manual Attach creates its instance and its attachment handler when the map starts to load; a release or a load order that makes them later is waited for, for a while, before the support gives up with its one warning. (A missing function or a mod that is not loaded is final at once.)
+- **`kTractorHitchOffCentre`**: The tractor's rear hitch with a plow lined up is 7 cm to the side of where the ray of kHandX runs (2.4 degrees at 1.7 m): inside the cone, off its centre.
+- **`kTractorOutOfReach`**: A tractor whose rear hitch is 3 m ahead of the player (Manual Attach's reach is about 2.8 m) with a plow lined up there.
+- **`VirtualGamepadManualAttachTest.AHitchNearerTheRaysCentreThanAClickPointIsTheTargetAndTheClickPointSelectsNothing`, `StubIC.addPoint('lever', -0.37, -0.2, 1.0)`**: The Click Point is 3 cm off the centre, 0.7 m ahead: about 2.5 degrees.
+- **`VirtualGamepadManualAttachTest.MovingTheRayBetweenAClickPointAndAHitchHandsTheSelectionOverWithTheSelectPulseOfTheNewOne`, `POINT_HAND(kRight, kHandX - 0.06f, kHandY, kHandZ)`**: First the Click Point is on the centre and the hitch 2.4 degrees off it; after the move the hitch is nearly on the centre and the Click Point 2.9 degrees off it.
+- **`VirtualGamepadManualAttachTest.AClickPointAndThePtoStubBothInTheConeTheNearerTheRaysCentreWinsEitherWayRoundAndTheOtherSelectsNothing`, `StubIC.addPoint('lever', -0.37, 0.2, 1.0)`**: The Click Point is 3 cm off the PTO stub's line, 0.7 m ahead: about 2.5 degrees.
 
 ## Status
 Accepted.

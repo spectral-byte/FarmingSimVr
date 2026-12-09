@@ -64,7 +64,6 @@
 11 tests/stubs/model_loading.luau
 1 tests/test_2d_view_mode.luau
 2 tests/test_animated_objects.cpp
-3 tests/test_animated_objects_nearer.cpp
 3 tests/test_camera_records.cpp
 2 tests/test_companion_mod.cpp
 1 tests/test_crash_reporter.cpp
@@ -93,9 +92,6 @@
 1 tests/test_injector_binary.cpp
 1 tests/test_injector_version_warning.cpp
 10 tests/test_luau_interceptor.cpp
-1 tests/test_manual_attach_pto_hoses.cpp
-1 tests/test_manual_attach_reach.cpp
-4 tests/test_manual_attach_shared_cone.cpp
 1 tests/test_menu_distance.cpp
 5 tests/test_menu_pointer.cpp
 5 tests/test_menu_pointer_panel.cpp
@@ -125,8 +121,6 @@
 5 tests/test_vehicle_camera_yaw.luau
 1 tests/test_virtual_gamepad.cpp
 2 tests/test_virtual_gamepad_cab_use.cpp
-2 tests/test_virtual_gamepad_menu_use.cpp
-6 tests/test_virtual_gamepad_rumble.cpp
 20 tests/test_virtual_hands.cpp
 4 tests/test_vr_bridge.cpp
 1 tests/test_vr_bridge_collector.cpp

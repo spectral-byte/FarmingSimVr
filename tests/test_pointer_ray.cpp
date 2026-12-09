@@ -1211,7 +1211,7 @@ TEST_F(CompanionModTest, ThePointerRayVisuallyDistinguishesEachTargetCategoryWhi
     const std::string clickColor = colorOf("clickPoint");
 
     ASSERT_EQ(RunLuauChunk(L, "icIdle.inRange = false; icHit.inRange = false", "=hideIc"), 0);
-    ASSERT_EQ(RunLuauChunk(L, StubChunk("manual_attach_tractor_and_implement"), "=maVehicles"), 0);
+    ASSERT_EQ(RunLuauChunk(L, "StubManualAttach.tractorAndImplement()", "=maVehicles"), 0);
     ASSERT_EQ(RunLuauChunk(L, "StubManualAttach.tick()", "=maTick"), 0);
     FRAMES(2);
     const std::string couplingColor = colorOf("couplingPoint");
