@@ -32,6 +32,5 @@ VRCompanion.registerNumericSetting({
         end
     end,
     statusExtra = describeRenderedFov,
-    command = "vrFovOverscan",
-    description = "Widen the field of view the eyes are rendered with, in percent, to hide black edges during head movement (saved; 0 by default; a higher value softens the picture): vrFovOverscan [0-20]",
+    consoleCommand = { name = "vrFovOverscan", description = "Widen the field of view the eyes are rendered with, in percent, to hide black edges during head movement (saved; 0 by default; a higher value softens the picture): vrFovOverscan [0-20]", method = "consoleCommandSetFovOverscan" },
 })

@@ -11,6 +11,5 @@ VRCompanion.registerBooleanSetting({
     bridgeSetter = "setMouseConfinement",
     label = "Mouse Confinement",
     usage = "Usage: vrMouseConfinement [on|off] (saved, on by default)",
-    command = "vrMouseConfinement",
-    description = "Keep the Desk Mouse on the game picture while the headset is in use (saved; on by default): vrMouseConfinement [on|off]",
+    consoleCommand = { name = "vrMouseConfinement", description = "Keep the Desk Mouse on the game picture while the headset is in use (saved; on by default): vrMouseConfinement [on|off]", method = "consoleCommandSetMouseConfinement" },
 })

@@ -11,6 +11,5 @@ VRCompanion.registerBooleanSetting({
     bridgeSetter = "setDesktopMirror",
     label = "Desktop Mirror",
     usage = "Usage: vrDesktopMirror [on|off] (saved, on by default)",
-    command = "vrDesktopMirror",
-    description = "Turn the Desktop Mirror Window on or off while the headset is in use (saved; on by default; untested with frame generation): vrDesktopMirror [on|off]",
+    consoleCommand = { name = "vrDesktopMirror", description = "Turn the Desktop Mirror Window on or off while the headset is in use (saved; on by default; untested with frame generation): vrDesktopMirror [on|off]", method = "consoleCommandSetDesktopMirror" },
 })

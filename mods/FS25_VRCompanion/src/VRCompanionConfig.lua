@@ -460,7 +460,6 @@ local function settingMethodNames(name)
         set = "set" .. name,
         save = "save" .. name .. "Setting",
         load = "load" .. name .. "Setting",
-        command = "consoleCommandSet" .. name,
     }
 end
 
@@ -471,9 +470,7 @@ local function registerSettingSubsystem(spec, names)
         saveSettings = function(self, xmlFile, xml) self[names.save](self, xmlFile, xml) end,
         loadSettings = function(self, xmlFile, xml) self[names.load](self, xmlFile, xml) end,
         resetSettings = function(self) self[field] = spec.default end,
-        consoleCommands = {
-            { name = spec.command, description = spec.description, method = names.command },
-        },
+        consoleCommands = { spec.consoleCommand },
     })
 end
 
@@ -518,7 +515,7 @@ function VRCompanion.registerBooleanSetting(spec)
         end
     end
 
-    VRCompanion[names.command] = function(self, arg)
+    VRCompanion[spec.consoleCommand.method] = function(self, arg)
         if arg == nil or arg == "" then
             return string.format("%s is %s. %s", spec.label, describeOnOff(self[field] ~= false), spec.usage)
         end
@@ -573,7 +570,7 @@ function VRCompanion.registerNumericSetting(spec)
         end
     end
 
-    VRCompanion[names.command] = function(self, arg)
+    VRCompanion[spec.consoleCommand.method] = function(self, arg)
         if arg == nil or arg == "" then
             local extra = spec.statusExtra and spec.statusExtra(self)
             local current = spec.describe(self[field] or spec.default)

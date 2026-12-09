@@ -16,6 +16,5 @@ VRCompanion.registerNumericSetting({
     label = "Menu distance",
     usage = "Usage: vrMenuDistance [1.0-5.0] (metres, saved, 1.5 by default)",
     describe = function(metres) return string.format("%g m", metres) end,
-    command = "vrMenuDistance",
-    description = "How far in front of you menus, the main menu included, and 2D Floating Window Mode are shown, in metres (saved; 1.5 by default; further away they fill less of the view): vrMenuDistance [1.0-5.0]",
+    consoleCommand = { name = "vrMenuDistance", description = "How far in front of you menus, the main menu included, and 2D Floating Window Mode are shown, in metres (saved; 1.5 by default; further away they fill less of the view): vrMenuDistance [1.0-5.0]", method = "consoleCommandSetMenuDistance" },
 })
