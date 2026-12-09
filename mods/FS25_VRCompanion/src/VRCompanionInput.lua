@@ -20,6 +20,8 @@ VRCompanion.ACTION_EVENTS = {
         textKey = "input_VR_TOGGLE_VIEW", fallbackText = "Toggle VR / 2D View", loggedField = "toggleViewLoggedOnce" },
     { idField = "seatSetActionEventId", action = "VR_SET_SEAT", handler = "onSeatSetAction",
         textKey = "input_VR_SET_SEAT", fallbackText = "Set VR Seat Position", loggedField = "seatSetLoggedOnce" },
+    { idField = "seatResetActionEventId", action = "VR_RESET_SEAT", handler = "onSeatResetAction",
+        textKey = "input_VR_RESET_SEAT", fallbackText = "Reset VR Seat Position", loggedField = "seatResetLoggedOnce" },
 }
 
 local activeEventsScratch = {}
@@ -623,7 +625,7 @@ end
 
 function VRCompanion:updateActionEvents()
     local bindingsChanged = self.inputBindingsChanged == true
-    if bindingsChanged or (self.frameTicks % 30 == 0) or (self.hudToggleActionEventId == nil) or (self.recenterActionEventId == nil) or (self.snapLeftActionEventId == nil) or (self.snapRightActionEventId == nil) or (self.toggleViewActionEventId == nil) or (self.seatSetActionEventId == nil) then
+    if bindingsChanged or (self.frameTicks % 30 == 0) or (self.hudToggleActionEventId == nil) or (self.recenterActionEventId == nil) or (self.snapLeftActionEventId == nil) or (self.snapRightActionEventId == nil) or (self.toggleViewActionEventId == nil) or (self.seatSetActionEventId == nil) or (self.seatResetActionEventId == nil) then
         self.inputBindingsChanged = false
         self:registerActionEvents(bindingsChanged)
     end

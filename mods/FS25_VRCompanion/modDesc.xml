@@ -58,6 +58,10 @@ CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), modified: scaled, rigg
             <en>Set VR Seat Position</en>
             <de>VR-Sitzposition festlegen</de>
         </text>
+        <text name="input_VR_RESET_SEAT">
+            <en>Reset VR Seat Position</en>
+            <de>VR-Sitzposition zurücksetzen</de>
+        </text>
         <text name="input_VR_HUD_TOGGLE">
             <en>Toggle VR HUD Mode</en>
             <de>VR-HUD-Modus umschalten</de>
@@ -258,6 +262,10 @@ CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), modified: scaled, rigg
             <en>right</en>
             <de>seitwärts</de>
         </text>
+        <text name="vrSeatOffset_reset">
+            <en>VR seat position reset</en>
+            <de>VR-Sitzposition zurückgesetzt</de>
+        </text>
         <text name="vrVersion_mismatch">
             <en>FS25 VR: The Companion Mod is version %s but the Injector is %s. Install both files from the same release.</en>
             <de>FS25 VR: Die Companion Mod ist Version %s, der Injector aber %s. Installiere beide Dateien aus demselben Release.</de>
@@ -290,6 +298,7 @@ CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), modified: scaled, rigg
     <actions>
         <action name="VR_RECENTER_VIEW" category="ONFOOT VEHICLE"/>
         <action name="VR_SET_SEAT" category="ONFOOT VEHICLE"/>
+        <action name="VR_RESET_SEAT" category="VEHICLE"/>
         <action name="VR_HUD_TOGGLE" category="ONFOOT VEHICLE"/>
         <action name="VR_SNAP_TURN_LEFT" category="ONFOOT VEHICLE"/>
         <action name="VR_SNAP_TURN_RIGHT" category="ONFOOT VEHICLE"/>

@@ -179,6 +179,7 @@ CONTROLS & KEYBINDINGS
 --------------------------------------------------------------------------------
 - Recenter VR View:        NumPad 5  or  Gamepad L3 (Left Stick Click / Button 11)
 - Set VR Seat Position:    Right Ctrl + NumPad 5  (no gamepad binding; bind one in the Controls screen)
+- Reset VR Seat Position:  not bound by default; bind it in the Controls screen  (in a cab, clears the Seat Offset of the camera you are in)
 - Toggle VR View Mode:     Right Ctrl + V or NumPad 0  or  Gamepad Back (Button 9)   (switches between 3D VR and 2D Floating Window Mode)
 - Toggle VR HUD Mode:      Right Ctrl + H  or  Gamepad Start (Button 10)
 - VR Snap Turn Left:       NumPad 4  or  Gamepad LB (Left Bumper / Button 5)
@@ -224,7 +225,7 @@ PERFORMANCE & SETTINGS
   * vrSeatOffset [<forward> <up> <right> | reset]
                                          (move where your head rests in the cab you are in, in metres from the vehicle's
                                           own eye point, up to 0.5 each way, kept for that vehicle model and camera;
-                                          Set VR Seat Position sets it from where your head is)
+                                          Set VR Seat Position sets it from where your head is, Reset VR Seat Position clears it)
   * vrMotionControllers <on|off>         (use the Motion Controllers; on by default)
   * vrVirtualGamepad <on|off>            (the Motion Controllers as an Xbox pad you bind in the Controls screen; on by default)
   * vrWheelGrab <on|off>                 (steer by gripping the Steering Wheel with a Virtual Hand; on by default)
