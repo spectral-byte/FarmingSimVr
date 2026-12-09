@@ -17,3 +17,4 @@ EXPORTS
     VerLanguageNameW = KERNEL32.VerLanguageNameW @15
     VerQueryValueA = Fs25Vr_VerQueryValueA @16
     VerQueryValueW = Fs25Vr_VerQueryValueW @17
+    Fs25Vr_PublishVrState @18

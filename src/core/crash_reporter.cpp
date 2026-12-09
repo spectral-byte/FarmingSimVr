@@ -2,6 +2,7 @@
 
 #include "core/injector_version.h"
 #include "core/logger.h"
+#include "core/vr_state.h"
 #include "proxy/version_exports.h"
 
 #include <windows.h>
@@ -78,7 +79,7 @@ bool HasStackFor(std::size_t bytes) {
 }
 
 struct CrashText {
-    char text[400];
+    char text[512];
     std::size_t length = 0;
 
     void Add(const char* more) {
@@ -149,6 +150,14 @@ void AddAddress(CrashText& line, const void* address) {
     }
     line.Add("+0x");
     line.AddHex(reinterpret_cast<std::uintptr_t>(address) - reinterpret_cast<std::uintptr_t>(region.AllocationBase), 1);
+}
+
+void AddVrState(CrashText& line) {
+    const VrState state = PublishedVrState();
+    line.Add(", VR state ");
+    line.Add(VrLifecycleName(state.lifecycle));
+    line.AddChar('/');
+    line.Add(VrSessionStateName(state.sessionState));
 }
 
 void AddDumpFileName(CrashText& line) {
@@ -228,6 +237,7 @@ void ReportCrash(const EXCEPTION_POINTERS* info, DWORD crashingThread, DumpState
     line.AddDecimal(crashingThread);
     line.Add(", Injector ");
     line.Add(kInjectorVersion);
+    AddVrState(line);
     line.Add(", ");
     AddDumpOutcome(line, state);
     log->TryLogWithoutWaiting(LogLevel::Error, line.text, line.length);

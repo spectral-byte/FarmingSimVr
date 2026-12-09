@@ -21,7 +21,7 @@ The setup program a player runs to place the Injector into a chosen game install
 _Avoid_: Injector installer, setup script, launcher
 
 **Crash Line**:
-The line the Injector adds at the end of `fs25_vr.log` when the game process crashes. It names the exception code, the faulting address as module and offset, the crashing thread, the Injector's version, and the Injector Crash Dump's file name or the reason there is none.
+The line the Injector adds at the end of `fs25_vr.log` when the game process crashes. It names the exception code, the faulting address as module and offset, the crashing thread, the Injector's version, the VR state (the Injector's lifecycle phase and the OpenXR session state), and the Injector Crash Dump's file name or the reason there is none.
 _Avoid_: Crash report, stack trace
 
 **Injector Crash Dump**:
