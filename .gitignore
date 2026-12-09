@@ -29,6 +29,7 @@ scratch/
 *.zip
 *.obj
 .deps/
+.sccache/
 
 .claude/
 .agents/
