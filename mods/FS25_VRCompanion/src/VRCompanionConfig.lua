@@ -447,3 +447,147 @@ function VRCompanion:loadConfiguration(xmlPath)
 
     return self:getHudSafeArea()
 end
+
+local function pushToBridge(setterName, value)
+    if type(VRBridge) == "table" and type(VRBridge[setterName]) == "function" then
+        VRBridge[setterName](value)
+    end
+end
+
+local function settingMethodNames(name)
+    return {
+        apply = "apply" .. name,
+        set = "set" .. name,
+        save = "save" .. name .. "Setting",
+        load = "load" .. name .. "Setting",
+        command = "consoleCommandSet" .. name,
+    }
+end
+
+local function registerSettingSubsystem(spec, names)
+    local field = spec.field
+    VRCompanion:registerSubsystem(field, {
+        mapLoad = function(self) self[names.apply](self) end,
+        saveSettings = function(self, xmlFile, xml) self[names.save](self, xmlFile, xml) end,
+        loadSettings = function(self, xmlFile, xml) self[names.load](self, xmlFile, xml) end,
+        resetSettings = function(self) self[field] = spec.default end,
+        consoleCommands = {
+            { name = spec.command, description = spec.description, method = names.command },
+        },
+    })
+end
+
+local function describeOnOff(enabled)
+    return enabled and "on" or "off"
+end
+
+function VRCompanion.registerBooleanSetting(spec)
+    local field = spec.field
+    local key = spec.key
+    local names = settingMethodNames(spec.name)
+
+    VRCompanion[names.apply] = function(self)
+        pushToBridge(spec.bridgeSetter, self[field] ~= false)
+    end
+
+    VRCompanion[names.set] = function(self, enabled, save)
+        self[field] = (enabled ~= false)
+        self[names.apply](self)
+        if save then
+            self:saveConfiguration()
+        end
+    end
+
+    VRCompanion[names.save] = function(self, xmlFile, xml)
+        if type(xml.setBool) == "function" then
+            xml.setBool(xmlFile, key, self[field] ~= false)
+        end
+    end
+
+    VRCompanion[names.load] = function(self, xmlFile, xml)
+        local loaded = nil
+        if type(xml.getBool) == "function" then
+            loaded = xml.getBool(xmlFile, key)
+        end
+        if loaded == nil and type(xml.getString) == "function" then
+            local str = xml.getString(xmlFile, key)
+            if str ~= nil then loaded = VRCompanion.parseOnOffArgument(str) end
+        end
+        if loaded ~= nil then
+            self[field] = loaded
+        end
+    end
+
+    VRCompanion[names.command] = function(self, arg)
+        if arg == nil or arg == "" then
+            return string.format("%s is %s. %s", spec.label, describeOnOff(self[field] ~= false), spec.usage)
+        end
+        local enabled = VRCompanion.parseOnOffArgument(arg)
+        if enabled == nil then
+            return spec.usage
+        end
+        self[names.set](self, enabled, true)
+        print(string.format("[FS25_VR] %s set to: %s", spec.label, describeOnOff(enabled)))
+        return string.format("%s set to: %s (Saved)", spec.label, describeOnOff(enabled))
+    end
+
+    registerSettingSubsystem(spec, names)
+end
+
+function VRCompanion.registerNumericSetting(spec)
+    local field = spec.field
+    local key = spec.key
+    local names = settingMethodNames(spec.name)
+
+    local function accept(value)
+        return VRCompanion.parseFiniteNumber(value, spec.min, spec.max)
+    end
+
+    VRCompanion[names.apply] = function(self)
+        pushToBridge(spec.bridgeSetter, self[field] or spec.default)
+    end
+
+    VRCompanion[names.set] = function(self, value, save)
+        value = accept(value)
+        if value == nil then return false end
+        self[field] = value
+        self[names.apply](self)
+        if spec.afterSet ~= nil then spec.afterSet(self) end
+        if save then
+            self:saveConfiguration()
+        end
+        return true
+    end
+
+    VRCompanion[names.save] = function(self, xmlFile, xml)
+        if type(xml.setFloat) == "function" then
+            xml.setFloat(xmlFile, key, self[field] or spec.default)
+        end
+    end
+
+    VRCompanion[names.load] = function(self, xmlFile, xml)
+        if type(xml.getFloat) ~= "function" then return end
+        local loaded = accept(xml.getFloat(xmlFile, key))
+        if loaded ~= nil then
+            self[field] = loaded
+        end
+    end
+
+    VRCompanion[names.command] = function(self, arg)
+        if arg == nil or arg == "" then
+            local extra = spec.statusExtra and spec.statusExtra(self)
+            local current = spec.describe(self[field] or spec.default)
+            if extra ~= nil then
+                return string.format("%s is %s. %s %s", spec.label, current, extra, spec.usage)
+            end
+            return string.format("%s is %s. %s", spec.label, current, spec.usage)
+        end
+        if not self[names.set](self, arg, true) then
+            return spec.usage
+        end
+        print(string.format("[FS25_VR] %s set to: %s", spec.label, spec.describe(self[field])))
+        return string.format("%s set to: %s (Saved)", spec.label, spec.describe(self[field]))
+    end
+
+    registerSettingSubsystem(spec, names)
+end
