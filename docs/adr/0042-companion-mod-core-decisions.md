@@ -418,6 +418,33 @@ This record holds the non-obvious decisions behind the Companion Mod core: the s
 
 - **`registerSubsystem "perfTrace"`**: No update hook: the Injector ends a trace by itself, and the core's update notices (refreshPerfTracing), as the very first step of the update, a direct call because no run point is that early: a camera hook that runs in the steps after it, and the update's own sections, must not time into a trace the Injector has ended. Map unload: the registry removes the command, then a running trace ends with its summary. Order: none matters against the other subsystems.
 
+### `mods/FS25_VRCompanion/src/VRCompanionStatus.lua`
+
+- **the file**:
+
+  ```text
+  FS25 VR Companion Mod: vrStatus
+
+  The console command `vrStatus` prints a one-glance summary of the VR state, one `Label: value` line per field, to the console
+  and the log, for a bug report: the Companion Mod and Injector versions, Stereo Presentation Mode, 2D Floating Window Mode, the
+  camera (in-cab, Outside Camera or on foot) with its Seat Offset in a cab, HUD Depth, Menu Distance and Stereo Dialog depth,
+  then the upscaler fields and the OpenXR interaction profile of each hand.
+
+  The last two groups come from VRBridge getters an older Injector does not have. A getter that is missing, raises or returns
+  no table reads `unavailable`; a table that lacks a field reads `n/a` for it. The only code that knows what the getters
+  return is upscalerLines and interactionProfileLines at the top of the file:
+    VRBridge.getUpscalerStatus()      { upscaler = "DLSS"|"FSR3"|"none", mvCorrection = "active"|"disabled"|nil,
+                                        mvCorrectionReason = string|nil, autoNear = metres|nil }
+    VRBridge.getInteractionProfiles() { left = path, right = path }; an empty or missing path reads `unbound`
+
+  PUBLIC SURFACE
+    VRCompanion:describeStatus()        the summary as a list of lines
+    VRCompanion:consoleCommandStatus()  logs each line with the [FS25_VR] prefix and returns them joined by newlines
+    Console: vrStatus
+  ```
+
+- **`registerSubsystem "status"`**: Console command only; it reads other subsystems' fields and changes nothing. Order: after Perf Trace (file order); none matters.
+
 ### `tests/test_companion_mod.cpp`
 
 - **`CompanionModTest.PackagedModZipContainsModDescIconAndEveryModuleFile`, `EXPECT_NE(script.find("src/*.lua"), std::string::npos);`**: Packaging globs src/\*.lua; every modDesc-listed file must live directly in src/.

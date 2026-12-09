@@ -201,6 +201,10 @@ PERFORMANCE & SETTINGS
 - In-Game Console Commands (press ~ to open console). Commands that take
   arguments print their usage and current values when run without any. All of
   these are saved:
+  * vrStatus                             (print the VR state, one field per line, to paste into a bug report: versions,
+                                          Stereo Presentation Mode, 2D Floating Window Mode, camera and Seat Offset, HUD
+                                          Depth, Menu Distance, upscaler and controller profiles; "unavailable" where an
+                                          older Injector cannot say)
   * vrRenderingMode <afr|dualpass|toggle>
   * vrDesktopMirror [on|off]             (turn the Desktop Mirror Window on or off; on by default, untested with frame generation)
   * vrFovOverscan [0-20]                 (widen the field of view the eyes are rendered with, in percent, to hide black edges during head movement; 0 by default)
