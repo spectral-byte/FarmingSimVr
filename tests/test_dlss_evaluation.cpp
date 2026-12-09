@@ -1464,6 +1464,9 @@ public:
     std::vector<MvSelfCheckRequest> selfChecks;
     std::vector<MvCorrectionRequest> corrections;
     std::vector<MvSelfCheckReport> pendingReports;
+    int invalidateCount = 0;
+    std::string objectMotionFailure;
+    void InvalidateObjectMotion() override { ++invalidateCount; }
     std::vector<MvSelfCheckReport> PollSelfCheck() override {
         ++pollCount;
         std::vector<MvSelfCheckReport> out;
@@ -1479,6 +1482,9 @@ public:
         if (fail) { r.failureReason = failureReason; return r; }
         r.ok = true;
         r.output = output;
+        if (inputs.correction && inputs.correction->objectMotion.mode != ObjectMotionMode::Off) {
+            r.objectMotionFailure = objectMotionFailure;
+        }
         return r;
     }
 };
@@ -1662,6 +1668,18 @@ TEST(MvPassShaderTest, PassThroughShaderCompilesWithTheSystemCompiler) {
 TEST(MvPassShaderTest, CorrectionShaderCompilesWithTheSystemCompiler) {
     std::string bytecode, error;
     ASSERT_TRUE(MvPassCompileShader(bytecode, error, "correct")) << error;
+    EXPECT_GT(bytecode.size(), 100u);
+}
+
+TEST(MvPassShaderTest, ObjectMotionCaptureShaderCompilesWithTheSystemCompiler) {
+    std::string bytecode, error;
+    ASSERT_TRUE(MvPassCompileShader(bytecode, error, "correctCapture")) << error;
+    EXPECT_GT(bytecode.size(), 100u);
+}
+
+TEST(MvPassShaderTest, ObjectMotionRecoveryShaderCompilesWithTheSystemCompiler) {
+    std::string bytecode, error;
+    ASSERT_TRUE(MvPassCompileShader(bytecode, error, "correctRecover")) << error;
     EXPECT_GT(bytecode.size(), 100u);
 }
 
@@ -2141,6 +2159,247 @@ TEST_F(MvCorrectionEvaluationTest, SequentialDualPassScaleMultiplierIsPartOfTheS
     MockEvaluateFeature(m_cmdList, m_handle, &m_params, nullptr);
     ASSERT_EQ(m_pass->corrections.size(), 1u);
     EXPECT_FLOAT_EQ(m_pass->corrections[0].mvScaleX, 0.5f);
+}
+
+class ObjectMotionEvaluationTest : public MvCorrectionEvaluationTest {
+protected:
+    void ReportSecondEye() {
+        CameraRecordStore& cameras = m_bridge.GetCameraRecords();
+        cameras.AdvanceFrame();
+        ASSERT_TRUE(cameras.Report(DiagCamera(1, 10.064)));
+    }
+    void Evaluate(uint32_t subPass) {
+        m_bridge.SetSubPassIndex(subPass);
+        MockEvaluateFeature(m_cmdList, m_handle, &m_params, nullptr);
+    }
+    void SetUpAfrCorrection() {
+        SetUpPass();
+        m_ngx.SetMvFixEnabled(true);
+        m_bridge.SetRenderingMode(VRRenderingMode::AFR);
+        m_bridge.SetFrameParity(0);
+    }
+};
+
+TEST_F(ObjectMotionEvaluationTest, TheFirstSubPassAsksForTheCaptureStampedWithItsFrame) {
+    SetUpCorrection();
+    ReportLeftRightLeft();
+    Evaluate(0);
+
+    ASSERT_EQ(m_pass->corrections.size(), 1u);
+    EXPECT_EQ(m_pass->corrections[0].objectMotion.mode, ObjectMotionMode::Capture);
+    EXPECT_EQ(m_pass->corrections[0].objectMotion.frame, 2u);
+}
+
+TEST_F(ObjectMotionEvaluationTest, TheSecondSubPassAsksForTheRecoveryOfTheFrameTheFirstOneCaptured) {
+    SetUpCorrection();
+    ReportLeftRightLeft();
+    Evaluate(0);
+    ReportSecondEye();
+    Evaluate(1);
+
+    ASSERT_EQ(m_pass->corrections.size(), 2u);
+    EXPECT_EQ(m_pass->corrections[1].objectMotion.mode, ObjectMotionMode::Recover);
+    EXPECT_EQ(m_pass->corrections[1].objectMotion.frame, m_pass->corrections[0].objectMotion.frame);
+}
+
+TEST_F(ObjectMotionEvaluationTest, AlternateFrameRenderingAsksForNeitherTheCaptureNorTheRecovery) {
+    SetUpAfrCorrection();
+    ReportLeftRightLeft();
+    MockEvaluateFeature(m_cmdList, m_handle, &m_params, nullptr);
+    ReportSecondEye();
+    m_bridge.SetFrameParity(1);
+    MockEvaluateFeature(m_cmdList, m_handle, &m_params, nullptr);
+
+    ASSERT_EQ(m_pass->corrections.size(), 2u);
+    EXPECT_EQ(m_pass->corrections[0].objectMotion.mode, ObjectMotionMode::Off);
+    EXPECT_EQ(m_pass->corrections[1].objectMotion.mode, ObjectMotionMode::Off);
+}
+
+TEST_F(ObjectMotionEvaluationTest, AMissingEyeZeroRecordMeansNeitherACorrectionNorARecoveryRequest) {
+    SetUpCorrection();
+    ReportLeftRightLeft();
+    Evaluate(0);
+    m_bridge.GetCameraRecords().AdvanceFrame();
+    ReportSecondEye();
+    Evaluate(1);
+
+    ASSERT_EQ(m_pass->corrections.size(), 1u);
+}
+
+TEST_F(ObjectMotionEvaluationTest, ADiscontinuityFlushBetweenTheSubPassesDropsTheCacheAndTheRecoveryRequest) {
+    SetUpCorrection();
+    ReportLeftRightLeft();
+    Evaluate(0);
+    m_ngx.TriggerDiscontinuityFlush();
+    ReportSecondEye();
+    const int before = m_pass->invalidateCount;
+    Evaluate(1);
+
+    ASSERT_EQ(m_pass->corrections.size(), 2u);
+    EXPECT_EQ(m_pass->corrections[1].objectMotion.mode, ObjectMotionMode::Off);
+    EXPECT_GT(m_pass->invalidateCount, before);
+}
+
+TEST_F(ObjectMotionEvaluationTest, AFlushBeforeTheFirstSubPassStillCapturesFreshData) {
+    SetUpCorrection();
+    ReportLeftRightLeft();
+    m_ngx.TriggerDiscontinuityFlush();
+    Evaluate(0);
+
+    ASSERT_EQ(m_pass->corrections.size(), 1u);
+    EXPECT_EQ(m_pass->corrections[0].objectMotion.mode, ObjectMotionMode::Capture);
+}
+
+TEST_F(ObjectMotionEvaluationTest, AMenuDropsTheCacheWithoutReachingThePass) {
+    SetUpCorrection();
+    ReportLeftRightLeft();
+    Evaluate(0);
+    const int before = m_pass->invalidateCount;
+    const int records = m_pass->recordCount;
+    m_bridge.SetMenuVisible(true);
+    Evaluate(0);
+
+    EXPECT_GT(m_pass->invalidateCount, before);
+    EXPECT_EQ(m_pass->recordCount, records);
+}
+
+TEST_F(ObjectMotionEvaluationTest, TwoDimensionalModeDropsTheCache) {
+    SetUpCorrection();
+    ReportLeftRightLeft();
+    Evaluate(0);
+    const int before = m_pass->invalidateCount;
+    m_bridge.Set2DViewActive(true);
+    Evaluate(0);
+
+    EXPECT_GT(m_pass->invalidateCount, before);
+}
+
+TEST_F(ObjectMotionEvaluationTest, AStereoPresentationModeSwitchDropsTheCache) {
+    SetUpCorrection();
+    ReportLeftRightLeft();
+    Evaluate(0);
+    const int before = m_pass->invalidateCount;
+    m_bridge.SetRenderingMode(VRRenderingMode::AFR);
+    MockEvaluateFeature(m_cmdList, m_handle, &m_params, nullptr);
+
+    EXPECT_GT(m_pass->invalidateCount, before);
+}
+
+TEST_F(ObjectMotionEvaluationTest, AFailedRecoveryOnlyTurnsTheRecoveryOffAndWarns) {
+    SetUpCorrection();
+    ReportLeftRightLeft();
+    ASSERT_TRUE(m_ngx.IsMvFixEnabled());
+    Evaluate(0);
+    m_pass->objectMotionFailure = "object motion texture creation failed (0x8007000e)";
+    ReportSecondEye();
+    Evaluate(1);
+    EXPECT_FALSE(m_ngx.IsMvFixDisabledForSession());
+    EXPECT_TRUE(m_ngx.IsMvFixEnabled());
+    EXPECT_NE(Log().find("object motion texture creation failed (0x8007000e)"), std::string::npos);
+    EXPECT_NE(Log().find("[WARN]  NgxInterceptor: Object motion recovery is off for this session"), std::string::npos);
+
+    m_bridge.GetCameraRecords().AdvanceFrame();
+    ASSERT_TRUE(m_bridge.GetCameraRecords().Report(DiagCamera(0, 10.1)));
+    Evaluate(0);
+    ASSERT_EQ(m_pass->corrections.size(), 3u);
+    EXPECT_EQ(m_pass->corrections[2].objectMotion.mode, ObjectMotionMode::Off);
+    EXPECT_FALSE(m_ngx.IsMvFixDisabledForSession());
+}
+
+TEST_F(ObjectMotionEvaluationTest, TheFailureIsLoggedOnceNotOnEveryFrame) {
+    SetUpCorrection();
+    ReportLeftRightLeft();
+    Evaluate(0);
+    m_pass->objectMotionFailure = "boom";
+    ReportSecondEye();
+    Evaluate(1);
+    Evaluate(1);
+    const std::string log = Log();
+    const size_t first = log.find("boom");
+    ASSERT_NE(first, std::string::npos);
+    EXPECT_EQ(log.find("boom", first + 1), std::string::npos);
+}
+
+TEST(ObjectMotionRunnerTest, EachRunnerKeepsItsOwnRecoveryLatchAndCache) {
+    UpscalerMvPassRunner failing("FirstUpscaler", "DLSS");
+    UpscalerMvPassRunner healthy("SecondUpscaler", "FSR3");
+    FakeMvPass* failingPass = nullptr;
+    FakeMvPass* healthyPass = nullptr;
+    failing.SetFactory([&](ID3D12GraphicsCommandList*) {
+        auto pass = std::make_unique<FakeMvPass>();
+        pass->objectMotionFailure = "no memory";
+        failingPass = pass.get();
+        return std::unique_ptr<IMotionVectorPass>(std::move(pass));
+    });
+    healthy.SetFactory([&](ID3D12GraphicsCommandList*) {
+        auto pass = std::make_unique<FakeMvPass>();
+        healthyPass = pass.get();
+        return std::unique_ptr<IMotionVectorPass>(std::move(pass));
+    });
+
+    MvCorrectionRequest request;
+    request.objectMotion.mode = ObjectMotionMode::Capture;
+    request.objectMotion.frame = 4;
+    MvPassInputs inputs;
+    inputs.cmdList = reinterpret_cast<ID3D12GraphicsCommandList*>(0x1000);
+    inputs.depth = reinterpret_cast<ID3D12Resource*>(0xDDD0);
+    inputs.motionVectors = reinterpret_cast<ID3D12Resource*>(0xAAA0);
+    inputs.correction = &request;
+    std::vector<MvSelfCheckReport> reports;
+    ASSERT_TRUE(failing.Run(inputs, reports).handled);
+    ASSERT_TRUE(healthy.Run(inputs, reports).handled);
+
+    EXPECT_TRUE(failing.IsObjectMotionDisabled());
+    EXPECT_EQ(failing.GetObjectMotionFailure(), "no memory");
+    EXPECT_FALSE(failing.IsDisabledForSession());
+    EXPECT_FALSE(healthy.IsObjectMotionDisabled());
+
+    ResolvedCameras resolved;
+    resolved.current = CameraRecord{};
+    resolved.current->frame = 4;
+    EXPECT_EQ(failing.PlanObjectMotion(true, 0, false, resolved).mode, ObjectMotionMode::Off);
+    EXPECT_EQ(healthy.PlanObjectMotion(true, 0, false, resolved).mode, ObjectMotionMode::Capture);
+
+    failing.InvalidateObjectMotion();
+    EXPECT_EQ(failingPass->invalidateCount, 1);
+    EXPECT_EQ(healthyPass->invalidateCount, 0);
+}
+
+TEST(ObjectMotionPlanTest, OnlyTheSecondSubPassOfTheFramePairThatWasCapturedAsksForTheRecovery) {
+    ResolvedCameras resolved;
+    resolved.current = CameraRecord{};
+    resolved.current->eye = 1;
+    resolved.current->frame = 3;
+    resolved.previousFrame = CameraRecord{};
+    resolved.previousFrame->eye = 0;
+    resolved.previousFrame->frame = 2;
+
+    const ObjectMotionRequest recover = PlanObjectMotion(true, 1, false, resolved);
+    EXPECT_EQ(recover.mode, ObjectMotionMode::Recover);
+    EXPECT_EQ(recover.frame, 2u);
+
+    EXPECT_EQ(PlanObjectMotion(true, 1, true, resolved).mode, ObjectMotionMode::Off);
+    EXPECT_EQ(PlanObjectMotion(false, 1, false, resolved).mode, ObjectMotionMode::Off);
+
+    ResolvedCameras sameEye = resolved;
+    sameEye.previousFrame->eye = 1;
+    EXPECT_EQ(PlanObjectMotion(true, 1, false, sameEye).mode, ObjectMotionMode::Off);
+
+    ResolvedCameras gap = resolved;
+    gap.previousFrame->frame = 1;
+    EXPECT_EQ(PlanObjectMotion(true, 1, false, gap).mode, ObjectMotionMode::Off);
+
+    EXPECT_EQ(PlanObjectMotion(true, 1, false, ResolvedCameras{}).mode, ObjectMotionMode::Off);
+}
+
+TEST(ObjectMotionPlanTest, TheFirstSubPassCapturesEvenAfterAFlush) {
+    ResolvedCameras resolved;
+    resolved.current = CameraRecord{};
+    resolved.current->frame = 6;
+    const ObjectMotionRequest capture = PlanObjectMotion(true, 0, true, resolved);
+    EXPECT_EQ(capture.mode, ObjectMotionMode::Capture);
+    EXPECT_EQ(capture.frame, 6u);
+    EXPECT_EQ(PlanObjectMotion(false, 0, false, resolved).mode, ObjectMotionMode::Off);
 }
 
 class MvCorrectionAfrEvaluationTest : public MvCorrectionEvaluationTest {

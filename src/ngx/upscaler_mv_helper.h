@@ -96,6 +96,12 @@ public:
     MvPassRunResult Run(const MvPassInputs& inputs, std::vector<MvSelfCheckReport>& reports);
     void Disable(const std::string& reason);
 
+    bool IsObjectMotionDisabled() const { return m_objectMotionFailed.load(); }
+    std::string GetObjectMotionFailure() const;
+    void InvalidateObjectMotion();
+    ObjectMotionRequest PlanObjectMotion(bool sequentialDualPass, uint32_t eye, bool discontinuity,
+                                         const ResolvedCameras& resolved) const;
+
 private:
     const char* m_logPrefix;
     const char* m_upscalerName;
@@ -106,7 +112,12 @@ private:
     std::string m_disableReason;
     std::atomic<bool> m_enabled{kDefaultEnabled};
     std::atomic<bool> m_disabled{false};
+    std::string m_objectMotionFailure;
+    std::atomic<bool> m_objectMotionFailed{false};
 };
+
+ObjectMotionRequest PlanObjectMotion(bool sequentialDualPass, uint32_t eye, bool discontinuity,
+                                     const ResolvedCameras& resolved);
 
 bool BuildMvCorrectionRequest(const mvreproj::CorrectionPlan& plan, float mvScaleX, float mvScaleY,
                               float objectMotionFactor, bool gateNonStatic,
