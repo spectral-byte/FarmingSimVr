@@ -179,6 +179,17 @@ try {
         if ($r.Body -cnotlike "*sha256sum -c*" -or $r.Body -cnotlike "*Get-FileHash*") { throw "the notes must say how to verify a download" }
     }
 
+    Test-Case "the verify line names the Setup that is published for the tag" {
+        $repo = New-History $history
+        $r = Invoke-Notes $repo "v1.1.0" (New-Sums)
+        Assert-Passed $r
+        if ($r.Body -cnotlike "*Get-FileHash .\FS25_VR_v1.1.0_Setup.exe -Algorithm SHA256*") { throw "the verify line does not name FS25_VR_v1.1.0_Setup.exe" }
+        if ($r.Body -clike "*<version>*") { throw "the verify line still holds a placeholder" }
+        $pre = Invoke-Notes $repo "v1.1.0-pre.2" (New-Sums)
+        Assert-Passed $pre
+        if ($pre.Body -cnotlike "*Get-FileHash .\FS25_VR_v1.1.0-pre.2_Setup.exe -Algorithm SHA256*") { throw "a pre-release's verify line does not name FS25_VR_v1.1.0-pre.2_Setup.exe" }
+    }
+
     Test-Case "the checksum block follows a changed SHA256SUMS.txt" {
         $repo = New-History $history
         $changed = "1111111111111111111111111111111111111111111111111111111111111111  FS25_VR_v9.9.9.zip`n"

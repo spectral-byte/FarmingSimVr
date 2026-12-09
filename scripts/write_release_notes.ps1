@@ -64,7 +64,7 @@ $fence = '```'
 $body = New-Object System.Text.StringBuilder
 [void]$body.Append("> **Draft notes.** Rewrite this text before publishing: replace the commit list with notes a player can read, and work through docs/installer-release-checklist.md. The release workflow never publishes; you do.`n`n")
 [void]$body.Append("## Checksums`n`n")
-[void]$body.Append("The Installer is unsigned, so Windows SmartScreen warns on it. Check a download against these SHA-256 hashes before running it: ``Get-FileHash .\FS25_VR_v<version>_Setup.exe -Algorithm SHA256`` in PowerShell, or put the downloads and ``SHA256SUMS.txt`` in one folder and run ``sha256sum -c SHA256SUMS.txt --ignore-missing``.`n`n")
+[void]$body.Append("The Installer is unsigned, so Windows SmartScreen warns on it. Check a download against these SHA-256 hashes before running it: ``Get-FileHash .\FS25_VR_${Tag}_Setup.exe -Algorithm SHA256`` in PowerShell, or put the downloads and ``SHA256SUMS.txt`` in one folder and run ``sha256sum -c SHA256SUMS.txt --ignore-missing``.`n`n")
 [void]$body.Append("$fence`n$sums$fence`n`n")
 [void]$body.Append("## Changes`n`n")
 if ($previousTag) {

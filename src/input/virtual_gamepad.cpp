@@ -406,7 +406,7 @@ void VirtualGamepad::ApplyStickChordLocked(uint32_t hand, const HandState& state
     }
     const bool clickDown = state.thumbClick;
     if (!clickDown) {
-        if (chord.clickDown && !chord.clickPushed) chord.pulseUntilMs = NowMs() + kRsReleasePulseMs;
+        if (chord.clickDown && !chord.clickPushed) chord.pulseUntilMs = NowMs() + kStickReleasePulseMs;
         chord.clickDown = false;
         chord.push = Push::None;
         chord.clickPushed = false;
@@ -534,26 +534,23 @@ void VirtualGamepad::PlayRumble() {
 
 void VirtualGamepad::InstallHooks(std::unique_lock<std::mutex>& lock) {
     if (!m_owned || m_hooksFailed || AllHooksInstalledLocked()) return;
-    struct Candidate {
-        const wchar_t* wide;
-        const char* narrow;
-    };
-    static constexpr Candidate kCandidates[] = {
-        { L"xinput1_4.dll", "xinput1_4.dll" },
-        { L"xinput1_3.dll", "xinput1_3.dll" },
-        { L"xinput9_1_0.dll", "xinput9_1_0.dll" },
-    };
+    static constexpr const char* kCandidates[] = { "xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll" };
     HMODULE xinput = nullptr;
-    for (const Candidate& candidate : kCandidates) {
-        xinput = m_libraryLoader ? m_libraryLoader(candidate.wide) : LoadXInputLibrary(candidate.wide);
-        if (!xinput) continue;
-        if (&candidate != &kCandidates[0]) {
-            LogInfo(std::string("VirtualGamepad: xinput1_4.dll is not available; hooking ") + candidate.narrow + " instead.");
+    std::string tried;
+    for (const char* candidate : kCandidates) {
+        const std::wstring wide(candidate, candidate + std::strlen(candidate));
+        xinput = m_libraryLoader ? m_libraryLoader(wide.c_str()) : LoadXInputLibrary(wide.c_str());
+        if (!xinput) {
+            tried += tried.empty() ? candidate : std::string(", ") + candidate;
+            continue;
+        }
+        if (!tried.empty()) {
+            LogInfo(std::string("VirtualGamepad: xinput1_4.dll is not available; hooking ") + candidate + " instead.");
         }
         break;
     }
     if (!xinput) {
-        LogWarn("VirtualGamepad: xinput1_4.dll is not available; the Virtual Gamepad cannot answer the game.");
+        LogWarn("VirtualGamepad: " + tried + " are not available; the Virtual Gamepad cannot answer the game.");
         m_hooksFailed = true;
         return;
     }

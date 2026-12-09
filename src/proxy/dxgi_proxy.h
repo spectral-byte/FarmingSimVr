@@ -58,7 +58,7 @@ public:
     bool OnPresent(IDXGISwapChain* swapChain, UINT syncInterval = 0, UINT flags = 0);
     bool OnPresent1(IDXGISwapChain1* swapChain, UINT syncInterval = 0, UINT flags = 0, const DXGI_PRESENT_PARAMETERS* params = nullptr);
     void OnPresentReturned(HRESULT presentResult = S_OK);
-    void OnPresentSuppressed();
+    void BeginNextFrame();
     UINT EffectiveSyncInterval(UINT gameSyncInterval) const;
 
     bool IsPresentSuppressed() const { return m_lastPresentSuppressed; }

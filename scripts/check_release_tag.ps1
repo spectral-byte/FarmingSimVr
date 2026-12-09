@@ -32,6 +32,6 @@ if ($tagVersion -ne $coreVersion) {
 
 Write-Host "Release tag OK: $Tag is Companion Mod version $modVersion (assets are named FS25_VR_v$releaseVersion*), prerelease=$($prerelease.ToString().ToLower())."
 if ($env:GITHUB_OUTPUT) {
-    "version=$coreVersion", "release_version=$releaseVersion", "mod_version=$modVersion", "prerelease=$($prerelease.ToString().ToLower())" |
+    "release_version=$releaseVersion", "prerelease=$($prerelease.ToString().ToLower())" |
         Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
 }

@@ -124,9 +124,7 @@ This record holds the non-obvious decisions behind the build, CI and release scr
 
   When GITHUB_OUTPUT is set (GitHub Actions), writes these outputs for later steps, and only once every
   check has passed:
-    version          the tag's version without the leading v or the suffix (1.2.0)
     release_version  the tag without the leading v, suffix included (1.2.0-pre.2): the asset names
-    mod_version      the Companion Mod's version (1.2.0.0)
     prerelease   true when the tag has a suffix, else false
   scripts\test_check_release_tag.ps1 is this script's own check.
   ```
@@ -220,8 +218,8 @@ This record holds the non-obvious decisions behind the build, CI and release scr
   with --notes-file. scripts\test_write_release_notes.ps1 is its own check.
   ```
 
-- **`git describe`**: Nearest tag behind the tag's own commit (`<tag>^`, so a tag never compares with itself) instead of version sorting: the question is what changed since the last release in this history, and a tag cut on another branch is not part of it. Tags that are not release tags (nightly, latest-build) are not matched.
-- **``**: Read and embedded as it is. The hashes are computed once, in write_release_checksums.ps1, so the notes cannot disagree with the asset.
+- **`git describe`**: Nearest tag behind the tag's own commit (`<tag>^`, so a tag never compares with itself) instead of version sorting: the question is what changed since the last release in this history, and a tag cut on another branch is not part of it. The previous tag is therefore found by ancestry (`git describe` on `<tag>^`), not by the latest tag in the repository: a final tag cut on a branch that lacks the last final tag (a hotfix branch off an older release, or beta before main has merged the last final) lists everything since the nearest final tag it does contain, which can be an older one, or every commit and the "first release" line when it contains none. The commit list is a draft to be rewritten (the notes say so), so the release manager checks that range. Tags that are not release tags (nightly, latest-build) are not matched.
+- **`$sums`**: Read and embedded as it is. The hashes are computed once, in write_release_checksums.ps1, so the notes cannot disagree with the asset.
 
 ### `scripts/test_check_release_tag.ps1`
 

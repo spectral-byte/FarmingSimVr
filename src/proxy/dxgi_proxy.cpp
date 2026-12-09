@@ -937,10 +937,10 @@ void DxgiProxy::LogDeviceLoss(HRESULT presentResult) {
 void DxgiProxy::OnPresentReturned(HRESULT presentResult) {
     LogDeviceLoss(presentResult);
     if (FAILED(presentResult)) return;
-    OnPresentSuppressed();
+    BeginNextFrame();
 }
 
-void DxgiProxy::OnPresentSuppressed() {
+void DxgiProxy::BeginNextFrame() {
     if (m_openXrManager && m_openXrManager->IsActive() && m_openXrManager->IsSessionRunning() &&
         m_openXrManager->HasEyeSwapchains()) {
         m_openXrManager->BeginFrame();
@@ -970,7 +970,7 @@ HRESULT STDMETHODCALLTYPE DxgiProxy::Intercept_Present(IDXGISwapChain* self, UIN
     }
     bool shouldPresent = proxy->OnPresent(self, syncInterval, flags);
     if (!shouldPresent) {
-        proxy->OnPresentSuppressed();
+        proxy->BeginNextFrame();
         return S_OK;
     }
     auto orig = reinterpret_cast<HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT)>(
@@ -995,7 +995,7 @@ HRESULT STDMETHODCALLTYPE DxgiProxy::Intercept_Present1(IDXGISwapChain1* self, U
     }
     bool shouldPresent = proxy->OnPresent1(self, syncInterval, flags, params);
     if (!shouldPresent) {
-        proxy->OnPresentSuppressed();
+        proxy->BeginNextFrame();
         return S_OK;
     }
     auto orig = reinterpret_cast<HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*)>(

@@ -12,7 +12,6 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 5
     outputs:
-      version: ${{ steps.tag.outputs.version }}
       release_version: ${{ steps.tag.outputs.release_version }}
       prerelease: ${{ steps.tag.outputs.prerelease }}
     steps:

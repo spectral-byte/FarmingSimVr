@@ -28,7 +28,7 @@ Proposed. Partly replaces ADR-0025: the raw per-hand inputs and their declaratio
 - The Injector now answers the game's XInput calls, which is new in-process work beside presentation, and it needs a release whenever the pad's layout changes.
 - The game shows Xbox glyphs for the Motion Controllers; on Touch controllers they read like the physical buttons.
 - Back and the D-pad have no dedicated control: the shop is reached through the pause menu, and D-pad actions through the chord stick's click (the right stick's by default).
-- Index controllers have no menu button, so they have no Start; a D-pad or menu on their trackpad needs a new raw input under ADR-0025.
+- Index controllers have no menu button, so they have no Start of their own. Their trackpad press is a raw input (ADR-0025) that gives the optional Start (left) and Back (right); the D-pad stays on the chord stick.
 - The one-time rewrite depends on the game's InputBinding, whose readable source is stripped. If the rewrite turns out impossible or a game patch breaks it, the Virtual Gamepad starts with the game's defaults plus the Companion Mod's own pad defaults, and the player rebinds Snap Turn in the Controls screen.
 - On the Settings page a trigger click on the Pointer Ray menu also reaches the game as RT (and a grip or lower face button that goes back as LB / RB or a face button, a scrolling stick as the stick). That only matters for a binding the player has put on those inputs; the alternative, a pad that reads neutral through the whole Controls screen, makes binding impossible.
 - Wheel Grab still steers through `setSteeringInput` (ADR-0027); the Virtual Gamepad's stick steering is dropped like any other device's while the Steering Wheel is held.

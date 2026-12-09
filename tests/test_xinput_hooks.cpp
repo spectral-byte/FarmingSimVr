@@ -527,3 +527,19 @@ TEST_F(XInputHooksTest, WithNoXInputLibraryLoadableThereIsNoPadTheReasonSaysSoAn
     EXPECT_NE(log.Text().find("not available"), std::string::npos);
     EXPECT_EQ(XInputGetState(99, nullptr), static_cast<DWORD>(ERROR_BAD_ARGUMENTS));
 }
+
+TEST_F(XInputHooksTest, WithNoXInputLibraryLoadableTheWarningNamesEveryLibraryThatWasTried) {
+    XInputLogCapture log;
+    XInputLoaderStub stub;
+    bridge->GetVirtualGamepad().SetLibraryLoaderForTesting(stub.Loader());
+
+    InjectorRuntime::Dependencies deps;
+    deps.vrBridge = bridge;
+    InjectorRuntime runtime(std::move(deps));
+
+    const std::string text = log.Text();
+    EXPECT_NE(text.find("not available"), std::string::npos) << text;
+    EXPECT_NE(text.find("xinput1_4.dll"), std::string::npos) << text;
+    EXPECT_NE(text.find("xinput1_3.dll"), std::string::npos) << text;
+    EXPECT_NE(text.find("xinput9_1_0.dll"), std::string::npos) << text;
+}

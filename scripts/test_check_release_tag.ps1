@@ -78,8 +78,6 @@ try {
     Test-Case "a tag equal to the mod version without its last .0 passes" {
         $r = Invoke-TagCheck "v1.2.0" (New-ModDesc "1.2.0.0")
         Assert-Passed $r
-        Assert-Output $r "version" "1.2.0"
-        Assert-Output $r "mod_version" "1.2.0.0"
         Assert-Output $r "prerelease" "false"
         Assert-Output $r "release_version" "1.2.0"
         Assert-Reports $r "FS25_VR_v1.2.0*"
@@ -88,8 +86,6 @@ try {
     Test-Case "a tag with a pre-release suffix passes and marks a pre-release" {
         $r = Invoke-TagCheck "v1.2.0-pre.1" (New-ModDesc "1.2.0.0")
         Assert-Passed $r
-        Assert-Output $r "version" "1.2.0"
-        Assert-Output $r "mod_version" "1.2.0.0"
         Assert-Output $r "prerelease" "true"
         Assert-Output $r "release_version" "1.2.0-pre.1"
         Assert-Reports $r "FS25_VR_v1.2.0-pre.1*"

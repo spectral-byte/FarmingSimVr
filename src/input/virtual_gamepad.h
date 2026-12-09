@@ -95,7 +95,7 @@ private:
     static constexpr float kStickEngage = 0.7f;
     static constexpr float kStickRelease = 0.4f;
 
-    static constexpr double kRsReleasePulseMs = 100.0;
+    static constexpr double kStickReleasePulseMs = 100.0;
 
     static constexpr double kSlotRecheckMs = 1000.0;
 

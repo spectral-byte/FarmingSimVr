@@ -61,6 +61,7 @@ local function newState()
         sentLive = nil,
         sentRumble = nil,
         sentDpad = nil,
+        sentTrackpad = nil,
         seenKey = nil,       -- the last (present, slot, reason) the game log was told about
         update = 0,
         gripUpdate = -1,
@@ -586,50 +587,55 @@ function VRCompanion:consoleCommandSetVirtualGamepad(arg)
     return string.format("Virtual Gamepad set to: %s (Saved): %s", enabled and "on" or "off", self:getVirtualGamepadStatus())
 end
 
-function VRCompanion:consoleCommandSetVirtualGamepadRumble(arg)
+local function showNumber(value)
+    return string.format("%g", value)
+end
+
+local function showOnOff(value)
+    return value and "on" or "off"
+end
+
+local VIRTUAL_GAMEPAD_OPTIONS = {
+    rumble = {
+        field = "virtualGamepadRumble", label = "rumble strength", usage = RUMBLE_USAGE,
+        parse = parseRumble, show = showNumber,
+    },
+    dpad = {
+        field = "virtualGamepadDpad", label = "D-pad chord", usage = DPAD_USAGE,
+        parse = function(arg) return parseDpad(tostring(arg)) end, show = tostring,
+    },
+    trackpad = {
+        field = "virtualGamepadTrackpad", label = "trackpad Start and Back", usage = TRACKPAD_USAGE,
+        parse = function(arg) return VRCompanion.parseOnOffArgument(arg) end, show = showOnOff,
+    },
+}
+
+local function setVirtualGamepadOption(self, option, arg)
     if arg == nil or arg == "" then
-        return string.format("Virtual Gamepad rumble strength is %g. %s", self.virtualGamepadRumble, RUMBLE_USAGE)
+        return string.format("Virtual Gamepad %s is %s. %s", option.label, option.show(self[option.field]), option.usage)
     end
-    local rumble = parseRumble(arg)
-    if rumble == nil then
-        return RUMBLE_USAGE
+    local value = option.parse(arg)
+    if value == nil then
+        return option.usage
     end
-    self.virtualGamepadRumble = rumble
+    self[option.field] = value
     self:updateVirtualGamepad(0)
     self:saveConfiguration()
-    print(string.format("[FS25_VR] Virtual Gamepad rumble strength set to: %g", rumble))
-    return string.format("Virtual Gamepad rumble strength set to: %g (Saved)", rumble)
+    local shown = option.show(value)
+    print(string.format("[FS25_VR] Virtual Gamepad %s set to: %s", option.label, shown))
+    return string.format("Virtual Gamepad %s set to: %s (Saved)", option.label, shown)
+end
+
+function VRCompanion:consoleCommandSetVirtualGamepadRumble(arg)
+    return setVirtualGamepadOption(self, VIRTUAL_GAMEPAD_OPTIONS.rumble, arg)
 end
 
 function VRCompanion:consoleCommandSetVirtualGamepadDpad(arg)
-    if arg == nil or arg == "" then
-        return string.format("Virtual Gamepad D-pad chord is %s. %s", self.virtualGamepadDpad, DPAD_USAGE)
-    end
-    local dpad = parseDpad(tostring(arg))
-    if dpad == nil then
-        return DPAD_USAGE
-    end
-    self.virtualGamepadDpad = dpad
-    self:updateVirtualGamepad(0)
-    self:saveConfiguration()
-    print(string.format("[FS25_VR] Virtual Gamepad D-pad chord set to: %s", dpad))
-    return string.format("Virtual Gamepad D-pad chord set to: %s (Saved)", dpad)
+    return setVirtualGamepadOption(self, VIRTUAL_GAMEPAD_OPTIONS.dpad, arg)
 end
 
 function VRCompanion:consoleCommandSetVirtualGamepadTrackpad(arg)
-    if arg == nil or arg == "" then
-        return string.format("Virtual Gamepad trackpad Start and Back is %s. %s",
-            self.virtualGamepadTrackpad and "on" or "off", TRACKPAD_USAGE)
-    end
-    local enabled = VRCompanion.parseOnOffArgument(arg)
-    if enabled == nil then
-        return TRACKPAD_USAGE
-    end
-    self.virtualGamepadTrackpad = enabled
-    self:updateVirtualGamepad(0)
-    self:saveConfiguration()
-    print(string.format("[FS25_VR] Virtual Gamepad trackpad Start and Back set to: %s", enabled and "on" or "off"))
-    return string.format("Virtual Gamepad trackpad Start and Back set to: %s (Saved)", enabled and "on" or "off")
+    return setVirtualGamepadOption(self, VIRTUAL_GAMEPAD_OPTIONS.trackpad, arg)
 end
 
 function VRCompanion:resetVirtualGamepad()
