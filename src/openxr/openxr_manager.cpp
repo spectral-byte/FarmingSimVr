@@ -103,6 +103,8 @@ bool OpenXrManager::CheckD3D12ExtensionSupport() {
             d3d12Found = true;
         } else if (strcmp(ext.extensionName, XR_KHR_WIN32_CONVERT_PERFORMANCE_COUNTER_TIME_EXTENSION_NAME) == 0) {
             m_win32TimeConversionAvailable = true;
+        } else if (strcmp(ext.extensionName, XR_EXT_HP_MIXED_REALITY_CONTROLLER_EXTENSION_NAME) == 0) {
+            m_hpMixedRealityControllerAvailable = true;
         }
     }
 
@@ -125,6 +127,9 @@ bool OpenXrManager::Initialize() {
     if (m_win32TimeConversionAvailable) {
         enabledExtensions.push_back(XR_KHR_WIN32_CONVERT_PERFORMANCE_COUNTER_TIME_EXTENSION_NAME);
     }
+    if (m_hpMixedRealityControllerAvailable) {
+        enabledExtensions.push_back(XR_EXT_HP_MIXED_REALITY_CONTROLLER_EXTENSION_NAME);
+    }
 
     XrInstanceCreateInfo createInfo{XR_TYPE_INSTANCE_CREATE_INFO};
     createInfo.next = nullptr;
@@ -146,6 +151,7 @@ bool OpenXrManager::Initialize() {
         return true;
     }
     m_runtimeInfo.win32TimeConversionEnabled = m_win32TimeConversionAvailable;
+    m_runtimeInfo.hpMixedRealityControllerEnabled = m_hpMixedRealityControllerAvailable;
 
     XrInstanceProperties instanceProps{XR_TYPE_INSTANCE_PROPERTIES};
     if ((XR_SUCCEEDED(m_dispatch->GetInstanceProperties(m_instance, &instanceProps)))) {
@@ -288,6 +294,7 @@ void OpenXrManager::Shutdown() {
     m_lastPredictedDisplayTime = 0;
     m_lastPredictedQpc = 0;
     m_win32TimeConversionAvailable = false;
+    m_hpMixedRealityControllerAvailable = false;
     m_focusedSinceBegin = false;
     m_submittedFramePairCount = 0;
     m_frameSerial = 0;
@@ -348,7 +355,7 @@ bool OpenXrManager::CreateSession(ID3D12Device* device, ID3D12CommandQueue* queu
     m_sessionState = XR_SESSION_STATE_IDLE;
     LogInfo("OpenXrManager: Session created successfully; waiting for the runtime to report READY.");
 
-    m_input.Create(*m_dispatch, m_instance, createdSession);
+    m_input.Create(*m_dispatch, m_instance, createdSession, m_runtimeInfo.hpMixedRealityControllerEnabled);
     return true;
 }
 

@@ -68,8 +68,8 @@ void OpenXrInput::CreateGripPoseAction(IOpenXrDispatch& dispatch) {
     }
 }
 
-bool OpenXrInput::SuggestBindings(IOpenXrDispatch& dispatch, XrInstance instance) {
-    const std::vector<Profile> profiles = {
+bool OpenXrInput::SuggestBindings(IOpenXrDispatch& dispatch, XrInstance instance, bool hpMixedRealityController) {
+    std::vector<Profile> profiles = {
         { "/interaction_profiles/oculus/touch_controller", {
             { m_aimPoseAction, "input/aim/pose", "input/aim/pose" },
             { m_gripPoseAction, "input/grip/pose", "input/grip/pose" },
@@ -106,7 +106,29 @@ bool OpenXrInput::SuggestBindings(IOpenXrDispatch& dispatch, XrInstance instance
             { m_triggerAction, "input/select/click", "input/select/click" },
             { m_menuAction, "input/menu/click", "input/menu/click" },
             { m_hapticAction, "output/haptic", "output/haptic" } } },
+        { "/interaction_profiles/microsoft/motion_controller", {
+            { m_aimPoseAction, "input/aim/pose", "input/aim/pose" },
+            { m_gripPoseAction, "input/grip/pose", "input/grip/pose" },
+            { m_triggerAction, "input/trigger/value", "input/trigger/value" },
+            { m_gripAction, "input/squeeze/click", "input/squeeze/click" },
+            { m_thumbstickAction, "input/thumbstick", "input/thumbstick" },
+            { m_thumbstickClickAction, "input/thumbstick/click", "input/thumbstick/click" },
+            { m_menuAction, "input/menu/click", "input/menu/click" },
+            { m_hapticAction, "output/haptic", "output/haptic" } } },
     };
+    if (hpMixedRealityController) {
+        profiles.push_back({ "/interaction_profiles/hp/mixed_reality_controller", {
+            { m_aimPoseAction, "input/aim/pose", "input/aim/pose" },
+            { m_gripPoseAction, "input/grip/pose", "input/grip/pose" },
+            { m_triggerAction, "input/trigger/value", "input/trigger/value" },
+            { m_gripAction, "input/squeeze/value", "input/squeeze/value" },
+            { m_thumbstickAction, "input/thumbstick", "input/thumbstick" },
+            { m_thumbstickClickAction, "input/thumbstick/click", "input/thumbstick/click" },
+            { m_buttonLowerAction, "input/x/click", "input/a/click" },
+            { m_buttonUpperAction, "input/y/click", "input/b/click" },
+            { m_menuAction, "input/menu/click", "input/menu/click" },
+            { m_hapticAction, "output/haptic", "output/haptic" } } });
+    }
 
     uint32_t accepted = 0;
     XrResult lastFailure = XR_SUCCESS;
@@ -148,7 +170,7 @@ bool OpenXrInput::SuggestBindings(IOpenXrDispatch& dispatch, XrInstance instance
     return true;
 }
 
-bool OpenXrInput::Create(IOpenXrDispatch& dispatch, XrInstance instance, XrSession session) {
+bool OpenXrInput::Create(IOpenXrDispatch& dispatch, XrInstance instance, XrSession session, bool hpMixedRealityController) {
     if (m_attempted) return m_ready.load();
     m_attempted = true;
     m_session = session;
@@ -186,7 +208,7 @@ bool OpenXrInput::Create(IOpenXrDispatch& dispatch, XrInstance instance, XrSessi
     }
     CreateGripPoseAction(dispatch);
 
-    if (!SuggestBindings(dispatch, instance)) return false;
+    if (!SuggestBindings(dispatch, instance, hpMixedRealityController)) return false;
 
     XrSessionActionSetsAttachInfo attachInfo{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
     attachInfo.countActionSets = 1;

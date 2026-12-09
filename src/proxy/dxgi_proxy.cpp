@@ -1,5 +1,6 @@
 #include "dxgi_proxy.h"
 #include "core/crash_reporter.h"
+#include "core/hresult_text.h"
 #include "core/logger.h"
 #include "core/thread_trace.h"
 #include "core/injector_runtime.h"
@@ -917,8 +918,29 @@ void DxgiProxy::UpdateMouseConfinement() {
     m_windowController->UpdateMouseConfinement(state);
 }
 
+void DxgiProxy::LogDeviceLoss(HRESULT presentResult) {
+    if (SUCCEEDED(presentResult)) {
+        m_deviceLossLogged.store(false);
+        return;
+    }
+    if (presentResult != DXGI_ERROR_DEVICE_REMOVED && presentResult != DXGI_ERROR_DEVICE_RESET) return;
+    if (m_deviceLossLogged.exchange(true)) return;
+    std::string line = "DxgiProxy: Present returned " + HresultHex(presentResult);
+    if (m_d3d12Device) {
+        line += "; the D3D12 device's removed reason is " + HresultHex(m_d3d12Device->GetDeviceRemovedReason()) + ".";
+    } else {
+        line += "; there is no D3D12 device to ask for its removed reason.";
+    }
+    LogError(line);
+}
+
 void DxgiProxy::OnPresentReturned(HRESULT presentResult) {
+    LogDeviceLoss(presentResult);
     if (FAILED(presentResult)) return;
+    OnPresentSuppressed();
+}
+
+void DxgiProxy::OnPresentSuppressed() {
     if (m_openXrManager && m_openXrManager->IsActive() && m_openXrManager->IsSessionRunning() &&
         m_openXrManager->HasEyeSwapchains()) {
         m_openXrManager->BeginFrame();
@@ -948,7 +970,7 @@ HRESULT STDMETHODCALLTYPE DxgiProxy::Intercept_Present(IDXGISwapChain* self, UIN
     }
     bool shouldPresent = proxy->OnPresent(self, syncInterval, flags);
     if (!shouldPresent) {
-        proxy->OnPresentReturned();
+        proxy->OnPresentSuppressed();
         return S_OK;
     }
     auto orig = reinterpret_cast<HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT)>(
@@ -973,7 +995,7 @@ HRESULT STDMETHODCALLTYPE DxgiProxy::Intercept_Present1(IDXGISwapChain1* self, U
     }
     bool shouldPresent = proxy->OnPresent1(self, syncInterval, flags, params);
     if (!shouldPresent) {
-        proxy->OnPresentReturned();
+        proxy->OnPresentSuppressed();
         return S_OK;
     }
     auto orig = reinterpret_cast<HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*)>(

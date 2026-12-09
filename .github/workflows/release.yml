@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       version: ${{ steps.tag.outputs.version }}
-      mod_version: ${{ steps.tag.outputs.mod_version }}
+      release_version: ${{ steps.tag.outputs.release_version }}
       prerelease: ${{ steps.tag.outputs.prerelease }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -26,6 +26,8 @@ jobs:
   build-and-test:
     needs: check-tag
     uses: ./.github/workflows/build-and-test.yml
+    with:
+      release_version: ${{ needs.check-tag.outputs.release_version }}
 
   release:
     needs: [check-tag, build-and-test]
@@ -36,8 +38,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.ref_name }}
-      VERSION: ${{ needs.check-tag.outputs.version }}
-      MOD_VERSION: ${{ needs.check-tag.outputs.mod_version }}
+      RELEASE_VERSION: ${{ needs.check-tag.outputs.release_version }}
       PRERELEASE: ${{ needs.check-tag.outputs.prerelease }}
     steps:
       - name: Download the built assets
@@ -46,15 +47,17 @@ jobs:
           path: built
           merge-multiple: true
 
-      - name: Name the assets for the release
+      - name: Collect the assets for the release
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path assets | Out-Null
           foreach ($suffix in '.zip', '_Setup.exe', '_Symbols.zip') {
-            $built = "built/FS25_VR_v$($env:MOD_VERSION)$suffix"
-            if (-not (Test-Path $built)) { throw "$built was not built." }
-            Copy-Item $built "assets/FS25_VR_v$($env:VERSION)$suffix"
+            $name = "FS25_VR_v$($env:RELEASE_VERSION)$suffix"
+            if (-not (Test-Path "built/$name")) { throw "built/$name was not built." }
+            Copy-Item "built/$name" "assets/$name"
           }
+          $extra = @(Get-ChildItem built -File -Filter 'FS25_VR_v*' | Where-Object { -not (Test-Path "assets/$($_.Name)") })
+          if ($extra) { throw "Built assets that do not carry the release name: $($extra.Name -join ', ')" }
           Get-ChildItem assets | Format-Table Name, Length
 
       - name: Create the draft release

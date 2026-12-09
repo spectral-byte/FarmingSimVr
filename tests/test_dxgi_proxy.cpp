@@ -5599,10 +5599,11 @@ struct PresentCall {
     UINT flags;
 };
 std::vector<PresentCall> g_systemPresents;
+HRESULT g_systemPresentResult = S_OK;
 
 __declspec(noinline) HRESULT STDMETHODCALLTYPE RecordingPresent(IDXGISwapChain* self, UINT syncInterval, UINT flags) {
     g_systemPresents.push_back({ self, syncInterval, flags });
-    return S_OK;
+    return g_systemPresentResult;
 }
 
 struct Present1Call {
@@ -5616,7 +5617,7 @@ std::vector<Present1Call> g_systemPresents1;
 __declspec(noinline) HRESULT STDMETHODCALLTYPE RecordingPresent1(
     IDXGISwapChain1* self, UINT syncInterval, UINT flags, const DXGI_PRESENT_PARAMETERS* params) {
     g_systemPresents1.push_back({ self, syncInterval, flags, params });
-    return S_OK;
+    return g_systemPresentResult;
 }
 
 struct ResizeCall {
@@ -5706,6 +5707,7 @@ struct GameAndOtherSwapChainRig {
     // through the hooked factory.
     explicit GameAndOtherSwapChainRig(VRRenderingMode mode, bool attachGame = true) {
         g_systemPresents.clear();
+        g_systemPresentResult = S_OK;
         g_systemPresents1.clear();
         g_systemResizes.clear();
         g_systemColorSpaceChecks.clear();
@@ -5814,6 +5816,177 @@ TEST(DxgiProxyTest, ASecondSwapChainsPresent1ReachesDxgiWithItsOwnArgumentsAndTh
     EXPECT_EQ(rig.vrBridge->GetFrameParity(), 0u);
     EXPECT_EQ(rig.dispatch->waitFrameCalls, waitFramesBefore);
     EXPECT_EQ(rig.dispatch->beginFrameCalls, beginFramesBefore);
+}
+
+namespace {
+
+HRESULT g_removableDeviceReason = S_OK;
+
+__declspec(noinline) HRESULT STDMETHODCALLTYPE RemovableDeviceGetDeviceRemovedReason(ID3D12Device*) {
+    return g_removableDeviceReason;
+}
+
+constexpr size_t kGetDeviceRemovedReasonVTableSlot = 37;
+
+struct RemovableDeviceAndQueue {
+    std::vector<void*> deviceVtable = std::vector<void*>(48, nullptr);
+    std::vector<void*> queueVtable = std::vector<void*>(48, nullptr);
+    MockComObject deviceObject{ deviceVtable.data() };
+    MockComObject queueObject{ queueVtable.data() };
+    ID3D12Device* device = reinterpret_cast<ID3D12Device*>(&deviceObject);
+    ID3D12CommandQueue* queue = reinterpret_cast<ID3D12CommandQueue*>(&queueObject);
+
+    explicit RemovableDeviceAndQueue(HRESULT reason) {
+        g_removableDeviceReason = reason;
+        for (auto* vtable : { &deviceVtable, &queueVtable }) {
+            (*vtable)[0] = reinterpret_cast<void*>(&MockQueryInterface);
+            (*vtable)[1] = reinterpret_cast<void*>(&MockAddRef);
+            (*vtable)[2] = reinterpret_cast<void*>(&MockRelease);
+        }
+        deviceVtable[kGetDeviceRemovedReasonVTableSlot] = reinterpret_cast<void*>(&RemovableDeviceGetDeviceRemovedReason);
+    }
+};
+
+size_t CountOccurrences(const std::string& text, const std::string& needle) {
+    size_t count = 0;
+    for (size_t at = text.find(needle); at != std::string::npos; at = text.find(needle, at + needle.size())) ++count;
+    return count;
+}
+
+struct SessionProxyRig {
+    std::shared_ptr<MockActiveOpenXrDispatch> dispatch = std::make_shared<MockActiveOpenXrDispatch>();
+    std::shared_ptr<OpenXrManager> openXrManager = std::make_shared<OpenXrManager>(dispatch);
+    std::unique_ptr<DxgiProxy> proxy;
+
+    SessionProxyRig() {
+        EXPECT_TRUE(openXrManager->Initialize());
+        EXPECT_TRUE(openXrManager->CreateSession());
+        EXPECT_TRUE(openXrManager->CreateTrackingSpaces());
+        proxy = std::make_unique<DxgiProxy>(nullptr, openXrManager, nullptr, nullptr, std::make_shared<MirrorWindowController>(), nullptr);
+    }
+};
+
+}
+
+TEST(DxgiProxyTest, APresentReturningDeviceRemovedLogsBothHresultsInHexAndTheNextFailuresStaySilent) {
+    SessionProxyRig rig;
+    RemovableDeviceAndQueue gpu(DXGI_ERROR_DEVICE_HUNG);
+    rig.proxy->SetD3D12DeviceAndQueue(gpu.device, gpu.queue);
+    LogCapture capture("fs25vr_device_removed_present_test.log");
+
+    rig.proxy->OnPresentReturned(DXGI_ERROR_DEVICE_REMOVED);
+
+    const std::string first = capture.Text();
+    EXPECT_EQ(CountOccurrences(first, "0x887A0005"), 1u) << first;
+    EXPECT_EQ(CountOccurrences(first, "0x887A0006"), 1u) << first;
+    EXPECT_EQ(CountOccurrences(first, "removed reason"), 1u) << first;
+
+    rig.proxy->OnPresentReturned(DXGI_ERROR_DEVICE_REMOVED);
+    rig.proxy->OnPresentReturned(DXGI_ERROR_DEVICE_RESET);
+    rig.proxy->OnPresentReturned(DXGI_ERROR_DEVICE_REMOVED);
+    EXPECT_EQ(capture.Text(), first);
+}
+
+TEST(DxgiProxyTest, APresentReturningDeviceResetLogsItsOwnHresultAndTheRemovedReason) {
+    SessionProxyRig rig;
+    RemovableDeviceAndQueue gpu(DXGI_ERROR_DRIVER_INTERNAL_ERROR);
+    rig.proxy->SetD3D12DeviceAndQueue(gpu.device, gpu.queue);
+    LogCapture capture("fs25vr_device_reset_present_test.log");
+
+    rig.proxy->OnPresentReturned(DXGI_ERROR_DEVICE_RESET);
+
+    const std::string log = capture.Text();
+    EXPECT_EQ(CountOccurrences(log, "0x887A0007"), 1u) << log;
+    EXPECT_EQ(CountOccurrences(log, "0x887A0020"), 1u) << log;
+}
+
+TEST(DxgiProxyTest, APresentThatSucceedsOrFailsWithAnotherErrorLogsNothing) {
+    SessionProxyRig rig;
+    RemovableDeviceAndQueue gpu(DXGI_ERROR_DEVICE_HUNG);
+    rig.proxy->SetD3D12DeviceAndQueue(gpu.device, gpu.queue);
+    LogCapture capture("fs25vr_present_other_results_test.log");
+
+    for (HRESULT result : { S_OK, DXGI_STATUS_OCCLUDED, DXGI_ERROR_WAS_STILL_DRAWING, DXGI_ERROR_INVALID_CALL, E_FAIL }) {
+        rig.proxy->OnPresentReturned(result);
+    }
+
+    EXPECT_EQ(capture.Text().find("removed reason"), std::string::npos) << capture.Text();
+}
+
+TEST(DxgiProxyTest, ADeviceRemovedPresentIsLoggedAgainAfterPresentsSucceededInBetween) {
+    SessionProxyRig rig;
+    RemovableDeviceAndQueue gpu(DXGI_ERROR_DEVICE_HUNG);
+    rig.proxy->SetD3D12DeviceAndQueue(gpu.device, gpu.queue);
+    LogCapture capture("fs25vr_device_removed_again_test.log");
+
+    rig.proxy->OnPresentReturned(DXGI_ERROR_DEVICE_REMOVED);
+    rig.proxy->OnPresentReturned(DXGI_ERROR_INVALID_CALL);
+    rig.proxy->OnPresentReturned(DXGI_ERROR_DEVICE_REMOVED);
+    EXPECT_EQ(CountOccurrences(capture.Text(), "removed reason"), 1u) << "another error does not end the failure";
+
+    rig.proxy->OnPresentReturned(S_OK);
+    rig.proxy->OnPresentReturned(DXGI_ERROR_DEVICE_REMOVED);
+    EXPECT_EQ(CountOccurrences(capture.Text(), "removed reason"), 2u) << capture.Text();
+}
+
+TEST(DxgiProxyTest, ADeviceRemovedPresentWithoutAD3D12DeviceStillLogsItsHresultOnce) {
+    SessionProxyRig rig;
+    LogCapture capture("fs25vr_device_removed_no_device_test.log");
+
+    rig.proxy->OnPresentReturned(DXGI_ERROR_DEVICE_REMOVED);
+    rig.proxy->OnPresentReturned(DXGI_ERROR_DEVICE_REMOVED);
+
+    EXPECT_EQ(CountOccurrences(capture.Text(), "0x887A0005"), 1u) << capture.Text();
+}
+
+TEST(DxgiProxyTest, TheGamesPresentAndPresent1HooksLogADeviceRemovedResultOncePerFailure) {
+    GameAndOtherSwapChainRig rig(VRRenderingMode::AFR);
+    RemovableDeviceAndQueue gpu(DXGI_ERROR_DEVICE_HUNG);
+    rig.runtime->GetDxgiProxy().SetD3D12DeviceAndQueue(gpu.device, gpu.queue);
+    LogCapture capture("fs25vr_device_removed_hooks_test.log");
+
+    g_systemPresentResult = DXGI_ERROR_DEVICE_REMOVED;
+    EXPECT_EQ(rig.Present(rig.game, 1, 0), DXGI_ERROR_DEVICE_REMOVED);
+    EXPECT_EQ(rig.Present(rig.game, 1, 0), DXGI_ERROR_DEVICE_REMOVED);
+    const std::string afterPresent = capture.Text();
+    EXPECT_EQ(CountOccurrences(afterPresent, "0x887A0005"), 1u) << afterPresent;
+    EXPECT_EQ(CountOccurrences(afterPresent, "0x887A0006"), 1u) << afterPresent;
+
+    EXPECT_EQ(rig.Present1(rig.game, 1, 0, nullptr), DXGI_ERROR_DEVICE_REMOVED);
+    EXPECT_EQ(capture.Text(), afterPresent) << "Present1 is the same failure";
+
+    g_systemPresentResult = S_OK;
+    EXPECT_EQ(rig.Present1(rig.game, 1, 0, nullptr), S_OK);
+    g_systemPresentResult = DXGI_ERROR_DEVICE_RESET;
+    EXPECT_EQ(rig.Present1(rig.game, 1, 0, nullptr), DXGI_ERROR_DEVICE_RESET);
+    EXPECT_EQ(CountOccurrences(capture.Text(), "0x887A0007"), 1u) << capture.Text();
+}
+
+TEST(DxgiProxyTest, ASuppressedSubPassPresentBetweenTwoFailingPresentsDoesNotMakeTheFailureLogAgain) {
+    GameAndOtherSwapChainRig rig(VRRenderingMode::SequentialDualPass);
+    RemovableDeviceAndQueue gpu(DXGI_ERROR_DEVICE_HUNG);
+    rig.runtime->GetDxgiProxy().SetD3D12DeviceAndQueue(gpu.device, gpu.queue);
+    LogCapture capture("fs25vr_device_removed_sub_pass_test.log");
+
+    g_systemPresentResult = DXGI_ERROR_DEVICE_REMOVED;
+    for (int i = 0; i < 6; ++i) {
+        rig.Present(rig.game, 1, 0);
+    }
+
+    ASSERT_EQ(g_systemPresents.size(), 3u);
+    EXPECT_EQ(CountOccurrences(capture.Text(), "removed reason"), 1u) << capture.Text();
+}
+
+TEST(DxgiProxyTest, AnotherSwapChainsDeviceRemovedPresentIsNotLogged) {
+    GameAndOtherSwapChainRig rig(VRRenderingMode::AFR);
+    RemovableDeviceAndQueue gpu(DXGI_ERROR_DEVICE_HUNG);
+    rig.runtime->GetDxgiProxy().SetD3D12DeviceAndQueue(gpu.device, gpu.queue);
+    LogCapture capture("fs25vr_device_removed_other_chain_test.log");
+
+    g_systemPresentResult = DXGI_ERROR_DEVICE_REMOVED;
+    EXPECT_EQ(rig.Present(rig.other, 1, 0), DXGI_ERROR_DEVICE_REMOVED);
+
+    EXPECT_EQ(capture.Text().find("removed reason"), std::string::npos) << capture.Text();
 }
 
 TEST(DxgiProxyTest, ASecondSwapChainPresentingBetweenTheGamesAfrFramesLeavesTheEyeOrderAlone) {

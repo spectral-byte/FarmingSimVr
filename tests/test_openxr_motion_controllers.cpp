@@ -122,6 +122,90 @@ TEST(OpenXrManagerTest, SuggestedBindingsCoverTouchIndexViveAndKhronosSimpleCont
               (std::vector<std::string>{ "/user/hand/left/input/menu/click", "/user/hand/right/input/menu/click" }));
 }
 
+TEST(OpenXrManagerTest, WindowsMixedRealityControllersGetTheirOwnSuggestedBindings) {
+    FakeTrackedHeadset headset;
+    const auto& controllers = headset.runtime->controllers;
+    const auto wmr = "/interaction_profiles/microsoft/motion_controller";
+
+    ASSERT_EQ(controllers.suggestedBindings.count(wmr), 1u);
+    EXPECT_EQ(controllers.BindingsFor(wmr, "aim_pose"),
+              (std::vector<std::string>{ "/user/hand/left/input/aim/pose", "/user/hand/right/input/aim/pose" }));
+    EXPECT_EQ(controllers.BindingsFor(wmr, "grip_pose"),
+              (std::vector<std::string>{ "/user/hand/left/input/grip/pose", "/user/hand/right/input/grip/pose" }));
+    EXPECT_EQ(controllers.BindingsFor(wmr, "trigger"),
+              (std::vector<std::string>{ "/user/hand/left/input/trigger/value", "/user/hand/right/input/trigger/value" }));
+    EXPECT_EQ(controllers.BindingsFor(wmr, "grip"),
+              (std::vector<std::string>{ "/user/hand/left/input/squeeze/click", "/user/hand/right/input/squeeze/click" }));
+    EXPECT_EQ(controllers.BindingsFor(wmr, "thumbstick"),
+              (std::vector<std::string>{ "/user/hand/left/input/thumbstick", "/user/hand/right/input/thumbstick" }));
+    EXPECT_EQ(controllers.BindingsFor(wmr, "thumbstick_click"),
+              (std::vector<std::string>{ "/user/hand/left/input/thumbstick/click", "/user/hand/right/input/thumbstick/click" }));
+    EXPECT_EQ(controllers.BindingsFor(wmr, "menu"),
+              (std::vector<std::string>{ "/user/hand/left/input/menu/click", "/user/hand/right/input/menu/click" }));
+    EXPECT_EQ(controllers.BindingsFor(wmr, "haptic"),
+              (std::vector<std::string>{ "/user/hand/left/output/haptic", "/user/hand/right/output/haptic" }));
+    EXPECT_TRUE(controllers.BindingsFor(wmr, "button_lower").empty());
+    EXPECT_TRUE(controllers.BindingsFor(wmr, "button_upper").empty());
+}
+
+TEST(OpenXrManagerTest, ReverbG2ProfileIsSuggestedAndItsExtensionEnabledWhenTheRuntimeOffersIt) {
+    auto runtime = std::make_shared<FakeOpenXrRuntime>();
+    runtime->extraExtensions = { XR_EXT_HP_MIXED_REALITY_CONTROLLER_EXTENSION_NAME };
+    OpenXrManager manager(runtime);
+    ASSERT_TRUE(manager.Initialize());
+    ASSERT_TRUE(manager.CreateSession());
+    const auto& controllers = runtime->controllers;
+    const auto g2 = "/interaction_profiles/hp/mixed_reality_controller";
+
+    EXPECT_TRUE(runtime->ExtensionEnabled(XR_EXT_HP_MIXED_REALITY_CONTROLLER_EXTENSION_NAME));
+    ASSERT_EQ(controllers.suggestedBindings.count(g2), 1u);
+    EXPECT_EQ(controllers.BindingsFor(g2, "aim_pose"),
+              (std::vector<std::string>{ "/user/hand/left/input/aim/pose", "/user/hand/right/input/aim/pose" }));
+    EXPECT_EQ(controllers.BindingsFor(g2, "grip_pose"),
+              (std::vector<std::string>{ "/user/hand/left/input/grip/pose", "/user/hand/right/input/grip/pose" }));
+    EXPECT_EQ(controllers.BindingsFor(g2, "trigger"),
+              (std::vector<std::string>{ "/user/hand/left/input/trigger/value", "/user/hand/right/input/trigger/value" }));
+    EXPECT_EQ(controllers.BindingsFor(g2, "grip"),
+              (std::vector<std::string>{ "/user/hand/left/input/squeeze/value", "/user/hand/right/input/squeeze/value" }));
+    EXPECT_EQ(controllers.BindingsFor(g2, "thumbstick"),
+              (std::vector<std::string>{ "/user/hand/left/input/thumbstick", "/user/hand/right/input/thumbstick" }));
+    EXPECT_EQ(controllers.BindingsFor(g2, "thumbstick_click"),
+              (std::vector<std::string>{ "/user/hand/left/input/thumbstick/click", "/user/hand/right/input/thumbstick/click" }));
+    EXPECT_EQ(controllers.BindingsFor(g2, "button_lower"),
+              (std::vector<std::string>{ "/user/hand/left/input/x/click", "/user/hand/right/input/a/click" }));
+    EXPECT_EQ(controllers.BindingsFor(g2, "button_upper"),
+              (std::vector<std::string>{ "/user/hand/left/input/y/click", "/user/hand/right/input/b/click" }));
+    EXPECT_EQ(controllers.BindingsFor(g2, "menu"),
+              (std::vector<std::string>{ "/user/hand/left/input/menu/click", "/user/hand/right/input/menu/click" }));
+    EXPECT_EQ(controllers.BindingsFor(g2, "haptic"),
+              (std::vector<std::string>{ "/user/hand/left/output/haptic", "/user/hand/right/output/haptic" }));
+}
+
+TEST(OpenXrManagerTest, ReverbG2ProfileAndItsExtensionAreLeftOutWhenTheRuntimeDoesNotOfferIt) {
+    FakeTrackedHeadset headset;
+
+    EXPECT_FALSE(headset.runtime->ExtensionEnabled(XR_EXT_HP_MIXED_REALITY_CONTROLLER_EXTENSION_NAME));
+    EXPECT_EQ(headset.runtime->controllers.suggestedBindings.count("/interaction_profiles/hp/mixed_reality_controller"), 0u);
+    EXPECT_EQ(headset.runtime->controllers.suggestedBindings.count("/interaction_profiles/microsoft/motion_controller"), 1u);
+}
+
+TEST(OpenXrManagerTest, ARuntimeThatRefusesTheMixedRealityProfilesStillServesTheOthers) {
+    auto runtime = std::make_shared<FakeOpenXrRuntime>();
+    runtime->extraExtensions = { XR_EXT_HP_MIXED_REALITY_CONTROLLER_EXTENSION_NAME };
+    runtime->controllers.unsupportedProfiles = { "/interaction_profiles/microsoft/motion_controller",
+                                                 "/interaction_profiles/hp/mixed_reality_controller" };
+    OpenXrManager manager(runtime);
+    ASSERT_TRUE(manager.Initialize());
+    ASSERT_TRUE(manager.CreateSession());
+
+    EXPECT_TRUE(manager.HasMotionControllerActions());
+    const auto& suggested = runtime->controllers.suggestedBindings;
+    EXPECT_EQ(suggested.count("/interaction_profiles/microsoft/motion_controller"), 0u);
+    EXPECT_EQ(suggested.count("/interaction_profiles/hp/mixed_reality_controller"), 0u);
+    EXPECT_EQ(suggested.count("/interaction_profiles/oculus/touch_controller"), 1u);
+    EXPECT_EQ(suggested.count("/interaction_profiles/valve/index_controller"), 1u);
+}
+
 namespace {
 
 void ExpectRefusalLeavesHeadTrackingAlone(const std::function<void(Controllers&)>& refuse, const char* what) {
