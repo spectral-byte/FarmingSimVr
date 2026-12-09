@@ -281,32 +281,9 @@ add_executable(fs25_vr_tests
     tests/test_wheel_grab_rim.cpp
     tests/test_wheel_grab_gain_pull_away.cpp
     tests/test_grab_module.cpp
-    tests/test_cab_joystick_input.cpp
-    tests/test_cab_joystick_game_changes.cpp
-    tests/test_cab_joystick_hands_win.cpp
-    tests/test_cab_joystick_diagnostics.cpp
-    tests/test_cab_joystick_settings.cpp
-    tests/test_cab_joystick_availability.cpp
-    tests/test_cab_joystick_discovery.cpp
-    tests/test_cab_joystick_grab.cpp
-    tests/test_cab_joystick_ending.cpp
-    tests/test_cab_joystick_ending_axes.cpp
-    tests/test_cab_joystick_axes.cpp
-    tests/test_cab_joystick_tilt_settings.cpp
-    tests/test_cab_joystick_pinned_hand.cpp
-    tests/test_cab_joystick_pointer.cpp
-    tests/test_cab_joystick_haptics.cpp
-    tests/test_cab_joystick_two_hands.cpp
-    tests/test_cab_joystick_allocations.cpp
+    tests/test_cab_joystick.cpp
     tests/test_cab_joystick_skid_steer.cpp
     tests/test_cab_joystick_drive.cpp
-    tests/test_cab_joystick_drive_steering.cpp
-    tests/test_cab_joystick_drive_holding.cpp
-    tests/test_cab_joystick_drive_pedals.cpp
-    tests/test_cab_joystick_full_deflection.cpp
-    tests/test_cab_joystick_loader_dashboard.cpp
-    tests/test_cab_joystick_drive_reverse.cpp
-    tests/test_cab_joystick_unmatched_sticks.cpp
     tests/test_virtual_gamepad_menu_use.cpp
     tests/test_virtual_gamepad_cab_use.cpp
     tests/test_virtual_gamepad_default_bindings.cpp
