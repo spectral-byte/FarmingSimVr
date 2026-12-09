@@ -3687,6 +3687,27 @@ TEST_F(CompanionModTest, MetadataDescriptorDeclaresTheSeatSetActionWithAKeyboard
     EXPECT_NE(text.find("<de>"), std::string::npos) << "with a German text alongside";
 }
 
+TEST_F(CompanionModTest, MetadataDescriptorDeclaresTheSeatResetActionInTheVehicleCategoryWithNoDefaultBinding) {
+    std::string modDescContent = ReadFile("mods/FS25_VRCompanion/modDesc.xml");
+    ASSERT_FALSE(modDescContent.empty());
+
+    EXPECT_NE(modDescContent.find("<action name=\"VR_RESET_SEAT\" category=\"VEHICLE\"/>"), std::string::npos);
+    EXPECT_EQ(modDescContent.find("<actionBinding action=\"VR_RESET_SEAT\">"), std::string::npos)
+        << "unbound by default, so it never collides with an existing binding";
+
+    const size_t textStart = modDescContent.find("<text name=\"input_VR_RESET_SEAT\">");
+    ASSERT_NE(textStart, std::string::npos);
+    const std::string text = modDescContent.substr(textStart, modDescContent.find("</text>", textStart) - textStart);
+    EXPECT_NE(text.find("<en>Reset VR Seat Position</en>"), std::string::npos);
+    EXPECT_NE(text.find("<de>"), std::string::npos) << "with a German text alongside";
+
+    const size_t confirmStart = modDescContent.find("<text name=\"vrSeatOffset_reset\">");
+    ASSERT_NE(confirmStart, std::string::npos);
+    const std::string confirm = modDescContent.substr(confirmStart, modDescContent.find("</text>", confirmStart) - confirmStart);
+    EXPECT_NE(confirm.find("<en>"), std::string::npos);
+    EXPECT_NE(confirm.find("<de>"), std::string::npos);
+}
+
 TEST_F(CompanionModTest, ToggleViewInEngineActionEventsRegistration) {
     ASSERT_EQ(LoadCompanionModChecked(L), 0);
 

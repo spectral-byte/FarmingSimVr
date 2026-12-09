@@ -6,6 +6,7 @@
 #include "ngx/ngx_interceptor.h"
 #include "ngx/mv_pass.h"
 #include "luau/vr_bridge.h"
+#include "luacode.h"
 #include "proxy/dxgi_proxy.h"
 #include "proxy/system_dxgi.h"
 #include "openxr/openxr_manager.h"
@@ -18,6 +19,16 @@
 
 namespace fs25vr {
 namespace {
+
+int RunLuauSnippet(lua_State* L, const std::string& code) {
+    size_t bytecodeSize = 0;
+    char* bytecode = luau_compile(code.c_str(), code.length(), nullptr, &bytecodeSize);
+    if (!bytecode) return -1;
+    const int loadResult = luau_load(L, "=dlss_status_chunk", bytecode, bytecodeSize, 0);
+    free(bytecode);
+    if (loadResult != 0) return loadResult;
+    return lua_pcall(L, 0, 0, 0);
+}
 
 static int s_mockCreateCount = 0;
 static int s_mockReleaseCount = 0;
@@ -1681,6 +1692,29 @@ TEST_F(MvPassEvaluationTest, MissingPassFromFactoryDisablesThePass) {
     EXPECT_FALSE(m_ngx.GetMvFixDisableReason().empty());
 }
 
+TEST_F(MvPassEvaluationTest, TheBridgeReportsTheSessionDisableReasonOfTheFailedPass) {
+    SetUpPass();
+    ReportStereoCameras();
+    m_ngx.SetMvFixEnabled(true);
+    MockEvaluateFeature(m_cmdList, m_handle, &m_params, nullptr);
+    ASSERT_NE(m_pass, nullptr);
+    m_pass->fail = true;
+    m_pass->failureReason = "unsupported motion vector format 99";
+    MockEvaluateFeature(m_cmdList, m_handle, &m_params, nullptr);
+    ASSERT_TRUE(m_ngx.IsMvFixDisabledForSession());
+
+    lua_State* L = luaL_newstate();
+    luaL_openlibs(L);
+    ASSERT_TRUE(m_bridge.Inject(L));
+    EXPECT_EQ(RunLuauSnippet(L, R"(
+        local status = VRBridge.getUpscalerStatus()
+        assert(status.upscaler == "DLSS", tostring(status.upscaler))
+        assert(status.mvCorrection == "disabled", tostring(status.mvCorrection))
+        assert(status.mvCorrectionReason == "unsupported motion vector format 99", tostring(status.mvCorrectionReason))
+    )"), 0);
+    lua_close(L);
+}
+
 TEST(MvPassShaderTest, PassThroughShaderCompilesWithTheSystemCompiler) {
     std::string bytecode, error;
     ASSERT_TRUE(MvPassCompileShader(bytecode, error)) << error;
@@ -3127,6 +3161,25 @@ TEST_F(AutoNearTest, AutoNearEstimationIsSuppressedUnderFiniteDepthModel) {
     EXPECT_FLOAT_EQ(m_ngx.GetAutoNearEstimate(), 0.0f);
     EXPECT_FLOAT_EQ(m_pass->corrections.back().current.nearClip, 0.15f);
     EXPECT_NE(Log().find("used=camera-record"), std::string::npos) << Log();
+}
+
+TEST_F(AutoNearTest, TheBridgeReportsTheAutoNearEstimateInMetres) {
+    SetUpAuto();
+    MockEvaluateFeature(m_cmdList, m_handle, &m_params, nullptr);
+    ASSERT_NE(m_pass, nullptr);
+    for (size_t i = 0; i < NearEstimator::kMinSolutions; ++i) m_pass->pendingReports.push_back(NearReport(0, 0.1f));
+    MockEvaluateFeature(m_cmdList, m_handle, &m_params, nullptr);
+    ASSERT_NEAR(m_ngx.GetAutoNearEstimate(), 0.1f, 1e-6f);
+
+    lua_State* L = luaL_newstate();
+    luaL_openlibs(L);
+    ASSERT_TRUE(m_bridge.Inject(L));
+    EXPECT_EQ(RunLuauSnippet(L, R"(
+        local status = VRBridge.getUpscalerStatus()
+        assert(status.upscaler == "DLSS", tostring(status.upscaler))
+        assert(math.abs(status.autoNear - 0.1) < 1e-5, tostring(status.autoNear))
+    )"), 0);
+    lua_close(L);
 }
 
 }

@@ -133,6 +133,12 @@ public:
     XrResult StopHapticFeedback(XrSession, const XrHapticActionInfo* info) override {
         return controllers.StopHapticFeedback(info);
     }
+    XrResult GetCurrentInteractionProfile(XrSession, XrPath topLevelUserPath, XrInteractionProfileState* state) override {
+        return controllers.GetCurrentInteractionProfile(topLevelUserPath, state);
+    }
+    XrResult PathToString(XrInstance, XrPath path, uint32_t capacity, uint32_t* count, char* buffer) override {
+        return controllers.PathToString(path, capacity, count, buffer);
+    }
     XrResult LocateViews(XrSession, const XrViewLocateInfo*, XrViewState* viewState, uint32_t capacity, uint32_t* count, XrView* views) override {
         return tracking.LocateViews(viewState, capacity, count, views);
     }

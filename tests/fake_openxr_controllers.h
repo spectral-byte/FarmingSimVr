@@ -44,6 +44,9 @@ public:
     XrResult createGripActionSpaceResult = XR_SUCCESS;  // only the grip pose action's spaces
     XrResult syncActionsResult = XR_SUCCESS;         // e.g. XR_SESSION_NOT_FOCUSED
     XrResult applyHapticResult = XR_SUCCESS;
+    XrResult currentProfileResult = XR_SUCCESS;
+    XrResult pathToStringResult = XR_SUCCESS;
+    uint32_t currentProfileQueries = 0;
 
     void RefuseActionSet(bool refuse = true) {
         createActionSetResult = refuse ? XR_ERROR_RUNTIME_FAILURE : XR_SUCCESS;
@@ -194,6 +197,7 @@ public:
     void OnSessionDestroyed() {
         m_attachedSessions = 0;
         m_latchedValid = false;
+        m_profilesKnown = false;
     }
 
     XrResult SyncActions(const XrActionsSyncInfo* syncInfo) {
@@ -209,6 +213,7 @@ public:
             m_latched[h] = hands[h];
         }
         m_latchedValid = true;
+        m_profilesKnown = true;
         return XR_SUCCESS;
     }
 
@@ -281,6 +286,40 @@ public:
         return info ? XR_SUCCESS : XR_ERROR_VALIDATION_FAILURE;
     }
 
+    void BindProfile(int hand, const std::string& profile) {
+        m_boundProfiles[hand & 1] = profile;
+        if (!profile.empty()) {
+            XrPath ignored = XR_NULL_PATH;
+            StringToPath(profile.c_str(), &ignored);
+        }
+    }
+
+    XrResult GetCurrentInteractionProfile(XrPath topLevelUserPath, XrInteractionProfileState* state) {
+        ++currentProfileQueries;
+        if (currentProfileResult != XR_SUCCESS) return currentProfileResult;
+        if (!state) return XR_ERROR_VALIDATION_FAILURE;
+        if (m_attachedSessions == 0) return XR_ERROR_ACTIONSET_NOT_ATTACHED;
+        const int hand = HandOf(topLevelUserPath);
+        if (hand < 0) return XR_ERROR_PATH_UNSUPPORTED;
+        state->interactionProfile = XR_NULL_PATH;
+        if (m_profilesKnown && !m_boundProfiles[hand].empty()) {
+            const auto it = m_pathIds.find(m_boundProfiles[hand]);
+            if (it != m_pathIds.end()) state->interactionProfile = it->second;
+        }
+        return XR_SUCCESS;
+    }
+
+    XrResult PathToString(XrPath path, uint32_t capacity, uint32_t* count, char* buffer) {
+        if (pathToStringResult != XR_SUCCESS) return pathToStringResult;
+        if (!count || path < 1 || path > m_pathStrings.size()) return XR_ERROR_PATH_INVALID;
+        const std::string& text = m_pathStrings[path - 1];
+        *count = static_cast<uint32_t>(text.size() + 1);
+        if (capacity == 0) return XR_SUCCESS;
+        if (!buffer || capacity < *count) return XR_ERROR_SIZE_INSUFFICIENT;
+        memcpy(buffer, text.c_str(), *count);
+        return XR_SUCCESS;
+    }
+
     std::string PathString(XrPath path) const {
         return (path >= 1 && path <= m_pathStrings.size()) ? m_pathStrings[path - 1] : std::string();
     }
@@ -320,6 +359,8 @@ private:
     uint32_t m_attachedSessions = 0;
     Hand m_latched[2];
     bool m_latchedValid = false;
+    bool m_profilesKnown = false;
+    std::string m_boundProfiles[2];
 
     int HandOf(XrPath path) const {
         const std::string s = PathString(path);

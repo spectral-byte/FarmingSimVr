@@ -53,6 +53,7 @@ This record holds the non-obvious decisions behind the OpenXR session and its li
 - **`IOpenXrDispatch`, `virtual XrResult PollEvent(`**: Dequeues the next runtime event, or returns XR_EVENT_UNAVAILABLE when the queue is empty. Defaults to an empty queue so dispatches that never report events need no override.
 - **`IOpenXrDispatch`, `virtual XrResult ConvertWin32PerformanceCounterToTime(`**: xrConvertWin32PerformanceCounterToTimeKHR (XR_KHR_win32_convert_performance_counter_time). Defaults to unsupported so dispatches that do not offer the extension need no override.
 - **`IOpenXrDispatch`, `virtual XrResult StringToPath(`**: Input (ADR-0025): the Motion Controller action set. Every call defaults to XR_ERROR_FUNCTION_UNSUPPORTED so a dispatch that offers no input behaves like a runtime that refuses the action set: the Injector then reports both hands untracked and carries on with head tracking only.
+- **`IOpenXrDispatch`, `virtual XrResult GetCurrentInteractionProfile(`**: xrGetCurrentInteractionProfile and xrPathToString, which turn the profile the runtime bound to a hand into text for `vrStatus` and `fs25_vr.log`. Like the other input calls they default to XR_ERROR_FUNCTION_UNSUPPORTED, which reads as an unbound hand.
 - **`NativeOpenXrDispatch`, `lock`**: A later instance may reuse the handle value; resolve the conversion function again.
 
 ### `src/openxr/openxr_input.cpp`
@@ -62,6 +63,10 @@ This record holds the non-obvious decisions behind the OpenXR session and its li
 - **`OpenXrInput::SuggestBindings`, `lastFailure = res;`**: A runtime that does not know a controller profile says so; the others still bind.
 - **`OpenXrInput::Create`, `m_gripSpaces[hand] = XR_NULL_HANDLE;`**: Optional like the action itself: this hand's grip pose reports untracked.
 - **`OpenXrInput::Sync`, `ResetHands();`**: Another application has the input focus: no input is delivered, which is not an error.
+- **`OpenXrInput::Sync`, `RefreshInteractionProfiles(dispatch);`**: A runtime binds the controllers only once a sync has run, so the profiles are read at the first successful sync after Create (not every frame, and not while the session is unfocused) and again whenever OpenXrManager::PollEvents sees XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED. Between the two the runtime has nothing new to say.
+- **`OpenXrInput::RefreshInteractionProfiles`**: A hand whose query fails, whose path cannot be turned into text, or which has no profile (XR_NULL_PATH) caches the empty string, which `vrStatus` shows as `unbound`; the session and the hand state are unaffected. A change of either hand is logged once, when the cache changes (ADR-0054 explains why the game thread reads a copy, not the runtime).
+
+  The refresh runs from several threads (Sync from a frame begin or a hand read, PollEvents from the proxy's present path) and Destroy from another, so `m_runtimeAccessMutex` is held across the whole refresh and the whole Destroy: the instance, session and hand paths it reads cannot be cleared underneath it, and `m_profilesRead` (atomic, so Sync's cheap check needs no lock) is set inside it. `m_profileMutex` only guards the copy, so `GetInteractionProfiles` never waits for a runtime call. Lock order is access mutex, then profile mutex.
 - **`OpenXrInput::LocatePoses`, `state.gripTracked = LocatePoseSpace(dispatch, m_gripSpaces[hand], m_gripPoseA...`**: The grip pose is located whether or not the aim pose is: each reports its own tracked flag.
 
 ### `src/openxr/openxr_input.h`
@@ -77,6 +82,7 @@ This record holds the non-obvious decisions behind the OpenXR session and its li
 
 ### `src/openxr/openxr_manager.cpp`
 
+- **`OpenXrManager::PollEvents`, `XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED`**: The runtime bound another controller profile to a hand (a controller switched on, or the player rebound it): read both hands again.
 - **`OpenXrManager::GetCurrentXrTime`, `if (m_runtimeInfo.win32TimeConversionEnabled && m_instance != XR_NULL_HANDLE) {`**: Before the first frame: let the runtime convert the counter into its own time base.
 - **`OpenXrManager::GetCurrentXrTime`, `return QpcTicksToNanoseconds(now.counter, now.frequency);`**: No runtime conversion: the counter in nanoseconds, computed without overflow. Runtimes that back XrTime with the performance counter share this time base, and the counter is monotonic.
 - **`OpenXrManager::~OpenXrManager`, `if (IsProcessTerminating()) return;`**: At termination the runtime DLL may already be detached and a GPU fence wait could hang: leave the session and instance to the OS (see IsProcessTerminating).

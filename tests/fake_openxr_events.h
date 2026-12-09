@@ -27,6 +27,11 @@ public:
         m_events.push_back(Pack(ev));
     }
 
+    void PushInteractionProfileChanged() {
+        XrEventDataInteractionProfileChanged ev{XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED};
+        m_events.push_back(Pack(ev));
+    }
+
     XrResult Poll(XrEventDataBuffer* out) {
         if (m_events.empty()) {
             return XR_EVENT_UNAVAILABLE;

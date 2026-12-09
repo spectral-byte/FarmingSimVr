@@ -203,6 +203,7 @@ add_executable(fs25_vr_tests
     tests/test_texture_snapshot.cpp
     tests/test_openxr_eye_copy_d3d12.cpp
     tests/test_openxr_motion_controllers.cpp
+    tests/test_interaction_profiles.cpp
     tests/test_mirror_window_controller.cpp
     tests/test_dxgi_proxy.cpp
     tests/test_present_plan.cpp
@@ -214,6 +215,7 @@ add_executable(fs25_vr_tests
     tests/test_vr_bridge.cpp
     tests/test_vr_bridge_collector.cpp
     tests/test_vr_bridge_per_frame_allocation.cpp
+    tests/test_vr_bridge_upscaler_status.cpp
     tests/test_luau_interceptor.cpp
     tests/test_companion_mod.cpp
     tests/test_subsystem_registry.cpp
@@ -223,6 +225,7 @@ add_executable(fs25_vr_tests
     tests/test_injector_version_warning.cpp
     tests/test_hud_load_alert.cpp
     tests/test_notification_texts.cpp
+    tests/test_hud_reset.cpp
     tests/test_motion_controllers.cpp
     tests/test_pointer_ray.cpp
     tests/test_virtual_hands.cpp
@@ -293,6 +296,7 @@ add_executable(fs25_vr_tests
     tests/test_hand_tools_haptics.cpp
     tests/test_hand_tools_wrist_roll.cpp
     tests/test_hand_tools_offset_tuning.cpp
+    tests/test_hand_tool_offset_persistence.cpp
     tests/test_hand_tools_describe_unsupported.cpp
     tests/test_hand_tools_spray_can.cpp
     tests/test_hand_tools_spray_can_feedback.cpp

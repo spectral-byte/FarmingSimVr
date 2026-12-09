@@ -34,6 +34,7 @@ inline const std::vector<std::string>& CompanionModLoadOrder() {
         "src/VRCompanionMenuDistance.lua",
         "src/VRCompanionMouseConfinement.lua",
         "src/VRCompanionPerfTrace.lua",
+        "src/VRCompanionStatus.lua",
         "src/VRCompanionInteractiveControl.lua",
         "src/VRCompanionAnimatedObjects.lua",
         "src/VRCompanionManualAttach.lua",

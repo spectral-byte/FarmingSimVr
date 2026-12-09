@@ -1789,11 +1789,13 @@ TEST_F(VrBridgeTest, ExposesAllExpectedBridgeKeysAndPreallocatesCapacity) {
         "setDlssObjMotion",
         "setDlssDepthModel",
         "setDlssNearClip",
+        "getUpscalerStatus",
         "startPerfTrace",
         "stopPerfTrace",
         "isPerfTracing",
         "perfTraceBegin",
-        "perfTraceEnd"
+        "perfTraceEnd",
+        "getInteractionProfiles"
     };
 
     lua_getglobal(L, "VRBridge");

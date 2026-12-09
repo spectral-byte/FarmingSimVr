@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <memory>
 #include <optional>
@@ -50,6 +51,15 @@ public:
     void SetObjectMotionEnabled(bool enabled);
     bool IsObjectMotionActive() const;
     const char* DescribeMvFixState() const;
+
+    struct UpscalerStatus {
+        const char* upscaler = "none";
+        bool hasCorrection = false;
+        bool correctionActive = false;
+        std::string correctionReason;
+        float autoNear = 0.0f;
+    };
+    UpscalerStatus DescribeUpscaler() const;
 
     HeadPose GetHeadPose();
     HeadPose GetHeadPoseForEye(uint32_t eyeIndex);
@@ -107,6 +117,8 @@ public:
 
     bool IsDesktopMirrorEnabled() const { return m_desktopMirrorEnabled; }
     void SetDesktopMirrorEnabled(bool enabled) { m_desktopMirrorEnabled = enabled; }
+
+    std::array<std::string, OpenXrInput::kHandCount> GetInteractionProfiles() const;
 
     float GetFovOverscan() const { return m_fovOverscan; }
     void SetFovOverscan(float percent);
@@ -175,12 +187,14 @@ public:
     static int Lua_SetDlssObjMotion(lua_State* L);
     static int Lua_SetDlssDepthModel(lua_State* L);
     static int Lua_SetDlssNearClip(lua_State* L);
+    static int Lua_GetUpscalerStatus(lua_State* L);
     static int Lua_SetDlssSdpMvScale(lua_State* L);
     static int Lua_StartPerfTrace(lua_State* L);
     static int Lua_StopPerfTrace(lua_State* L);
     static int Lua_IsPerfTracing(lua_State* L);
     static int Lua_PerfTraceBegin(lua_State* L);
     static int Lua_PerfTraceEnd(lua_State* L);
+    static int Lua_GetInteractionProfiles(lua_State* L);
     static int Lua_ReportCameraRecord(lua_State* L);
 
     static int Lua_GetRenderingMode(lua_State* L);
@@ -270,11 +284,13 @@ public:
         {"setDlssObjMotion", &Lua_SetDlssObjMotion, CallKind::Occasional},
         {"setDlssDepthModel", &Lua_SetDlssDepthModel, CallKind::Occasional},
         {"setDlssNearClip", &Lua_SetDlssNearClip, CallKind::Occasional},
+        {"getUpscalerStatus", &Lua_GetUpscalerStatus, CallKind::Occasional},
         {"startPerfTrace", &Lua_StartPerfTrace, CallKind::Occasional},
         {"stopPerfTrace", &Lua_StopPerfTrace, CallKind::Occasional},
         {"isPerfTracing", &Lua_IsPerfTracing, CallKind::PerFrame},
         {"perfTraceBegin", &Lua_PerfTraceBegin, CallKind::PerFrame},
         {"perfTraceEnd", &Lua_PerfTraceEnd, CallKind::PerFrame},
+        {"getInteractionProfiles", &Lua_GetInteractionProfiles, CallKind::Occasional},
     };
 
     static constexpr int kExposedFieldCount =

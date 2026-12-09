@@ -152,6 +152,7 @@ bool OpenXrInput::Create(IOpenXrDispatch& dispatch, XrInstance instance, XrSessi
     if (m_attempted) return m_ready.load();
     m_attempted = true;
     m_session = session;
+    m_instance = instance;
 
     for (uint32_t hand = 0; hand < kHandCount; ++hand) {
         const XrResult res = dispatch.StringToPath(instance, kHandPaths[hand], &m_handPaths[hand]);
@@ -246,6 +247,10 @@ void OpenXrInput::Sync(IOpenXrDispatch& dispatch, XrSession session) {
         return;
     }
 
+    if (!m_profilesRead.load()) {
+        RefreshInteractionProfiles(dispatch);
+    }
+
     for (uint32_t hand = 0; hand < kHandCount; ++hand) {
         auto getInfo = [&](XrAction action) {
             XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
@@ -287,6 +292,44 @@ void OpenXrInput::Sync(IOpenXrDispatch& dispatch, XrSession session) {
         state.buttonUpper = readBool(m_buttonUpperAction);
         state.menu = readBool(m_menuAction);
     }
+}
+
+void OpenXrInput::RefreshInteractionProfiles(IOpenXrDispatch& dispatch) {
+    std::lock_guard<std::mutex> access(m_runtimeAccessMutex);
+    if (!m_ready.load()) return;
+    m_profilesRead.store(true);
+
+    std::array<std::string, kHandCount> read{};
+    for (uint32_t hand = 0; hand < kHandCount; ++hand) {
+        XrInteractionProfileState state{XR_TYPE_INTERACTION_PROFILE_STATE};
+        if (XR_FAILED(dispatch.GetCurrentInteractionProfile(m_session, m_handPaths[hand], &state)) ||
+            state.interactionProfile == XR_NULL_PATH) {
+            continue;
+        }
+        uint32_t length = 0;
+        char buffer[XR_MAX_PATH_LENGTH] = {};
+        if (XR_FAILED(dispatch.PathToString(m_instance, state.interactionProfile, XR_MAX_PATH_LENGTH, &length, buffer))) {
+            continue;
+        }
+        read[hand] = buffer;
+    }
+
+    std::array<std::string, kHandCount> previous;
+    {
+        std::lock_guard<std::mutex> lock(m_profileMutex);
+        previous = m_profiles;
+        m_profiles = read;
+    }
+    for (uint32_t hand = 0; hand < kHandCount; ++hand) {
+        if (read[hand] == previous[hand]) continue;
+        LogInfo(std::string("OpenXrInput: Interaction profile of ") + kHandPaths[hand] + " is now " +
+                (read[hand].empty() ? "unbound" : read[hand]) + ".");
+    }
+}
+
+std::array<std::string, OpenXrInput::kHandCount> OpenXrInput::GetInteractionProfiles() const {
+    std::lock_guard<std::mutex> lock(m_profileMutex);
+    return m_profiles;
 }
 
 static bool LocatePoseSpace(IOpenXrDispatch& dispatch, XrSpace space, bool active, XrSpace baseSpace, XrTime time,
@@ -336,6 +379,7 @@ bool OpenXrInput::PulseHaptic(IOpenXrDispatch& dispatch, XrSession session, uint
 }
 
 void OpenXrInput::Destroy(IOpenXrDispatch& dispatch) {
+    std::lock_guard<std::mutex> access(m_runtimeAccessMutex);
     for (auto* spaces : { &m_aimSpaces, &m_gripSpaces }) {
         for (auto& space : *spaces) {
             if (space != XR_NULL_HANDLE) {
@@ -353,8 +397,14 @@ void OpenXrInput::Destroy(IOpenXrDispatch& dispatch) {
     m_hapticAction = XR_NULL_HANDLE;
     m_handPaths = {};
     m_session = XR_NULL_HANDLE;
+    m_instance = XR_NULL_HANDLE;
     m_ready.store(false);
     m_attempted = false;
+    m_profilesRead.store(false);
+    {
+        std::lock_guard<std::mutex> lock(m_profileMutex);
+        m_profiles = {};
+    }
     ResetHands();
 }
 

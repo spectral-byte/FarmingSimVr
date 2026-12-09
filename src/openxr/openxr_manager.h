@@ -85,6 +85,7 @@ public:
 
     bool HasMotionControllerActions() const { return m_input.IsReady(); }
     HandState GetHandState(uint32_t hand);
+    std::array<std::string, OpenXrInput::kHandCount> GetInteractionProfiles() const { return m_input.GetInteractionProfiles(); }
     bool PulseHaptic(uint32_t hand, double durationSeconds, float amplitude);
 
     EyeProjection PollEyeProjection(uint32_t eyeIndex = 0, XrTime time = 0);
