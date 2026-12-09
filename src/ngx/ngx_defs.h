@@ -127,7 +127,9 @@ inline constexpr const char* NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraQu
 inline constexpr const char* NVSDK_NGX_Parameter_Resource_Width = "ResourceWidth";
 inline constexpr const char* NVSDK_NGX_Parameter_Resource_Height = "ResourceHeight";
 inline constexpr const char* NVSDK_NGX_Parameter_DLSS_Enable_Output_Subrects = "DLSS.Enable.Output.Subrects";
-inline constexpr const char* NVSDK_NGX_Parameter_DLSS_Input_Depth_Subrect_Base_X = "DLSS.Input.Depth.Subrect.Base.X";
+inline constexpr const char* NVSDK_NGX_Parameter_DLSS_Input_MV_Subrect_Base_X = "DLSS.Input.MV.Subrect.Base.X";
+inline constexpr const char* NVSDK_NGX_Parameter_DLSS_Input_MV_Subrect_Base_Y = "DLSS.Input.MV.Subrect.Base.Y";
+inline constexpr const char* NVSDK_NGX_Parameter_DLSS_Input_Depth_Subrect_Base_X ="DLSS.Input.Depth.Subrect.Base.X";
 inline constexpr const char* NVSDK_NGX_Parameter_DLSS_Input_Depth_Subrect_Base_Y = "DLSS.Input.Depth.Subrect.Base.Y";
 inline constexpr const char* NVSDK_NGX_Parameter_DLSS_Output_Subrect_Base_X = "DLSS.Output.Subrect.Base.X";
 inline constexpr const char* NVSDK_NGX_Parameter_DLSS_Output_Subrect_Base_Y = "DLSS.Output.Subrect.Base.Y";

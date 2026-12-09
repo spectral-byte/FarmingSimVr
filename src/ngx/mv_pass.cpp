@@ -71,6 +71,7 @@ cbuffer Constants : register(b0)
     float4 gS2;
     float4 gD;  // tanHalfFovY (same eye's previous camera), object motion factor, infinite far plane (1), unused
     float4 gE;  // static gate: absolute px, relative fraction, enabled (1), unused
+    uint4  gF;
 };
 
 // View-space depth of a reverse-Z depth value (mirrors ReverseZToViewDepth). With an infinite far plane it
@@ -107,7 +108,7 @@ void main(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= gA.x || id.y >= gA.y)
         return;
-    gOut[id.xy] = gMv.Load(int3(id.xy, 0));
+    gOut[id.xy + gF.xy] = gMv.Load(int3(id.xy + gF.xy, 0));
 }
 
 [numthreads(8, 8, 1)]
@@ -115,8 +116,8 @@ void correct(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= gA.x || id.y >= gA.y)
         return;
-    float2 mv = gMv.Load(int3(id.xy, 0));
-    float depth = max(gDepth.Load(int3(id.xy, 0)), 0.0);
+    float2 mv = gMv.Load(int3(id.xy + gF.xy, 0));
+    float depth = max(gDepth.Load(int3(id.xy + gF.zw, 0)), 0.0);
     float z = ViewDepth(depth);
     float cx = (float)id.x + 0.5;
     float cy = (float)id.y + 0.5;
@@ -143,7 +144,7 @@ void correct(uint3 id : SV_DispatchThreadID)
         float2 object = mv - (prevPixel - float2(cx, cy)) / gB.xy;
         mv += (samePixel - prevPixel) / gB.xy + (gD.y - 1.0) * object;
     }
-    gOut[id.xy] = mv;
+    gOut[id.xy + gF.xy] = mv;
 }
 
 [numthreads(8, 8, 1)]
@@ -163,7 +164,7 @@ void selfcheck(uint3 id : SV_DispatchThreadID)
     uint4 extra0 = uint4(0, 0, 0, 0);
     uint4 extra1 = uint4(0, 0, 0, 0);
     uint4 extra2 = uint4(0, 0, 0, 0);
-    float depth = gDepth.Load(int3(px, py, 0));
+    float depth = gDepth.Load(int3(px + gF.z, py + gF.w, 0));
     if (!(depth > 0.0))
     {
         result.z = 1; // sky
@@ -191,7 +192,8 @@ void selfcheck(uint3 id : SV_DispatchThreadID)
         }
         else
         {
-            float2 raw = gA.z != 0 ? gMvCorrected.Load(int3(px, py, 0)) : gMv.Load(int3(px, py, 0));
+            int3 mvAt = int3(px + gF.x, py + gF.y, 0);
+            float2 raw = gA.z != 0 ? gMvCorrected.Load(mvAt) : gMv.Load(mvAt);
             float2 mv = raw * gB.xy;
             float2 d = float2(ppx - cx, ppy - cy);
             result.x = asuint(length(mv - d));
@@ -290,17 +292,28 @@ constexpr uint64_t kReadbackDelayCalls = 6;   // Records after which a self-chec
 constexpr uint64_t kReadbackGiveUpCalls = 64; // a readback that never shows the expected stamp is dropped
 constexpr UINT kTimingSlots = 32;               // `vrPerfTrace` timestamp pairs in flight
 constexpr uint64_t kTimingReadDelayCalls = 16;  // Records after which a timestamp pair is read (several frames)
-// Root constants, laid out as the shader's cbuffer (44 dwords).
+// Root constants, laid out as the shader's cbuffer (48 dwords).
 struct PassConstants {
-    uint32_t a[4];    // width, height, self-check reads the corrected output, sequence
+    uint32_t a[4];    // render width, render height, self-check reads the corrected output, sequence
     float b[4];       // mvScaleX, mvScaleY, tanHalfFovY (current), aspect
     float c[4];       // near, far, grid, tanHalfFovY (previous)
     float r[3][4];    // p_prev = R * p + c per row
     float s[3][4];    // p_same = S * p + c per row
     float d[4];       // tanHalfFovY (same eye's previous camera), object motion factor, infinite far plane
     float e[4];       // static gate: absolute px, relative fraction, enabled, unused
+    uint32_t f[4];
 };
-static_assert(sizeof(PassConstants) == 44 * sizeof(uint32_t), "root constants are 44 dwords");
+static_assert(sizeof(PassConstants) == 48 * sizeof(uint32_t), "root constants are 48 dwords");
+static_assert(sizeof(PassConstants) / sizeof(uint32_t) + 1 <= 64, "root signature allows 64 dwords");
+
+void FillRegionConstants(PassConstants& c, const mvreproj::RenderRegion& region) {
+    c.a[0] = region.width;
+    c.a[1] = region.height;
+    c.f[0] = region.mvBaseX;
+    c.f[1] = region.mvBaseY;
+    c.f[2] = region.depthBaseX;
+    c.f[3] = region.depthBaseY;
+}
 
 void FillTransform(float (&rows)[3][4], const mvreproj::RelativeTransform& t) {
     for (int row = 0; row < 3; ++row) {
@@ -380,6 +393,9 @@ public:
 
         const UINT width = static_cast<UINT>(mvDesc.Width);
         const UINT height = mvDesc.Height;
+        const mvreproj::RenderRegion region = mvreproj::ResolveRenderRegion(
+            in.correction ? in.correction->region : in.selfCheck->region, width, height,
+            static_cast<UINT>(depthDesc.Width), depthDesc.Height);
         if (!m_output || m_width != width || m_height != height || m_format != mvFormat) {
             std::string reason;
             if (!CreateOutput(width, height, mvFormat, reason)) {
@@ -433,17 +449,16 @@ public:
             cl->SetPipelineState(m_correctPso.Get());
             cl->SetComputeRootDescriptorTable(0, gpu);
             PassConstants constants = {};
-            constants.a[0] = width;
-            constants.a[1] = height;
-            FillCorrectionConstants(constants, *in.correction, width, height);
+            FillRegionConstants(constants, region);
+            FillCorrectionConstants(constants, *in.correction, region);
             cl->SetComputeRoot32BitConstants(1, sizeof(constants) / sizeof(uint32_t), &constants, 0);
-            cl->Dispatch((width + 7) / 8, (height + 7) / 8, 1);
+            cl->Dispatch(mvreproj::DispatchGroupCount(region.width), mvreproj::DispatchGroupCount(region.height), 1);
             Transition(cl, m_output.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, kUpscalerInputState);
             m_outputState = kUpscalerInputState;
         }
 
         if (in.selfCheck && EnsureReadbackBuffers()) {
-            RecordSelfCheck(cl, *in.selfCheck, width, height, gpu, correcting && !in.selfCheck->nearEstimate, mvFormat);
+            RecordSelfCheck(cl, *in.selfCheck, region, gpu, correcting && !in.selfCheck->nearEstimate, mvFormat);
         }
 
         EndTiming(cl, timingSlot);
@@ -612,11 +627,12 @@ private:
         return true;
     }
 
-    static void FillCorrectionConstants(PassConstants& c, const MvCorrectionRequest& req, UINT width, UINT height) {
+    static void FillCorrectionConstants(PassConstants& c, const MvCorrectionRequest& req,
+                                        const mvreproj::RenderRegion& region) {
         c.b[0] = req.mvScaleX;
         c.b[1] = req.mvScaleY;
         c.b[2] = req.current.tanHalfFovY;
-        c.b[3] = static_cast<float>(width) / static_cast<float>(height);
+        c.b[3] = mvreproj::RegionAspect(region);
         c.c[0] = req.current.nearClip;
         c.c[1] = req.current.farClip;
         c.c[3] = req.previousFrame.tanHalfFovY;
@@ -630,8 +646,9 @@ private:
         c.e[2] = req.gateNonStatic ? 1.0f : 0.0f;
     }
 
-    void RecordSelfCheck(ID3D12GraphicsCommandList* cl, const MvSelfCheckRequest& req, UINT width, UINT height,
-                         D3D12_GPU_DESCRIPTOR_HANDLE gpu, bool readCorrected, DXGI_FORMAT mvFormat) {
+    void RecordSelfCheck(ID3D12GraphicsCommandList* cl, const MvSelfCheckRequest& req,
+                         const mvreproj::RenderRegion& region, D3D12_GPU_DESCRIPTOR_HANDLE gpu, bool readCorrected,
+                         DXGI_FORMAT mvFormat) {
         UINT slot = kReadbackSlots;
         for (UINT offset = 0; offset < kReadbackSlots; ++offset) {
             const UINT candidate = static_cast<UINT>((m_checks + offset) % kReadbackSlots);
@@ -647,14 +664,13 @@ private:
         const uint32_t sequence = m_sequence;
 
         PassConstants c = {};
-        c.a[0] = width;
-        c.a[1] = height;
+        FillRegionConstants(c, region);
         c.a[2] = readCorrected ? 1u : 0u;
         c.a[3] = sequence;
         c.b[0] = req.mvScaleX;
         c.b[1] = req.mvScaleY;
         c.b[2] = req.current.tanHalfFovY;
-        c.b[3] = static_cast<float>(width) / static_cast<float>(height);
+        c.b[3] = mvreproj::RegionAspect(region);
         c.c[0] = req.current.nearClip;
         c.c[1] = req.current.farClip;
         c.c[2] = static_cast<float>(kSelfCheckGrid);
@@ -946,6 +962,13 @@ std::string FormatMvProjectionLine(const char* logPrefix, const char* unit, uint
        << " fovY=" << d.used.fovY << " tanHalfFovY=" << std::tan(d.used.fovY * 0.5f)
        << " projOffset=(" << d.projOffsetX << ", " << d.projOffsetY << ") aspect=" << d.aspect
        << " depthModel=" << (d.infinite ? "infinite" : "finite") << " depthSource=" << d.depthSource;
+    if (d.region.width && d.region.height) {
+        ss << " subrect=" << d.region.width << "x" << d.region.height;
+    } else {
+        ss << " subrect=full-texture";
+    }
+    ss << " mvBase=(" << d.region.mvBaseX << ", " << d.region.mvBaseY << ") depthBase=(" << d.region.depthBaseX
+       << ", " << d.region.depthBaseY << ")";
     if (d.staticGate) {
         ss << std::setprecision(0) << " staticGate=on(" << mvreproj::kStaticGateAbsPx << " px or "
            << mvreproj::kStaticGateRelative * 100.0f << "% of the predicted motion; gated and inlier fractions are on the MvCheck lines)"

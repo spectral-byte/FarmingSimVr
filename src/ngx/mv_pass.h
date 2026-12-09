@@ -20,6 +20,7 @@ struct MvSelfCheckRequest {
     mvreproj::Projection previous;           // the previous rendered frame's camera
     mvreproj::RelativeTransform toPrevious;  // current camera space -> previous camera space
     bool nearEstimate = false;
+    mvreproj::RenderRegion region;
 };
 
 struct MvSelfCheckReport {
@@ -52,6 +53,7 @@ struct MvProjectionDiag {
     float projOffsetX = 0.0f; // the record's; the correction ignores it
     float projOffsetY = 0.0f;
     float aspect = 1.0f;      // render width / render height
+    mvreproj::RenderRegion region;
     bool infinite = false;
     bool staticGate = false;  // the correction passes non-static-consistent pixels through (NGX only)
     const char* depthSource = ""; // what chose the depth model ("vrDlssDepthModel", "create-flags")
@@ -77,6 +79,7 @@ struct MvCorrectionRequest {
     mvreproj::RelativeTransform toSameEye;
     float objectMotionFactor = 1.0f;
     bool gateNonStatic = false;
+    mvreproj::RenderRegion region;
 };
 
 struct MvPassInputs {
