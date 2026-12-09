@@ -15,6 +15,8 @@ if(MSVC)
     set(CMAKE_C_FLAGS_RELWITHDEBINFO "/Zi /O2 /Ob2 /DNDEBUG" CACHE STRING "RelWithDebInfo C flags (full inlining)" FORCE)
 endif()
 
+set(FS25VR_DEP_COMPILER_LAUNCHER "" CACHE STRING "Compiler launcher for third-party dependencies")
+
 if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
@@ -23,6 +25,15 @@ include(FetchContent)
 
 set(DYNAMIC_LOADER OFF CACHE BOOL "Build static OpenXR loader" FORCE)
 set(BUILD_TESTS OFF CACHE BOOL "Do not build OpenXR tests" FORCE)
+
+if(MSVC)
+    set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "/Z7 /O2 /Ob2 /DNDEBUG")
+    set(CMAKE_C_FLAGS_RELWITHDEBINFO "/Z7 /O2 /Ob2 /DNDEBUG")
+endif()
+if(FS25VR_DEP_COMPILER_LAUNCHER)
+    set(CMAKE_C_COMPILER_LAUNCHER "${FS25VR_DEP_COMPILER_LAUNCHER}")
+    set(CMAKE_CXX_COMPILER_LAUNCHER "${FS25VR_DEP_COMPILER_LAUNCHER}")
+endif()
 
 FetchContent_Declare(
     OpenXR
@@ -65,6 +76,15 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(minhook)
 set_property(DIRECTORY "${minhook_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)
+
+if(MSVC)
+    unset(CMAKE_CXX_FLAGS_RELWITHDEBINFO)
+    unset(CMAKE_C_FLAGS_RELWITHDEBINFO)
+endif()
+if(FS25VR_DEP_COMPILER_LAUNCHER)
+    unset(CMAKE_C_COMPILER_LAUNCHER)
+    unset(CMAKE_CXX_COMPILER_LAUNCHER)
+endif()
 
 enable_testing()
 
