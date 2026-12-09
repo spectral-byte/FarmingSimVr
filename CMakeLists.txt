@@ -78,8 +78,8 @@ FetchContent_MakeAvailable(minhook)
 set_property(DIRECTORY "${minhook_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)
 
 if(MSVC)
-    unset(CMAKE_CXX_FLAGS_RELWITHDEBINFO)
-    unset(CMAKE_C_FLAGS_RELWITHDEBINFO)
+    set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "/Zi /DNDEBUG")
+    set(CMAKE_C_FLAGS_RELWITHDEBINFO "/Zi /DNDEBUG")
 endif()
 if(FS25VR_DEP_COMPILER_LAUNCHER)
     unset(CMAKE_C_COMPILER_LAUNCHER)
@@ -380,6 +380,7 @@ target_link_libraries(fs25_vr_tests PRIVATE
 add_dependencies(fs25_vr_tests injector)
 
 target_compile_definitions(fs25_vr_tests PRIVATE
+    XR_USE_PLATFORM_WIN32
     PROJECT_ROOT_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
     FAKE_NVNGX_PATH="$<TARGET_FILE:fake_nvngx>"
     INJECTOR_DLL_PATH="$<TARGET_FILE:injector>"
@@ -387,6 +388,46 @@ target_compile_definitions(fs25_vr_tests PRIVATE
     FS25VR_LUAU_TAG="${FS25VR_LUAU_TAG}"
 )
 add_dependencies(fs25_vr_tests fake_nvngx stack_overflow_probe)
+
+target_precompile_headers(fs25_vr_tests PRIVATE
+    <windows.h>
+    <d3d12.h>
+    <dxgi1_6.h>
+    <wrl/client.h>
+    <openxr/openxr.h>
+    <openxr/openxr_platform.h>
+    <gtest/gtest.h>
+    <algorithm>
+    <array>
+    <atomic>
+    <chrono>
+    <cmath>
+    <cstdint>
+    <cstring>
+    <filesystem>
+    <fstream>
+    <functional>
+    <iterator>
+    <memory>
+    <mutex>
+    <optional>
+    <regex>
+    <sstream>
+    <string>
+    <string_view>
+    <thread>
+    <vector>
+    <lua.h>
+    <lualib.h>
+    <luacode.h>
+)
+
+if(MSVC)
+    foreach(target fs25_vr_core injector fake_nvngx stack_overflow_probe)
+        target_compile_options(${target} PRIVATE $<$<CONFIG:RelWithDebInfo>:/O2 /Ob2>)
+    endforeach()
+    target_compile_options(fs25_vr_tests PRIVATE $<$<CONFIG:RelWithDebInfo>:/O1>)
+endif()
 
 option(FS25VR_WARNINGS_AS_ERRORS "Treat compiler warnings in the project's own code as errors" OFF)
 if(FS25VR_WARNINGS_AS_ERRORS AND MSVC)
