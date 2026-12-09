@@ -70,6 +70,15 @@ struct MvProjectionDiag {
 std::string FormatMvProjectionLine(const char* logPrefix, const char* unit, uint32_t eye, uint64_t index,
                                    const MvProjectionDiag& d);
 
+enum class ObjectMotionMode : uint32_t { Off, Capture, Recover };
+
+struct ObjectMotionRequest {
+    ObjectMotionMode mode = ObjectMotionMode::Off;
+    uint64_t frame = 0;
+};
+
+enum class ObjectMotionOutcome : uint32_t { None, Captured, Recovered, Skipped };
+
 struct MvCorrectionRequest {
     float mvScaleX = 1.0f; // the scale DLSS receives with the vectors
     float mvScaleY = 1.0f;
@@ -81,6 +90,7 @@ struct MvCorrectionRequest {
     float objectMotionFactor = 1.0f;
     bool gateNonStatic = false;
     mvreproj::RenderRegion region;
+    ObjectMotionRequest objectMotion;
 };
 
 struct MvPassInputs {
@@ -95,6 +105,8 @@ struct MvPassResult {
     bool ok = false;
     ID3D12Resource* output = nullptr;
     std::string failureReason;
+    ObjectMotionOutcome objectMotion = ObjectMotionOutcome::None;
+    std::string objectMotionFailure;
 };
 
 class IMotionVectorPass {
@@ -102,6 +114,7 @@ public:
     virtual ~IMotionVectorPass() = default;
     virtual MvPassResult Record(const MvPassInputs& inputs) = 0;
     virtual std::vector<MvSelfCheckReport> PollSelfCheck() { return {}; }
+    virtual void InvalidateObjectMotion() {}
 };
 
 using MotionVectorPassFactory = std::function<std::unique_ptr<IMotionVectorPass>(ID3D12GraphicsCommandList*)>;

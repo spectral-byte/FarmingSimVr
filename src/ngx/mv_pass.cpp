@@ -55,8 +55,12 @@ const char* MvPassShaderSource() {
 Texture2D<float>  gDepth   : register(t0);
 Texture2D<float2> gMv      : register(t1);
 Texture2D<float2> gMvCorrected : register(t2);
+Texture2D<float2> gResidual : register(t3);
+Texture2D<float>  gCacheDepth : register(t4);
 RWTexture2D<float2> gOut   : register(u0);
 RWStructuredBuffer<uint4> gResults : register(u1);
+RWTexture2D<float2> gResidualOut : register(u2);
+RWTexture2D<float>  gCacheDepthOut : register(u3);
 
 cbuffer Constants : register(b0)
 {
@@ -70,7 +74,7 @@ cbuffer Constants : register(b0)
     float4 gS1;
     float4 gS2;
     float4 gD;  // tanHalfFovY (same eye's previous camera), object motion factor, infinite far plane (1), unused
-    float4 gE;  // static gate: absolute px, relative fraction, enabled (1), unused
+    float4 gE;  // static gate: absolute px, relative fraction, enabled (1), object motion depth gate
     uint4  gF;
 };
 
@@ -111,40 +115,86 @@ void main(uint3 id : SV_DispatchThreadID)
     gOut[id.xy + gF.xy] = gMv.Load(int3(id.xy + gF.xy, 0));
 }
 
-[numthreads(8, 8, 1)]
-void correct(uint3 id : SV_DispatchThreadID)
+void CorrectPixel(uint3 id, uint mode)
 {
     if (id.x >= gA.x || id.y >= gA.y)
         return;
     float2 mv = gMv.Load(int3(id.xy + gF.xy, 0));
-    float depth = max(gDepth.Load(int3(id.xy + gF.zw, 0)), 0.0);
+    float rawDepth = gDepth.Load(int3(id.xy + gF.zw, 0));
+    float depth = max(rawDepth, 0.0);
     float z = ViewDepth(depth);
     float cx = (float)id.x + 0.5;
     float cy = (float)id.y + 0.5;
     float w = (float)gA.x;
     float h = (float)gA.y;
     float3 p = float3((2.0 * cx / w - 1.0) * gB.z * gB.w * z, (1.0 - 2.0 * cy / h) * gB.z * z, -z);
-    float2 prevPixel;
-    float2 samePixel;
-    bool ok = abs(gB.x) > 1e-6 && abs(gB.y) > 1e-6;
-    ok = ok && ProjectPixel(Transform(gR0, gR1, gR2, p), gC.w, prevPixel);
-    ok = ok && ProjectPixel(Transform(gS0, gS1, gS2, p), gD.x, samePixel);
-    if (ok && gE.z != 0.0)
+    float3 q = Transform(gR0, gR1, gR2, p);
+    float2 prevPixel = float2(0.0, 0.0);
+    float2 samePixel = float2(0.0, 0.0);
+    bool scaleOk = abs(gB.x) > 1e-6 && abs(gB.y) > 1e-6;
+    bool prevOk = scaleOk && ProjectPixel(q, gC.w, prevPixel);
+    bool ok = prevOk && ProjectPixel(Transform(gS0, gS1, gS2, p), gD.x, samePixel);
+    float2 d = prevPixel - float2(cx, cy);
+    bool staticOk = false;
+    if (prevOk)
     {
         // Static-consistency gate (mirrors IsStaticConsistent): a pixel whose vector disagrees with the static
         // prediction toward the previous frame's camera moves on its own (or with the camera): keep its vector.
-        float2 d = prevPixel - float2(cx, cy);
         float2 e = mv * gB.xy;
-        ok = length(e - d) <= max(gE.x, gE.y * length(d));
+        staticOk = length(e - d) <= max(gE.x, gE.y * length(d));
     }
+    if (ok && gE.z != 0.0)
+        ok = staticOk;
+    float2 result = mv;
     if (ok)
     {
         // Camera part: re-aim from the previous frame's camera at the same eye's. Object part (the engine's
         // vector less the static prediction toward the previous frame's camera) is scaled by gD.y.
-        float2 object = mv - (prevPixel - float2(cx, cy)) / gB.xy;
-        mv += (samePixel - prevPixel) / gB.xy + (gD.y - 1.0) * object;
+        float2 object = mv - d / gB.xy;
+        result += (samePixel - prevPixel) / gB.xy + (gD.y - 1.0) * object;
     }
-    gOut[id.xy + gF.xy] = mv;
+    if (mode == 1)
+    {
+        // Capture (mirrors CaptureObjectMotion): the residual object motion in pixels, zero for static-consistent
+        // pixels and the sky, and the view depth, zero for the sky.
+        float2 residual = float2(0.0, 0.0);
+        if (rawDepth > 0.0 && prevOk && !staticOk)
+            residual = mv * gB.xy - d;
+        gResidualOut[id.xy] = residual;
+        gCacheDepthOut[id.xy] = rawDepth > 0.0 ? z : 0.0;
+    }
+    if (mode == 2 && ok && staticOk && rawDepth > 0.0)
+    {
+        // Recovery (mirrors RecoverObjectMotion): the pixel in the other eye's image, its predicted depth against
+        // the depth captured there, and that eye's residual in this eye's vector units.
+        if (prevPixel.x >= 0.0 && prevPixel.x < w && prevPixel.y >= 0.0 && prevPixel.y < h)
+        {
+            int3 texel = int3((int)prevPixel.x, (int)prevPixel.y, 0);
+            float captured = gCacheDepth.Load(texel);
+            float predicted = -q.z;
+            if (captured > 0.0 && abs(predicted - captured) <= gE.w * predicted)
+                result += gResidual.Load(texel) * (gC.w / gB.z) / gB.xy;
+        }
+    }
+    gOut[id.xy + gF.xy] = result;
+}
+
+[numthreads(8, 8, 1)]
+void correct(uint3 id : SV_DispatchThreadID)
+{
+    CorrectPixel(id, 0);
+}
+
+[numthreads(8, 8, 1)]
+void correctCapture(uint3 id : SV_DispatchThreadID)
+{
+    CorrectPixel(id, 1);
+}
+
+[numthreads(8, 8, 1)]
+void correctRecover(uint3 id : SV_DispatchThreadID)
+{
+    CorrectPixel(id, 2);
 }
 
 [numthreads(8, 8, 1)]
@@ -284,8 +334,10 @@ bool MvPassCompileShader(std::string& bytecode, std::string& error, const char* 
 namespace {
 
 constexpr UINT kSlotCount = 64;       // descriptor sets in flight: two eyes per frame, a few frames deep
-constexpr UINT kDescriptorsPerSlot = 5; // depth SRV, motion vector SRV, corrected SRV, output UAV, self-check results UAV
-constexpr UINT kSelfCheckGrid = 32;     // samples per side of the self-check grid
+constexpr UINT kDescriptorsPerSlot = 9; // SRVs: depth, motion vector, corrected, residual, depth snapshot; UAVs: output, self-check results, residual, depth snapshot
+constexpr DXGI_FORMAT kResidualFormat = DXGI_FORMAT_R16G16_FLOAT;
+constexpr DXGI_FORMAT kSnapshotFormat = DXGI_FORMAT_R32_FLOAT;
+constexpr UINT kSelfCheckGrid = 32;    // samples per side of the self-check grid
 constexpr UINT kSelfCheckSamples = kSelfCheckGrid * kSelfCheckGrid;
 constexpr UINT kReadbackSlots = 8;      // self-checks in flight before a readback buffer is reused
 constexpr uint64_t kReadbackDelayCalls = 6;   // Records after which a self-check is read back (a few frames)
@@ -300,7 +352,7 @@ struct PassConstants {
     float r[3][4];    // p_prev = R * p + c per row
     float s[3][4];    // p_same = S * p + c per row
     float d[4];       // tanHalfFovY (same eye's previous camera), object motion factor, infinite far plane
-    float e[4];       // static gate: absolute px, relative fraction, enabled, unused
+    float e[4];       // static gate: absolute px, relative fraction, enabled, object motion depth gate
     uint32_t f[4];
 };
 static_assert(sizeof(PassConstants) == 48 * sizeof(uint32_t), "root constants are 48 dwords");
@@ -407,6 +459,25 @@ public:
         ReadTimings();
         ReleaseRetired();
 
+        MvPassResult ok;
+        ID3D12PipelineState* correctPso = m_correctPso.Get();
+        bool capturing = false;
+        if (in.correction && in.correction->objectMotion.mode != ObjectMotionMode::Off) {
+            const ObjectMotionRequest& motion = in.correction->objectMotion;
+            ok.objectMotion = ObjectMotionOutcome::Skipped;
+            if (motion.mode == ObjectMotionMode::Capture) {
+                if (EnsureObjectMotion(width, height, ok.objectMotionFailure)) {
+                    capturing = true;
+                    correctPso = m_capturePso.Get();
+                    ok.objectMotion = ObjectMotionOutcome::Captured;
+                }
+            } else if (m_cache.valid && m_cache.frame == motion.frame && m_cache.width == width &&
+                       m_cache.height == height && m_cache.region == region) {
+                correctPso = m_recoverPso.Get();
+                ok.objectMotion = ObjectMotionOutcome::Recovered;
+            }
+        }
+
         const UINT slot = static_cast<UINT>(m_calls % kSlotCount);
         const UINT inc = m_descriptorSize;
         D3D12_CPU_DESCRIPTOR_HANDLE cpu = m_heap->GetCPUDescriptorHandleForHeapStart();
@@ -426,6 +497,12 @@ public:
         cpu.ptr += inc;
         device->CreateShaderResourceView(m_output.Get(), &srv, cpu);
         cpu.ptr += inc;
+        srv.Format = kResidualFormat;
+        device->CreateShaderResourceView(m_residual.Get(), &srv, cpu);
+        cpu.ptr += inc;
+        srv.Format = kSnapshotFormat;
+        device->CreateShaderResourceView(m_snapshot.Get(), &srv, cpu);
+        cpu.ptr += inc;
         D3D12_UNORDERED_ACCESS_VIEW_DESC uav = {};
         uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
         uav.Format = mvFormat;
@@ -437,6 +514,16 @@ public:
         resultsUav.Buffer.NumElements = kSelfCheckSamples * 4;
         resultsUav.Buffer.StructureByteStride = 4 * sizeof(uint32_t);
         device->CreateUnorderedAccessView(m_results.Get(), nullptr, &resultsUav, cpu);
+        cpu.ptr += inc;
+        D3D12_UNORDERED_ACCESS_VIEW_DESC residualUav = {};
+        residualUav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+        residualUav.Format = kResidualFormat;
+        device->CreateUnorderedAccessView(m_residual.Get(), nullptr, &residualUav, cpu);
+        cpu.ptr += inc;
+        D3D12_UNORDERED_ACCESS_VIEW_DESC snapshotUav = {};
+        snapshotUav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+        snapshotUav.Format = kSnapshotFormat;
+        device->CreateUnorderedAccessView(m_snapshot.Get(), nullptr, &snapshotUav, cpu);
 
         ID3D12GraphicsCommandList* cl = in.cmdList;
         const int timingSlot = BeginTiming(cl);
@@ -446,7 +533,11 @@ public:
         const bool correcting = in.correction != nullptr;
         if (correcting) {
             Transition(cl, m_output.Get(), m_outputState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            cl->SetPipelineState(m_correctPso.Get());
+            if (capturing) {
+                Transition(cl, m_residual.Get(), kUpscalerInputState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                Transition(cl, m_snapshot.Get(), kUpscalerInputState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            }
+            cl->SetPipelineState(correctPso);
             cl->SetComputeRootDescriptorTable(0, gpu);
             PassConstants constants = {};
             FillRegionConstants(constants, region);
@@ -455,6 +546,15 @@ public:
             cl->Dispatch(mvreproj::DispatchGroupCount(region.width), mvreproj::DispatchGroupCount(region.height), 1);
             Transition(cl, m_output.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, kUpscalerInputState);
             m_outputState = kUpscalerInputState;
+            if (capturing) {
+                Transition(cl, m_residual.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, kUpscalerInputState);
+                Transition(cl, m_snapshot.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, kUpscalerInputState);
+                m_cache.valid = true;
+                m_cache.frame = in.correction->objectMotion.frame;
+                m_cache.width = width;
+                m_cache.height = height;
+                m_cache.region = region;
+            }
         }
 
         if (in.selfCheck && EnsureReadbackBuffers()) {
@@ -463,11 +563,12 @@ public:
 
         EndTiming(cl, timingSlot);
 
-        MvPassResult ok;
         ok.ok = true;
         ok.output = correcting ? m_output.Get() : in.motionVectors;
         return ok;
     }
+
+    void InvalidateObjectMotion() override { m_cache.valid = false; }
 
     std::vector<MvSelfCheckReport> PollSelfCheck() override {
         if (m_calls == m_lastPollCall) {
@@ -644,6 +745,7 @@ private:
         c.e[0] = mvreproj::kStaticGateAbsPx;
         c.e[1] = mvreproj::kStaticGateRelative;
         c.e[2] = req.gateNonStatic ? 1.0f : 0.0f;
+        c.e[3] = mvreproj::kObjectMotionDepthGate;
     }
 
     void RecordSelfCheck(ID3D12GraphicsCommandList* cl, const MvSelfCheckRequest& req,
@@ -710,6 +812,87 @@ private:
         cl->ResourceBarrier(1, &b);
     }
 
+    bool EnsureObjectMotion(UINT width, UINT height, std::string& failure) {
+        if (m_objectMotionFailed) return false;
+        std::string reason;
+        if (!CreateObjectMotionResources(width, height, reason)) {
+            m_objectMotionFailed = true;
+            m_cache.valid = false;
+            m_capturePso.Reset();
+            m_recoverPso.Reset();
+            RetireCacheTextures();
+            failure = reason;
+            return false;
+        }
+        return true;
+    }
+
+    void RetireCacheTextures() {
+        if (m_residual) m_retired.emplace_back(std::move(m_residual), m_calls);
+        if (m_snapshot) m_retired.emplace_back(std::move(m_snapshot), m_calls);
+    }
+
+    bool CreateTexture(UINT width, UINT height, DXGI_FORMAT format, const wchar_t* name,
+                       ComPtr<ID3D12Resource>& out, std::string& reason) {
+        D3D12_HEAP_PROPERTIES props = {};
+        props.Type = D3D12_HEAP_TYPE_DEFAULT;
+        D3D12_RESOURCE_DESC desc = {};
+        desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        desc.Width = width;
+        desc.Height = height;
+        desc.DepthOrArraySize = 1;
+        desc.MipLevels = 1;
+        desc.Format = format;
+        desc.SampleDesc.Count = 1;
+        desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        HRESULT hr = m_device->CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc, kUpscalerInputState,
+                                                       nullptr, IID_PPV_ARGS(&out));
+        if (FAILED(hr)) {
+            reason = "object motion texture creation failed (" + HrString(hr) + ")";
+            return false;
+        }
+        out->SetName(name);
+        return true;
+    }
+
+    bool CreateObjectMotionResources(UINT width, UINT height, std::string& reason) {
+        if (!m_capturePso || !m_recoverPso) {
+            std::string captureBytecode, recoverBytecode, error;
+            if (!MvPassCompileShader(captureBytecode, error, "correctCapture") ||
+                !MvPassCompileShader(recoverBytecode, error, "correctRecover")) {
+                reason = error;
+                return false;
+            }
+            D3D12_COMPUTE_PIPELINE_STATE_DESC pso = {};
+            pso.pRootSignature = m_rootSignature.Get();
+            pso.CS.pShaderBytecode = captureBytecode.data();
+            pso.CS.BytecodeLength = captureBytecode.size();
+            HRESULT hr = m_device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&m_capturePso));
+            if (FAILED(hr)) {
+                reason = "object motion capture pipeline creation failed (" + HrString(hr) + ")";
+                return false;
+            }
+            pso.CS.pShaderBytecode = recoverBytecode.data();
+            pso.CS.BytecodeLength = recoverBytecode.size();
+            hr = m_device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&m_recoverPso));
+            if (FAILED(hr)) {
+                reason = "object motion recovery pipeline creation failed (" + HrString(hr) + ")";
+                return false;
+            }
+        }
+        if (!m_residual || !m_snapshot || m_cacheWidth != width || m_cacheHeight != height) {
+            m_cache.valid = false;
+            RetireCacheTextures();
+            if (!CreateTexture(width, height, kResidualFormat, L"FS25VR object motion residual", m_residual, reason) ||
+                !CreateTexture(width, height, kSnapshotFormat, L"FS25VR object motion depth", m_snapshot, reason)) {
+                return false;
+            }
+            m_cacheWidth = width;
+            m_cacheHeight = height;
+        }
+        return true;
+    }
+
     bool CreatePipeline(ID3D12Device* device, std::string& reason) {
         std::string correctBytecode, error;
         if (!MvPassCompileShader(correctBytecode, error, "correct")) {
@@ -719,13 +902,13 @@ private:
 
         D3D12_DESCRIPTOR_RANGE ranges[2] = {};
         ranges[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-        ranges[0].NumDescriptors = 3;
+        ranges[0].NumDescriptors = 5;
         ranges[0].BaseShaderRegister = 0;
         ranges[0].OffsetInDescriptorsFromTableStart = 0;
         ranges[1].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
-        ranges[1].NumDescriptors = 2;
+        ranges[1].NumDescriptors = 4;
         ranges[1].BaseShaderRegister = 0;
-        ranges[1].OffsetInDescriptorsFromTableStart = 3;
+        ranges[1].OffsetInDescriptorsFromTableStart = 5;
         D3D12_ROOT_PARAMETER params[2] = {};
         params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         params[0].DescriptorTable.NumDescriptorRanges = 2;
@@ -807,6 +990,7 @@ private:
     }
 
     bool CreateOutput(UINT width, UINT height, DXGI_FORMAT format, std::string& reason) {
+        m_cache.valid = false;
         if (m_output) m_retired.emplace_back(std::move(m_output), m_calls);
 
         D3D12_HEAP_PROPERTIES props = {};
@@ -853,6 +1037,21 @@ private:
     ComPtr<ID3D12RootSignature> m_rootSignature;
     ComPtr<ID3D12PipelineState> m_correctPso;
     ComPtr<ID3D12PipelineState> m_selfCheckPso;
+    ComPtr<ID3D12PipelineState> m_capturePso;
+    ComPtr<ID3D12PipelineState> m_recoverPso;
+    ComPtr<ID3D12Resource> m_residual;
+    ComPtr<ID3D12Resource> m_snapshot;
+    UINT m_cacheWidth = 0;
+    UINT m_cacheHeight = 0;
+    bool m_objectMotionFailed = false;
+    struct ObjectMotionCache {
+        bool valid = false;
+        uint64_t frame = 0;
+        UINT width = 0;
+        UINT height = 0;
+        mvreproj::RenderRegion region;
+    };
+    ObjectMotionCache m_cache;
     ComPtr<ID3D12Resource> m_results;
     ComPtr<ID3D12Resource> m_readback[kReadbackSlots];
     PendingCheck m_pending[kReadbackSlots];

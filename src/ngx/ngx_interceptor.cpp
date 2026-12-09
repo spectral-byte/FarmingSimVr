@@ -1187,6 +1187,7 @@ NVSDK_NGX_Result NgxInterceptor::Intercept_EvaluateFeature(
     if (lastMode != -1 && lastMode != currentMode) {
         interceptor.TriggerDiscontinuityFlush();
         interceptor.ArmDiagnostics();
+        interceptor.m_mvRunner.InvalidateObjectMotion();
     }
 
     bool isDualPass = (bridge && bridge->GetRenderingMode() == VRRenderingMode::SequentialDualPass);
@@ -1199,6 +1200,7 @@ NVSDK_NGX_Result NgxInterceptor::Intercept_EvaluateFeature(
     if (bridge && (bridge->Is2DViewActive() || bridge->IsMenuVisible())) {
         target = vHandle->hLeft;
         contextIndex = 0;
+        interceptor.m_mvRunner.InvalidateObjectMotion();
     } else {
         target = (activeEye == 1 && vHandle->hRight) ? vHandle->hRight : vHandle->hLeft;
         contextIndex = (activeEye == 1 && vHandle->hRight) ? 1 : 0;
@@ -1208,7 +1210,10 @@ NVSDK_NGX_Result NgxInterceptor::Intercept_EvaluateFeature(
     if (!target) target = InFeatureHandle;
 
     bool needReset = interceptor.ConsumeDiscontinuity(contextIndex);
-    if (needReset) interceptor.ForgetNearEstimate();
+    if (needReset) {
+        interceptor.ForgetNearEstimate();
+        interceptor.m_mvRunner.InvalidateObjectMotion();
+    }
 
     int prevReset = 0;
     bool hadPrevReset = false;
@@ -1309,6 +1314,10 @@ NVSDK_NGX_Result NgxInterceptor::Intercept_EvaluateFeature(
                                          eyeStride ? mvreproj::kAfrEyeStride : 1.0f, true,
                                          correctionRequest, correctionState)) {
                 correctionRequest.region = region;
+                if (resolvedCameras) {
+                    correctionRequest.objectMotion = interceptor.m_mvRunner.PlanObjectMotion(
+                        isDualPass, activeEye, needReset, *resolvedCameras);
+                }
                 correction = &correctionRequest;
             }
             if (interceptor.m_diag.IsArmed()) {
