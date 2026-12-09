@@ -636,6 +636,7 @@ public:
     std::string objectMotionFailure;
     bool reportEveryCheck = false;
     mvreproj::RecoveryStats recoveryWhenRecovering;
+    mvreproj::EngineMotionStats engineMotionWhenChecking;
     std::vector<MvCorrectionRequest> corrections;
     std::vector<MvSelfCheckRequest> selfChecks;
     std::vector<MvSelfCheckReport> pendingReports;
@@ -669,6 +670,7 @@ public:
             MvSelfCheckReport report;
             report.eye = inputs.selfCheck->eye;
             report.evalIndex = inputs.selfCheck->evalIndex;
+            report.stats.engineMotion = engineMotionWhenChecking;
             if (inputs.correction && inputs.correction->objectMotion.mode == ObjectMotionMode::Recover) {
                 report.stats.recovery = recoveryWhenRecovering;
             }
@@ -1150,6 +1152,17 @@ protected:
         m_pass->recoveryWhenRecovering.depthRejected = 120;
         m_pass->recoveryWhenRecovering.outOfSubrect = 40;
         m_pass->recoveryWhenRecovering.other = 40;
+        m_pass->recoveryWhenRecovering.detail.addedMean = 0.5;
+        m_pass->recoveryWhenRecovering.detail.addedMax = 9.0;
+        m_pass->recoveryWhenRecovering.detail.addedAbove = 60;
+        m_pass->recoveryWhenRecovering.detail.errorBuckets[1] = 120;
+        m_pass->recoveryWhenRecovering.detail.farther = 120;
+        m_pass->recoveryWhenRecovering.detail.hitMedianDepth = 5.0;
+        m_pass->recoveryWhenRecovering.detail.rejectedMedianDepth = 9.0;
+        m_pass->engineMotionWhenChecking.measured = 700;
+        m_pass->engineMotionWhenChecking.above = 70;
+        m_pass->engineMotionWhenChecking.aboveFraction = 0.1;
+        m_pass->engineMotionWhenChecking.aboveMean = 2.0;
     }
     size_t RecoveryLines() {
         const std::string log = Log();
@@ -1157,7 +1170,85 @@ protected:
         for (size_t at = log.find("MvCheck Recovery"); at != std::string::npos; at = log.find("MvCheck Recovery", at + 1)) ++n;
         return n;
     }
+    size_t Occurrences(const std::string& what) {
+        const std::string log = Log();
+        size_t n = 0;
+        for (size_t at = log.find(what); at != std::string::npos; at = log.find(what, at + 1)) ++n;
+        return n;
+    }
 };
+
+TEST_F(FfxRecoveryDiagTest, TheSecondSubPassLogsTheEngineMotionAndObjectMotionLinesAfterItsRecoveryLine) {
+    SetUpSdpWithRecords();
+    m_ffx.SetMvFixEnabled(true);
+    m_ffx.ArmDiagnostics(32);
+    DispatchSubPass(0);
+    ASSERT_NE(m_pass, nullptr);
+    PrimeRecoveryCounts();
+    ReportSecondEye();
+    DispatchSubPass(1);
+    DispatchSubPass(1);
+    const std::string log = Log();
+    const size_t recovery = log.find("MvCheck Recovery Eye=1 Dispatch #");
+    const size_t engine = log.find("FidelityFxInterceptor: [Diag] MvCheck EngineMotion Eye=1 Dispatch #");
+    const size_t object = log.find("FidelityFxInterceptor: [Diag] MvCheck ObjMotion Eye=1 Dispatch #");
+    ASSERT_NE(recovery, std::string::npos) << log;
+    ASSERT_NE(engine, std::string::npos) << log;
+    ASSERT_NE(object, std::string::npos) << log;
+    EXPECT_LT(recovery, engine);
+    EXPECT_LT(engine, object);
+    EXPECT_NE(log.find("offStatic=10.0% (70 of 700) mean=2.000 px"), std::string::npos) << log;
+    EXPECT_NE(log.find("added: hits=600 mean=0.500 px max=9.000 px >0.5px=60 | rejected=120 2-5%=0 5-10%=120 10-50%=0 >50%=0 "
+                       "noDepth=0 nearer=0 farther=120 | median depth hit=5.0 m rejected=9.0 m"),
+              std::string::npos) << log;
+}
+
+TEST_F(FfxRecoveryDiagTest, TheFirstSubPassLogsTheEngineMotionLineButNoObjectMotionLine) {
+    SetUpSdpWithRecords();
+    m_ffx.SetMvFixEnabled(true);
+    m_ffx.ArmDiagnostics(32);
+    DispatchSubPass(0);
+    ASSERT_NE(m_pass, nullptr);
+    PrimeRecoveryCounts();
+    DispatchSubPass(0);
+    DispatchSubPass(0);
+    const std::string log = Log();
+    EXPECT_NE(log.find("FidelityFxInterceptor: [Diag] MvCheck EngineMotion Eye=0 Dispatch #"), std::string::npos) << log;
+    EXPECT_EQ(Occurrences("MvCheck ObjMotion"), 0u) << log;
+}
+
+TEST_F(FfxRecoveryDiagTest, AlternateFrameRenderingLogsTheEngineMotionLineButNoObjectMotionLine) {
+    SetUpSdpWithRecords(VRRenderingMode::AFR);
+    m_ffx.SetMvFixEnabled(true);
+    m_ffx.ArmDiagnostics(32);
+    m_bridge.SetFrameParity(0);
+    auto desc = MakeDesc();
+    Dispatch(m_context, desc);
+    ASSERT_NE(m_pass, nullptr);
+    PrimeRecoveryCounts();
+    ReportSecondEye();
+    m_bridge.SetFrameParity(1);
+    Dispatch(m_context, desc);
+    Dispatch(m_context, desc);
+    const std::string log = Log();
+    EXPECT_NE(log.find("FidelityFxInterceptor: [Diag] MvCheck EngineMotion Eye=1 Dispatch #"), std::string::npos) << log;
+    EXPECT_EQ(Occurrences("MvCheck ObjMotion"), 0u) << log;
+}
+
+TEST_F(FfxRecoveryDiagTest, AnUnarmedSecondSubPassLogsNeitherLine) {
+    SetUpSdpWithRecords();
+    m_ffx.SetMvFixEnabled(true);
+    m_ffx.ArmDiagnostics(32);
+    DispatchSubPass(0);
+    ASSERT_NE(m_pass, nullptr);
+    PrimeRecoveryCounts();
+    m_ffx.ArmDiagnostics(0);
+    ReportSecondEye();
+    DispatchSubPass(1);
+    DispatchSubPass(1);
+    EXPECT_EQ(Occurrences("MvCheck EngineMotion"), 0u);
+    EXPECT_EQ(Occurrences("MvCheck ObjMotion"), 0u);
+}
 
 TEST_F(FfxRecoveryDiagTest, TheSecondSubPassAsksForTheCheckAlongsideTheRecoveryAndLogsTheCounts) {
     SetUpSdpWithRecords();

@@ -37,6 +37,8 @@ bool ProjectToPixel(const float p[3], float width, float height, const Projectio
 
 enum class SampleStatus : uint32_t { Valid = 0, Sky = 1, OffScreen = 2 };
 
+constexpr float kNotMeasuredPx = -1.0f;
+
 struct SampleResult {
     float errToPrevious = 0.0f; // pixels, vector taken as previous - current
     float errToCurrent = 0.0f;  // pixels, vector taken as current - previous
@@ -53,7 +55,8 @@ struct SampleResult {
     float rotationY = 0.0f;
     float viewDepth = 0.0f;     // metres in front of the camera at the near plane the sample was made with (0 = unknown)
     uint32_t recovery = 0;
-    float reserved[2] = {};
+    float engineDiff = kNotMeasuredPx;
+    float recoveryValue = 0.0f;
 };
 static_assert(sizeof(SampleResult) == 64, "SampleResult mirrors the GPU results element (4 x uint4)");
 
@@ -66,7 +69,39 @@ uint32_t GridSampleCoordinate(uint32_t i, uint32_t n, uint32_t extent);
 
 enum class RecoveryClass : uint32_t { NotMeasured = 0, Hit = 1, DepthRejected = 2, OutOfSubrect = 3, Other = 4 };
 
+constexpr float kEngineMotionThresholdPx = 0.5f;
+constexpr float kAddedMotionThresholdPx = 0.5f;
+constexpr float kNoCapturedDepth = 1.0e9f;
+constexpr float kRecoveryDepthStepsPerMetre = 64.0f;
+constexpr uint32_t kRecoveryClassMask = 0xFFFFu;
+constexpr uint32_t kRecoveryDepthShift = 16;
+constexpr size_t kDepthErrorBuckets = 4;
+
+uint32_t PackRecovery(RecoveryClass cls, float predictedDepth);
+RecoveryClass UnpackRecoveryClass(uint32_t packed);
+float UnpackPredictedDepth(uint32_t packed);
+
+struct EngineMotionStats {
+    uint32_t measured = 0;
+    uint32_t above = 0;
+    double aboveFraction = 0.0;
+    double aboveMean = 0.0;
+};
+
+struct RecoveryDetailStats {
+    double addedMean = 0.0;
+    double addedMax = 0.0;
+    uint32_t addedAbove = 0;
+    uint32_t errorBuckets[kDepthErrorBuckets] = {};
+    uint32_t noCapturedDepth = 0;
+    uint32_t nearer = 0;
+    uint32_t farther = 0;
+    double hitMedianDepth = 0.0;
+    double rejectedMedianDepth = 0.0;
+};
+
 struct RecoveryStats {
+    RecoveryDetailStats detail;
     bool measured = false;
     uint32_t samples = 0;
     uint32_t hit = 0;
@@ -77,6 +112,7 @@ struct RecoveryStats {
 
 struct SelfCheckStats {
     RecoveryStats recovery;
+    EngineMotionStats engineMotion;
     uint32_t total = 0;
     uint32_t valid = 0;
     uint32_t skipped = 0; // sky and off-screen
@@ -190,10 +226,21 @@ enum class RecoveryOutcome {
 
 RecoveryClass ClassifyRecovery(RecoveryOutcome outcome);
 
+struct RecoveryDetail {
+    float addedPx = 0.0f;
+    float depthError = 0.0f;
+    float predictedDepth = 0.0f;
+};
+
+float EngineMotionDifference(uint32_t x, uint32_t y, float depth, float mvX, float mvY, float scaleX, float scaleY,
+                             uint32_t width, uint32_t height, const Projection& current,
+                             const Projection& previousFrame, const RelativeTransform& toPreviousFrame);
+
 RecoveryOutcome RecoverObjectMotion(uint32_t x, uint32_t y, float depth, float mvX, float mvY, float scaleX,
                                     float scaleY, uint32_t width, uint32_t height, const Projection& current,
                                     const Projection& previousFrame, const RelativeTransform& toPreviousFrame,
-                                    const ObjectMotionTexel* cache, float& addX, float& addY);
+                                    const ObjectMotionTexel* cache, float& addX, float& addY,
+                                    RecoveryDetail* detail = nullptr);
 
 RecoveryOutcome CorrectMotionVectorWithRecovery(uint32_t x, uint32_t y, float depth, float mvX, float mvY,
                                                 float scaleX, float scaleY, uint32_t width, uint32_t height,
@@ -201,9 +248,16 @@ RecoveryOutcome CorrectMotionVectorWithRecovery(uint32_t x, uint32_t y, float de
                                                 const Projection& sameEye, const RelativeTransform& toPreviousFrame,
                                                 const RelativeTransform& toSameEye, const ObjectMotionTexel* cache,
                                                 float& outX, float& outY, float objectMotionFactor = 1.0f,
-                                                bool gateNonStatic = false);
+                                                bool gateNonStatic = false, RecoveryDetail* detail = nullptr);
 
 RecoveryClass EvaluateRegionRecovery(const RenderRegion& region, uint32_t gridX, uint32_t gridY, uint32_t grid,
+                                     const float* depth, uint32_t depthWidth, const float* mv, uint32_t mvWidth,
+                                     float scaleX, float scaleY, const Projection& current,
+                                     const Projection& previousFrame, const Projection& sameEye,
+                                     const RelativeTransform& toPreviousFrame, const RelativeTransform& toSameEye,
+                                     const ObjectMotionTexel* cache, bool gateNonStatic);
+
+SampleResult EvaluateRegionSelfCheck(const RenderRegion& region, uint32_t gridX, uint32_t gridY, uint32_t grid,
                                      const float* depth, uint32_t depthWidth, const float* mv, uint32_t mvWidth,
                                      float scaleX, float scaleY, const Projection& current,
                                      const Projection& previousFrame, const Projection& sameEye,
