@@ -2,6 +2,11 @@ name: Build and test
 
 on:
   workflow_call:
+    inputs:
+      release_version:
+        description: The release's name without the leading v (1.2.0 or 1.2.0-pre.1); empty for a build that is no release
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -72,7 +77,9 @@ jobs:
 
       - name: Package release (zip bundle and Installer)
         shell: pwsh
-        run: scripts/package_release.ps1
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: scripts/package_release.ps1 -ReleaseVersion $env:RELEASE_VERSION
 
       - name: Check the symbols zip
         shell: pwsh
@@ -103,7 +110,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: bundle
-          path: build/release/FS25_VR_v*[0-9].zip
+          path: |
+            build/release/FS25_VR_v*.zip
+            !build/release/FS25_VR_v*_Symbols.zip
           if-no-files-found: error
 
       - name: Upload Installer

@@ -8,6 +8,7 @@ This record holds the non-obvious decisions behind the build, CI and release scr
 ### `.github/workflows/build-and-test.yml`
 
 - **`on:`**: The steps CI runs on every change and a release runs on a tag, defined once so the two cannot drift apart. Called by ci.yml and release.yml; it only reads the repository, whoever calls it.
+- **`release_version`**: The release's name without the leading v (1.2.0, or 1.2.0-pre.2 for a pre-release), handed to scripts/package_release.ps1 so the assets are built under their published names and README.txt names the published Setup exe. Empty for CI, which then builds under the Companion Mod's four-part version (FS25_VR_v1.2.0.0.zip).
 - **`Check pins`**: Fails when a fetched dependency, an Action or the Inno Setup install is not pinned to fixed content; its own test proves, on scratch copies, that it can fail.
 - **`Set up MSVC developer environment`**: The same script a local build runs (see "Building from source" in the README); under GitHub Actions it also exports the environment to the later steps. Done by a script of our own because ilammy/msvc-dev-cmd has no release off deprecated Node 20.
 - **`Cache fetched dependencies`**: Fetched dependencies (OpenXR-SDK, GoogleTest, Luau, MinHook) live outside the build tree, in .deps (FETCHCONTENT_BASE_DIR in CMakePresets.json; change the two together), so they can be cached across runs. Only the sources and the FetchContent stamps are cached; the \*-build trees are rebuilt anyway. Keyed on CMakeLists.txt, where the pinned dependency commits are declared.
@@ -26,7 +27,7 @@ This record holds the non-obvious decisions behind the build, CI and release scr
 
 - **`on:`**: Pushing a version tag (v1.2.0, or v1.2.0-pre.1 for a pre-release) builds and tests exactly as CI does and then creates a DRAFT GitHub release holding the zip bundle, the Setup exe and the symbols zip. The workflow never publishes: read the draft, write the notes and publish it by hand.
 - **`permissions:`**: The only write access to the repository in any workflow.
-- **`Name the assets for the release`**: Packaging names the assets after the Companion Mod's four-part version (FS25_VR_v1.2.0.0.zip); releases drop its last .0 (FS25_VR_v1.2.0.zip), which is what the tag names.
+- **`Collect the assets for the release`**: Packaging was given the release name by build-and-test.yml, so the assets already carry the tag's full name without its v: FS25_VR_v1.2.0.zip for v1.2.0, FS25_VR_v1.2.0-pre.2.zip for v1.2.0-pre.2, so that beta downloads never overwrite each other and a bug report names the exact beta. This step only checks that all three exist and that nothing else named FS25_VR_v* was built.
 
 ### `.gitignore`
 
@@ -110,14 +111,17 @@ This record holds the non-obvious decisions behind the build, CI and release scr
   ```text
   Verifies that a release tag names the Companion Mod's version, and says what the release workflow
   needs to know about it. A release is named by its tag: v1.2.0, or v1.2.0-pre.1 for a pre-release
-  (any suffix after the version). Its assets carry the Companion Mod's four-part version (modDesc.xml,
-  for example 1.2.0.0) with the last ".0" dropped, so the tag must equal that: v1.2.0 for 1.2.0.0.
-  A mod version that does not end in ".0" has no release name on that rule and cannot be released.
+  (any suffix after the version). Its assets are named after the tag without the v, suffix included
+  (FS25_VR_v1.2.0-pre.2.zip for v1.2.0-pre.2, FS25_VR_v1.2.0.zip for v1.2.0). The tag's version must equal
+  the Companion Mod's four-part version (modDesc.xml, for example 1.2.0.0) with the last ".0" dropped:
+  v1.2.0 for 1.2.0.0. A mod version that does not end in ".0" has no release name on that rule and
+  cannot be released.
 
   When GITHUB_OUTPUT is set (GitHub Actions), writes these outputs for later steps, and only once every
   check has passed:
-    version      the tag's version without the leading v or the suffix (1.2.0)
-    mod_version  the Companion Mod's version (1.2.0.0), the one packaging puts in the asset names
+    version          the tag's version without the leading v or the suffix (1.2.0)
+    release_version  the tag without the leading v, suffix included (1.2.0-pre.2): the asset names
+    mod_version      the Companion Mod's version (1.2.0.0)
     prerelease   true when the tag has a suffix, else false
   scripts\test_check_release_tag.ps1 is this script's own check.
   ```
@@ -143,7 +147,7 @@ This record holds the non-obvious decisions behind the build, CI and release scr
 - **`& (Join-Path $PSScriptRoot "check_build_config.ps1") (Join-Path $repoRoot "bu...`**: Only ship the optimised configuration (RelWithDebInfo, /Ob2).
 - **`if (-not (Test-Path $builtPdb)) {`**: Every release carries the Injector's symbols (the symbols zip), so a crash dump from it can be read. The next build overwrites the PDB, so a release cannot be symbolised afterwards: refuse to package without it, before anything in build\release is touched.
 - **`. (Join-Path $PSScriptRoot "symbols_identity.ps1")`**: A PDB left over from another build would be zipped as this release's symbols and open none of its crash dumps: it must carry the GUID and age the linker stamped into this version.dll.
-- **`$publishedVersion`**: The Setup exe is named in README.txt by the version of its published asset: modDesc's four parts with the last ".0" dropped (1.2.0.0 is released as 1.2.0). The zip bundle, the staging folder and the files packaging writes keep the four-part version, and the release assets are renamed when they are uploaded. The naming rule is recorded under scripts\check_release_tag.ps1.
+- **`$ReleaseVersion`, `$publishedVersion`, `$assetVersion`**: The release workflow tells packaging the release name (1.2.0, or 1.2.0-pre.2 with its suffix, no leading v) instead of packaging working it out from modDesc: only the tag knows the suffix. Then the zip bundle, the staging folder, the symbols zip and the Setup exe are all named FS25_VR_v<release name>, and README.txt names that Setup exe. Without it (a local run, CI) the files keep the four-part version (FS25_VR_v1.2.0.0.zip) and README.txt names the Setup exe by modDesc's three-part version (1.2.0.0 is released as 1.2.0). A release name whose version is not modDesc's, or that is not MAJOR.MINOR.PATCH with an optional suffix, stops packaging before anything in build\release is touched. The Installer's own version stays modDesc's: the Inno Setup script takes the file name from /DAssetVersion. The naming rule is recorded under scripts\check_release_tag.ps1.
 - **`Assert-TarSucceeded`**: Every tar call goes through it: a non-zero exit code, or no zip afterwards, deletes the zip and stops packaging, so a failed run leaves no partial archive in build\release for the symbols check or the Installer to pick up.
 - **`$depsDir`**: version.dll statically links these dependencies; their licenses require shipping the notices. Fetched sources live wherever the build was configured to put them (the CMake presets put them in .deps).
 - **`$modelAttribution`**: The Virtual Hand model is CC BY: its attribution also travels with the bundle, not only inside the mod zip.
@@ -180,7 +184,7 @@ This record holds the non-obvious decisions behind the build, CI and release scr
 
 - **the file**: Runs scripts\package_release.ps1 and scripts\deploy.ps1 against a scratch copy of the repo and inspects what they leave in the scratch build\release, or in a scratch game folder and Documents folder for deploy, so the real build\release, game and mods folder are never touched. Needs a built Injector and a configured build tree (build\version.dll, build\version.pdb, build\CMakeCache.txt); a run that has to succeed also needs Inno Setup, because packaging compiles the Installer. Fails (non-zero exit) if any assertion fails. No Pester.
 
-  Extending: add a Test-Case at the bottom. New-ScratchRepo builds the world, Invoke-Packaging runs the script in it, the Assert-\* helpers check what it left behind.
+  Extending: add a Test-Case at the bottom. New-ScratchRepo builds the world, Invoke-Packaging runs the script in it (its second argument is the script's own arguments, for example -ReleaseVersion 1.2.0-pre.2), the Assert-\* helpers check what it left behind.
 
 - **`New-ScratchRepo`**: A copy of everything package_release.ps1 and deploy.ps1 read from the repo, with the real build's outputs in its build\ folder. CMakeCache.txt still names the real dependency sources, which the licence notices come from. Of installer\ only the .iss files are copied: they are all the Inno Setup compiler reads (fs25_vr.iss and the game_detection.iss it includes), and nothing else in the folder belongs in a scratch world.
 - **`Remove-CompanionIcon`**: Makes tar fail without changing tar or the script: icon_vr.png is named on tar's command line, and tar exits non-zero when a listed file is missing. The cases that use it rely on that behaviour of tar.exe.

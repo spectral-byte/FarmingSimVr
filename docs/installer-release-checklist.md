@@ -109,14 +109,14 @@ FS25 VR up to 1.1.9 was `dxgi.dll` (ADR-0038). `scripts\test_installer.ps1` fake
 
 Record the Installer version and the date you ran it in the release notes draft, together with any item you could not run (for example "no Epic machine available").
 
-Pushing a version tag (`v1.2.0`, or `v1.2.0-pre.1` for a pre-release) runs `.github/workflows/release.yml`, which builds and tests as CI does and creates a **draft** GitHub release with the three files below already named for release. It fails before building when the tag and the Companion Mod's version disagree (`scripts\check_release_tag.ps1`). Read the draft, write the notes and publish it yourself; the workflow never publishes.
+Pushing a version tag (`v1.2.0`, or `v1.2.0-pre.1` for a pre-release) runs `.github/workflows/release.yml`, which builds and tests as CI does and creates a **draft** GitHub release with the three files below already named for release (the tag without its `v`, suffix included: `FS25_VR_v1.2.0-pre.2.zip` for `v1.2.0-pre.2`, so betas never overwrite each other). It fails before building when the tag and the Companion Mod's version disagree (`scripts\check_release_tag.ps1`). Read the draft, write the notes and publish it yourself; the workflow never publishes.
 
-To attach the files by hand instead, take the three files that `scripts\package_release.ps1` leaves in `build\release` (`gh release create` takes them as arguments, `gh release upload <tag>` adds them to a release that exists). Published names drop the last `.0` of the four-part version:
+To attach the files by hand instead, take the three files that `scripts\package_release.ps1` leaves in `build\release` (`gh release create` takes them as arguments, `gh release upload <tag>` adds them to a release that exists). Run `scripts\package_release.ps1 -ReleaseVersion 1.2.0` (or `-ReleaseVersion 1.2.0-pre.2` for a pre-release; the tag without its `v`) and the files come out under their published names, with `README.txt` in the zip naming the same Setup exe. Without `-ReleaseVersion` they carry the four-part version and must be renamed by dropping the last `.0`:
 
 | In `build\release` | Attach as |
 |---|---|
-| `FS25_VR_v1.2.0.0.zip`, the zip bundle | `FS25_VR_v1.2.0.zip` |
-| `FS25_VR_v1.2.0.0_Setup.exe`, the Installer | `FS25_VR_v1.2.0_Setup.exe` |
-| `FS25_VR_v1.2.0.0_Symbols.zip`, the Injector's PDB | `FS25_VR_v1.2.0_Symbols.zip` |
+| `FS25_VR_v1.2.0.0.zip`, the zip bundle | `FS25_VR_v1.2.0.zip` (`FS25_VR_v1.2.0-pre.2.zip` for a pre-release) |
+| `FS25_VR_v1.2.0.0_Setup.exe`, the Installer | `FS25_VR_v1.2.0_Setup.exe` (`FS25_VR_v1.2.0-pre.2_Setup.exe`) |
+| `FS25_VR_v1.2.0.0_Symbols.zip`, the Injector's PDB | `FS25_VR_v1.2.0_Symbols.zip` (`FS25_VR_v1.2.0-pre.2_Symbols.zip`) |
 
 The symbols zip is easy to leave out because players never need it. It is what opens a crash dump from this release with full symbols, and it cannot be fetched later: the next local build overwrites the PDB. `scripts\package_release.ps1` stops when `build\version.pdb` is missing or does not belong to `build\version.dll` (the GUID and age the linker stamped in both), so a release without matching symbols cannot be packaged by accident.
