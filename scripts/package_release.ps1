@@ -255,6 +255,10 @@ PERFORMANCE & SETTINGS
   * vrChainsawReach [<metres> | default | game]
                                          (how far past the tip of its bar the chainsaw finds a tree: 0 to 3 metres, or
                                           the game's own reach; the game's own by default)
+  * vrHandToolOffset [<tool> <nudge dx dy dz | turn rx ry rz | reset> | reset]
+                                         (move or turn where a tool sits in your Tool Hand: <tool> is lance, flashlight,
+                                          chainsaw, spraycan, horsebrush or fishingrod; nudge is in metres, turn in degrees.
+                                          Each change is saved per tool; "<tool> reset" puts one tool back, "reset" all of them)
   * vrObjectGrab <on|off>                (pick up objects with a Motion Controller's grip while on foot; on by default)
   * vrPointerCone [degrees]              (how wide the cone around the Pointer Ray is inside which the nearest Click Point
                                           or Manual Attach Coupling Point is selected, 0.5 to 45; 5 by default)
