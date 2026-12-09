@@ -73,10 +73,25 @@ cbuffer Constants : register(b0)
     float4 gS0; // rows of p_same = S * p + c: the same eye's previous camera
     float4 gS1;
     float4 gS2;
-    float4 gD;  // tanHalfFovY (same eye's previous camera; the previous frame's camera in the self-check), object motion factor, infinite far plane (1), self-check measures recovery (1)
-    float4 gE;  // static gate: absolute px, relative fraction, enabled (1), object motion depth gate
-    uint4  gF;
+    float4 gD;
+    float4 gE;
+    uint4  gBases;
 };
+
+static const uint kRecoveryHit = 1;
+static const uint kRecoveryDepthRejected = 2;
+static const uint kRecoveryOutOfSubrect = 3;
+static const uint kRecoveryOther = 4;
+
+bool IsStaticConsistent(float2 enginePixels, float2 predictedPixels)
+{
+    return length(enginePixels - predictedPixels) <= max(gE.x, gE.y * length(predictedPixels));
+}
+
+bool IsDepthConsistent(float captured, float predicted)
+{
+    return captured > 0.0 && abs(predicted - captured) <= gE.w * predicted;
+}
 
 // View-space depth of a reverse-Z depth value (mirrors ReverseZToViewDepth). With an infinite far plane it
 // is near / depth, and 100000 (kInfiniteSkyViewDepth) for the sky.
@@ -112,15 +127,15 @@ void main(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= gA.x || id.y >= gA.y)
         return;
-    gOut[id.xy + gF.xy] = gMv.Load(int3(id.xy + gF.xy, 0));
+    gOut[id.xy + gBases.xy] = gMv.Load(int3(id.xy + gBases.xy, 0));
 }
 
 void CorrectPixel(uint3 id, uint mode)
 {
     if (id.x >= gA.x || id.y >= gA.y)
         return;
-    float2 mv = gMv.Load(int3(id.xy + gF.xy, 0));
-    float rawDepth = gDepth.Load(int3(id.xy + gF.zw, 0));
+    float2 mv = gMv.Load(int3(id.xy + gBases.xy, 0));
+    float rawDepth = gDepth.Load(int3(id.xy + gBases.zw, 0));
     float depth = max(rawDepth, 0.0);
     float z = ViewDepth(depth);
     float cx = (float)id.x + 0.5;
@@ -140,8 +155,7 @@ void CorrectPixel(uint3 id, uint mode)
     {
         // Static-consistency gate (mirrors IsStaticConsistent): a pixel whose vector disagrees with the static
         // prediction toward the previous frame's camera moves on its own (or with the camera): keep its vector.
-        float2 e = mv * gB.xy;
-        staticOk = length(e - d) <= max(gE.x, gE.y * length(d));
+        staticOk = IsStaticConsistent(mv * gB.xy, d);
     }
     if (ok && gE.z != 0.0)
         ok = staticOk;
@@ -155,8 +169,6 @@ void CorrectPixel(uint3 id, uint mode)
     }
     if (mode == 1)
     {
-        // Capture (mirrors CaptureObjectMotion): the residual object motion in pixels, zero for static-consistent
-        // pixels and the sky, and the view depth, zero for the sky.
         float2 residual = float2(0.0, 0.0);
         if (rawDepth > 0.0 && prevOk && !staticOk)
             residual = mv * gB.xy - d;
@@ -165,18 +177,16 @@ void CorrectPixel(uint3 id, uint mode)
     }
     if (mode == 2 && ok && staticOk && rawDepth > 0.0)
     {
-        // Recovery (mirrors RecoverObjectMotion): the pixel in the other eye's image, its predicted depth against
-        // the depth captured there, and that eye's residual in this eye's vector units.
         if (prevPixel.x >= 0.0 && prevPixel.x < w && prevPixel.y >= 0.0 && prevPixel.y < h)
         {
             int3 texel = int3((int)prevPixel.x, (int)prevPixel.y, 0);
             float captured = gCacheDepth.Load(texel);
             float predicted = -q.z;
-            if (captured > 0.0 && abs(predicted - captured) <= gE.w * predicted)
+            if (IsDepthConsistent(captured, predicted))
                 result += gResidual.Load(texel) * (gC.w / gB.z) / gB.xy;
         }
     }
-    gOut[id.xy + gF.xy] = result;
+    gOut[id.xy + gBases.xy] = result;
 }
 
 [numthreads(8, 8, 1)]
@@ -200,19 +210,18 @@ void correctRecover(uint3 id : SV_DispatchThreadID)
 uint MeasureRecovery(float3 p, float3 sameEyeQ, float cx, float cy, int3 mvAt)
 {
     float2 prevPixel = float2(0.0, 0.0);
+    float2 samePixel = float2(0.0, 0.0);
     bool scaleOk = abs(gB.x) > 1e-6 && abs(gB.y) > 1e-6;
     float3 q = Transform(gS0, gS1, gS2, p);
-    if (!(scaleOk && -sameEyeQ.z > 1e-6 && ProjectPixel(q, gD.x, prevPixel)))
-        return 4;
+    if (!(scaleOk && ProjectPixel(sameEyeQ, gC.w, samePixel) && ProjectPixel(q, gD.x, prevPixel)))
+        return kRecoveryOther;
     float2 d = prevPixel - float2(cx, cy);
-    float2 e = gMv.Load(mvAt) * gB.xy;
-    if (!(length(e - d) <= max(gE.x, gE.y * length(d))))
-        return 4;
+    if (!IsStaticConsistent(gMv.Load(mvAt) * gB.xy, d))
+        return kRecoveryOther;
     if (!(prevPixel.x >= 0.0 && prevPixel.x < (float)gA.x && prevPixel.y >= 0.0 && prevPixel.y < (float)gA.y))
-        return 3;
+        return kRecoveryOutOfSubrect;
     float captured = gCacheDepth.Load(int3((int)prevPixel.x, (int)prevPixel.y, 0));
-    float predicted = -q.z;
-    return (captured > 0.0 && abs(predicted - captured) <= gE.w * predicted) ? 1 : 2;
+    return IsDepthConsistent(captured, -q.z) ? kRecoveryHit : kRecoveryDepthRejected;
 }
 
 [numthreads(8, 8, 1)]
@@ -233,12 +242,12 @@ void selfcheck(uint3 id : SV_DispatchThreadID)
     uint4 extra1 = uint4(0, 0, 0, 0);
     uint4 extra2 = uint4(0, 0, 0, 0);
     uint recovery = 0;
-    float depth = gDepth.Load(int3(px + gF.z, py + gF.w, 0));
+    float depth = gDepth.Load(int3(px + gBases.z, py + gBases.w, 0));
     if (!(depth > 0.0))
     {
         result.z = 1; // sky
         if (gD.w != 0.0)
-            recovery = 4;
+            recovery = kRecoveryOther;
     }
     else
     {
@@ -249,7 +258,7 @@ void selfcheck(uint3 id : SV_DispatchThreadID)
         float3 q = float3(dot(gR0.xyz, p) + gR0.w, dot(gR1.xyz, p) + gR1.w, dot(gR2.xyz, p) + gR2.w);
         float zq = -q.z;
         if (gD.w != 0.0)
-            recovery = MeasureRecovery(p, q, cx, cy, int3(px + gF.x, py + gF.y, 0));
+            recovery = MeasureRecovery(p, q, cx, cy, int3(px + gBases.x, py + gBases.y, 0));
         float ppx = 0.0;
         float ppy = 0.0;
         bool onScreen = zq > 1e-6;
@@ -265,7 +274,7 @@ void selfcheck(uint3 id : SV_DispatchThreadID)
         }
         else
         {
-            int3 mvAt = int3(px + gF.x, py + gF.y, 0);
+            int3 mvAt = int3(px + gBases.x, py + gBases.y, 0);
             float2 raw = gA.z != 0 ? gMvCorrected.Load(mvAt) : gMv.Load(mvAt);
             float2 mv = raw * gB.xy;
             float2 d = float2(ppx - cx, ppy - cy);
@@ -358,26 +367,26 @@ bool MvPassCompileShader(std::string& bytecode, std::string& error, const char* 
 namespace {
 
 constexpr UINT kSlotCount = 64;       // descriptor sets in flight: two eyes per frame, a few frames deep
-constexpr UINT kDescriptorsPerSlot = 9; // SRVs: depth, motion vector, corrected, residual, depth snapshot; UAVs: output, self-check results, residual, depth snapshot
+constexpr UINT kDescriptorsPerSlot = 9;
 constexpr DXGI_FORMAT kResidualFormat = DXGI_FORMAT_R16G16_FLOAT;
 constexpr DXGI_FORMAT kSnapshotFormat = DXGI_FORMAT_R32_FLOAT;
-constexpr UINT kSelfCheckGrid = 32;    // samples per side of the self-check grid
+constexpr UINT kSelfCheckGrid = 32;
 constexpr UINT kSelfCheckSamples = kSelfCheckGrid * kSelfCheckGrid;
 constexpr UINT kReadbackSlots = 8;      // self-checks in flight before a readback buffer is reused
 constexpr uint64_t kReadbackDelayCalls = 6;   // Records after which a self-check is read back (a few frames)
 constexpr uint64_t kReadbackGiveUpCalls = 64; // a readback that never shows the expected stamp is dropped
 constexpr UINT kTimingSlots = 32;               // `vrPerfTrace` timestamp pairs in flight
 constexpr uint64_t kTimingReadDelayCalls = 16;  // Records after which a timestamp pair is read (several frames)
-// Root constants, laid out as the shader's cbuffer (48 dwords).
+
 struct PassConstants {
-    uint32_t a[4];    // render width, render height, self-check reads the corrected output, sequence
+    uint32_t a[4];
     float b[4];       // mvScaleX, mvScaleY, tanHalfFovY (current), aspect
     float c[4];       // near, far, grid, tanHalfFovY (previous)
     float r[3][4];    // p_prev = R * p + c per row
     float s[3][4];    // p_same = S * p + c per row
     float d[4];       // tanHalfFovY (same eye's previous camera), object motion factor, infinite far plane
-    float e[4];       // static gate: absolute px, relative fraction, enabled, object motion depth gate
-    uint32_t f[4];
+    float e[4];
+    uint32_t bases[4];
 };
 static_assert(sizeof(PassConstants) == 48 * sizeof(uint32_t), "root constants are 48 dwords");
 static_assert(sizeof(PassConstants) / sizeof(uint32_t) + 1 <= 64, "root signature allows 64 dwords");
@@ -385,10 +394,10 @@ static_assert(sizeof(PassConstants) / sizeof(uint32_t) + 1 <= 64, "root signatur
 void FillRegionConstants(PassConstants& c, const mvreproj::RenderRegion& region) {
     c.a[0] = region.width;
     c.a[1] = region.height;
-    c.f[0] = region.mvBaseX;
-    c.f[1] = region.mvBaseY;
-    c.f[2] = region.depthBaseX;
-    c.f[3] = region.depthBaseY;
+    c.bases[0] = region.mvBaseX;
+    c.bases[1] = region.mvBaseY;
+    c.bases[2] = region.depthBaseX;
+    c.bases[3] = region.depthBaseY;
 }
 
 void FillTransform(float (&rows)[3][4], const mvreproj::RelativeTransform& t) {
@@ -484,6 +493,8 @@ public:
         ReleaseRetired();
 
         MvPassResult ok;
+        ok.regionResolved = true;
+        ok.region = region;
         ID3D12PipelineState* correctPso = m_correctPso.Get();
         bool capturing = false;
         if (in.correction && in.correction->objectMotion.mode != ObjectMotionMode::Off) {
@@ -1197,11 +1208,7 @@ std::string FormatMvProjectionLine(const char* logPrefix, const char* unit, uint
        << " projOffset=(" << d.projOffsetX << ", " << d.projOffsetY << ") aspect=" << d.aspect
        << " depthModel=" << (d.infinite ? "infinite" : "finite") << " depthSource=" << d.depthSource;
     if (d.hasRegion) {
-        if (d.region.width && d.region.height) {
-            ss << " subrect=" << d.region.width << "x" << d.region.height;
-        } else {
-            ss << " subrect=full-texture";
-        }
+        ss << " subrect=" << d.region.width << "x" << d.region.height;
         ss << " mvBase=(" << d.region.mvBaseX << ", " << d.region.mvBaseY << ") depthBase=(" << d.region.depthBaseX
            << ", " << d.region.depthBaseY << ")";
     }

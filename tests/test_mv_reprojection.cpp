@@ -394,6 +394,14 @@ RelativeTransform Aside(double x) {
     return MakeRelativeTransform(ComputeRelativeCamera(current, other));
 }
 
+RelativeTransform AlongZ(double z) {
+    CameraRecord current;
+    current.orientation[3] = 1.0;
+    CameraRecord other = current;
+    other.position[2] = z;
+    return MakeRelativeTransform(ComputeRelativeCamera(current, other));
+}
+
 CameraRecord Cam(uint32_t eye, double x) {
     CameraRecord r;
     r.eye = eye;
@@ -1418,6 +1426,20 @@ TEST(MvRenderSubrectTest, AZeroSizeFallsBackToTheFullTextureAndAnAbsentBaseToZer
     const RenderRegion halfZero = ResolveRenderRegion(MakeRegion(100, 0, 0, 0, 0, 0), 200, 100, 200, 100);
     EXPECT_EQ(halfZero.width, 200u);
     EXPECT_EQ(halfZero.height, 100u);
+}
+
+TEST(MvRenderSubrectTest, AZeroSizeTakesTheFullTextureWithZeroBasesWhateverBasesWereGiven) {
+    const RenderRegion noSize = ResolveRenderRegion(MakeRegion(0, 0, 16, 8, 32, 24), 200, 100, 200, 100);
+    EXPECT_EQ(noSize, MakeRegion(200, 100, 0, 0, 0, 0));
+    const RenderRegion noHeight = ResolveRenderRegion(MakeRegion(100, 0, 16, 8, 32, 24), 200, 100, 200, 100);
+    EXPECT_EQ(noHeight, MakeRegion(200, 100, 0, 0, 0, 0));
+    const RenderRegion noWidth = ResolveRenderRegion(MakeRegion(0, 50, 16, 8, 32, 24), 200, 100, 200, 100);
+    EXPECT_EQ(noWidth, MakeRegion(200, 100, 0, 0, 0, 0));
+}
+
+TEST(MvRenderSubrectTest, ASizeGivenTakesEachBaseAsGivenAndAZeroBaseIsJustZero) {
+    const RenderRegion r = ResolveRenderRegion(MakeRegion(100, 50, 0, 8, 32, 0), 200, 100, 200, 100);
+    EXPECT_EQ(r, MakeRegion(100, 50, 0, 8, 32, 0));
 }
 
 TEST(MvRenderSubrectTest, ASubrectThatFitsIsKeptAsIs) {
@@ -2522,10 +2544,11 @@ struct ObjectMotionGpuScene {
         mv1[m + 1] = 0.0f;
     }
 
-    MvCorrectionRequest Request(const RelativeTransform& toPrevious, ObjectMotionMode mode, uint64_t frame) const {
+    MvCorrectionRequest Request(const RelativeTransform& toPrevious, ObjectMotionMode mode, uint64_t frame,
+                                const RelativeTransform& toSameEye = Aside(0.0)) const {
         MvCorrectionRequest req = MakeCorrectionRequest(region);
         req.toPreviousFrame = toPrevious;
-        req.toSameEye = Aside(0.0);
+        req.toSameEye = toSameEye;
         req.gateNonStatic = true;
         req.objectMotion.mode = mode;
         req.objectMotion.frame = frame;
@@ -2640,6 +2663,56 @@ TEST(D3D12MotionVectorPassTest, TheCaptureAndRecoveryShadersMatchTheCpuMirrorOnA
     EXPECT_NEAR(scene.At(got, 30, 35, 0), 0.0f, 3e-3f);
     EXPECT_NEAR(scene.At(got, 65, 20, 0), 0.0f, 3e-3f);
     EXPECT_NEAR(scene.At(got, 50, 20, 0), 0.0f, 3e-3f);
+}
+
+TEST(D3D12MotionVectorPassTest, TheResultNamesTheRegionTheDispatchUsed) {
+    ObjectMotionGpuScene scene;
+    ObjectMotionGpuRig rig;
+    ASSERT_TRUE(rig.Init(scene));
+
+    const struct {
+        RenderRegion requested;
+        RenderRegion used;
+    } cases[] = {
+        {MakeRegion(100, 50, 10, 20, 50, 5), MakeRegion(100, 50, 10, 20, 50, 5)},
+        {MakeRegion(0, 0, 0, 0, 0, 0), MakeRegion(200, 100, 0, 0, 0, 0)},
+        {MakeRegion(0, 0, 16, 8, 32, 24), MakeRegion(200, 100, 0, 0, 0, 0)},
+        {MakeRegion(5000, 3000, 0, 0, 0, 0), MakeRegion(200, 100, 0, 0, 0, 0)},
+        {MakeRegion(0, 3000, 0, 0, 0, 0), MakeRegion(200, 100, 0, 0, 0, 0)},
+    };
+    for (const auto& c : cases) {
+        MvCorrectionRequest request = scene.Request(Aside(kStereoShift), ObjectMotionMode::Off, 0);
+        request.region = c.requested;
+        MvPassResult res = rig.RecordEye(1, request);
+        ASSERT_TRUE(res.ok) << res.failureReason;
+        EXPECT_TRUE(res.regionResolved);
+        EXPECT_EQ(res.region, c.used) << c.requested.width << "x" << c.requested.height;
+    }
+
+    MvSelfCheckRequest check = MakeSelfCheckRequest(1);
+    check.region = MakeRegion(5000, 3000, 0, 0, 0, 0);
+    MvPassInputs inputs;
+    inputs.cmdList = rig.spy.get();
+    inputs.depth = rig.depth0.Get();
+    inputs.motionVectors = rig.mv0.Get();
+    inputs.selfCheck = &check;
+    MvPassResult checked = rig.pass->Record(inputs);
+    ASSERT_TRUE(checked.ok) << checked.failureReason;
+    EXPECT_TRUE(checked.regionResolved);
+    EXPECT_EQ(checked.region, MakeRegion(200, 100, 0, 0, 0, 0));
+}
+
+TEST(D3D12MotionVectorPassTest, ARecordThatResolvedNoRegionSaysSo) {
+    ObjectMotionGpuScene scene;
+    ObjectMotionGpuRig rig;
+    ASSERT_TRUE(rig.Init(scene));
+    MvPassInputs inputs;
+    inputs.cmdList = rig.spy.get();
+    inputs.depth = rig.depth0.Get();
+    inputs.motionVectors = rig.mv0.Get();
+    MvPassResult res = rig.pass->Record(inputs);
+    ASSERT_TRUE(res.ok) << res.failureReason;
+    EXPECT_FALSE(res.regionResolved);
 }
 
 TEST(D3D12MotionVectorPassTest, RecoveryOffLeavesTheCameraCorrectionAlone) {
@@ -2767,7 +2840,8 @@ std::vector<MvSelfCheckReport> PollReports(ObjectMotionGpuRig& rig) {
     return reports;
 }
 
-RecoveryStats ExpectedRecoveryOnTheGrid(const ObjectMotionGpuScene& scene) {
+RecoveryStats ExpectedRecoveryOnTheGrid(const ObjectMotionGpuScene& scene,
+                                        const RelativeTransform& toSameEye = Aside(0.0)) {
     Projection proj = TestProjection();
     const std::vector<ObjectMotionTexel> cache = scene.Cache();
     RecoveryStats stats;
@@ -2775,7 +2849,7 @@ RecoveryStats ExpectedRecoveryOnTheGrid(const ObjectMotionGpuScene& scene) {
         for (uint32_t gx = 0; gx < 32; ++gx) {
             const RecoveryClass c = EvaluateRegionRecovery(
                 scene.region, gx, gy, 32, scene.depth1.data(), scene.texW, scene.mv1.data(), scene.texW, 1.0f, 1.0f,
-                proj, proj, proj, Aside(kStereoShift), Aside(0.0), cache.data(), true);
+                proj, proj, proj, Aside(kStereoShift), toSameEye, cache.data(), true);
             ++stats.samples;
             if (c == RecoveryClass::Hit) ++stats.hit;
             else if (c == RecoveryClass::DepthRejected) ++stats.depthRejected;
@@ -2814,6 +2888,35 @@ TEST(D3D12MotionVectorPassTest, TheSelfCheckShaderClassifiesRecoveryLikeTheCpuMi
     EXPECT_GT(got.depthRejected, 0u);
     EXPECT_GT(got.outOfSubrect, 0u);
     EXPECT_GT(got.other, 0u);
+}
+
+TEST(D3D12MotionVectorPassTest, TheSelfCheckShaderCountsNoHitWhereTheSameEyeCameraCannotProjectThePoint) {
+    for (const double sameEyeZ : {-3.0, -7.0}) {
+        ObjectMotionGpuScene scene;
+        ObjectMotionGpuRig rig;
+        ASSERT_TRUE(rig.Init(scene));
+        ASSERT_TRUE(rig.RecordEye(0, scene.Request(Aside(-kStereoShift), ObjectMotionMode::Capture, 7)).ok);
+
+        const RelativeTransform sameEye = AlongZ(sameEyeZ);
+        const MvCorrectionRequest recover =
+            scene.Request(Aside(kStereoShift), ObjectMotionMode::Recover, 7, sameEye);
+        MvSelfCheckRequest check = SubPassOneCheck(scene);
+        check.toPrevious = sameEye;
+        MvPassResult result;
+        ASSERT_TRUE(RecordWithCheck(rig, 1, &recover, check, result)) << result.failureReason;
+        ASSERT_EQ(result.objectMotion, ObjectMotionOutcome::Recovered);
+        const std::vector<MvSelfCheckReport> reports = PollReports(rig);
+        ASSERT_EQ(reports.size(), 1u);
+
+        const RecoveryStats want = ExpectedRecoveryOnTheGrid(scene, sameEye);
+        EXPECT_GT(want.other, ExpectedRecoveryOnTheGrid(scene).other) << sameEyeZ;
+        const RecoveryStats& got = reports[0].stats.recovery;
+        EXPECT_TRUE(got.measured);
+        EXPECT_EQ(got.hit, want.hit) << sameEyeZ;
+        EXPECT_EQ(got.depthRejected, want.depthRejected) << sameEyeZ;
+        EXPECT_EQ(got.outOfSubrect, want.outOfSubrect) << sameEyeZ;
+        EXPECT_EQ(got.other, want.other) << sameEyeZ;
+    }
 }
 
 TEST(D3D12MotionVectorPassTest, TheSelfCheckKeepsItsSameEyeSampleAccountingWhileItMeasuresRecovery) {

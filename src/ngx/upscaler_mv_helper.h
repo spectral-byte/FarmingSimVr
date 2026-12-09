@@ -75,7 +75,11 @@ struct MvPassRunResult {
     bool handled = false;
     bool swapped = false;
     ID3D12Resource* output = nullptr;
+    bool regionResolved = false;
+    mvreproj::RenderRegion region;
 };
+
+void ApplyResolvedRegion(MvProjectionDiag& diag, const MvPassRunResult& result);
 
 class UpscalerMvPassRunner {
 public:

@@ -30,7 +30,7 @@
 3 src/luau/luau_interceptor.cpp
 4 src/luau/vr_bridge.cpp
 2 src/luau/vr_bridge.h
-17 src/ngx/mv_pass.cpp
+12 src/ngx/mv_pass.cpp
 13 src/ngx/mv_pass.h
 1 src/ngx/mv_reprojection.cpp
 43 src/ngx/mv_reprojection.h

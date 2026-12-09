@@ -106,7 +106,6 @@ mvreproj::RenderRegion ReadRenderRegion(const NVSDK_NGX_Parameter* params) {
     if (!params) return region;
     region.width = ReadUintParameter(params, NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width);
     region.height = ReadUintParameter(params, NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height);
-    if (region.width == 0 || region.height == 0) region.width = region.height = 0;
     region.mvBaseX = ReadUintParameter(params, NVSDK_NGX_Parameter_DLSS_Input_MV_Subrect_Base_X);
     region.mvBaseY = ReadUintParameter(params, NVSDK_NGX_Parameter_DLSS_Input_MV_Subrect_Base_Y);
     region.depthBaseX = ReadUintParameter(params, NVSDK_NGX_Parameter_DLSS_Input_Depth_Subrect_Base_X);
@@ -1327,6 +1326,9 @@ NVSDK_NGX_Result NgxInterceptor::Intercept_EvaluateFeature(
 
             MvSelfCheckRequest checkRequest;
             const MvSelfCheckRequest* check = nullptr;
+            MvProjectionDiag projectionDiag;
+            uint64_t projectionIndex = 0;
+            bool logProjection = false;
             if (interceptor.m_diag.IsArmed()) {
                 const uint64_t evalIndex = interceptor.m_evalCount.load();
                 std::string skipReason;
@@ -1341,7 +1343,7 @@ NVSDK_NGX_Result NgxInterceptor::Intercept_EvaluateFeature(
                         unsigned int renderW = 0, renderH = 0;
                         mutableParams->Get(NVSDK_NGX_Parameter_Width, &renderW);
                         mutableParams->Get(NVSDK_NGX_Parameter_Height, &renderH);
-                        MvProjectionDiag diag;
+                        MvProjectionDiag& diag = projectionDiag;
                         diag.source = nearOverride > 0.0f ? "override" : (autoNear > 0.0f ? "auto" : "camera-record");
                         diag.used = {forcedNear > 0.0f ? forcedNear : resolvedCameras->current->nearClip,
                                      resolvedCameras->current->farClip, resolvedCameras->current->fovY};
@@ -1350,14 +1352,12 @@ NVSDK_NGX_Result NgxInterceptor::Intercept_EvaluateFeature(
                         diag.recordNear = resolvedCameras->current->nearClip;
                         diag.projOffsetX = resolvedCameras->current->projOffsetX;
                         diag.projOffsetY = resolvedCameras->current->projOffsetY;
-                        diag.aspect = region.width ? mvreproj::RegionAspect(region)
-                                      : (renderH ? static_cast<float>(renderW) / static_cast<float>(renderH) : 1.0f);
-                        diag.hasRegion = true;
-                        diag.region = region;
+                        diag.aspect = renderH ? static_cast<float>(renderW) / static_cast<float>(renderH) : 1.0f;
                         diag.infinite = infiniteDepth;
                         diag.staticGate = true;
                         diag.depthSource = "vrDlssDepthModel";
-                        LogInfo(FormatMvProjectionLine("NgxInterceptor", "Eval", activeEye, evalIndex, diag));
+                        projectionIndex = evalIndex;
+                        logProjection = true;
                     }
                 } else {
                     if (!bridge) skipReason = "no VR bridge";
@@ -1393,6 +1393,10 @@ NVSDK_NGX_Result NgxInterceptor::Intercept_EvaluateFeature(
             passInputs.correction = correction;
             std::vector<MvSelfCheckReport> reports;
             MvPassRunResult passResult = interceptor.m_mvRunner.Run(passInputs, reports);
+            if (logProjection) {
+                ApplyResolvedRegion(projectionDiag, passResult);
+                LogInfo(FormatMvProjectionLine("NgxInterceptor", "Eval", activeEye, projectionIndex, projectionDiag));
+            }
             for (const MvSelfCheckReport& report : reports) {
                 if (report.nearEstimate) {
                     if (interceptor.m_depthModelInfinite.load()) {

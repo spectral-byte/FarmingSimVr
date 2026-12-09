@@ -630,6 +630,8 @@ public:
     MvPassInputs lastInputs;
     ID3D12Resource* output = reinterpret_cast<ID3D12Resource*>(0xBEEF);
     bool fail = false;
+    uint32_t textureWidth = 1920;
+    uint32_t textureHeight = 1080;
     int invalidateCount = 0;
     std::string objectMotionFailure;
     bool reportEveryCheck = false;
@@ -653,6 +655,13 @@ public:
         if (fail) { r.failureReason = "unsupported motion vector format"; return r; }
         r.ok = true;
         r.output = output;
+        const mvreproj::RenderRegion* requested =
+            inputs.correction ? &inputs.correction->region : (inputs.selfCheck ? &inputs.selfCheck->region : nullptr);
+        if (requested) {
+            r.regionResolved = true;
+            r.region = mvreproj::ResolveRenderRegion(*requested, textureWidth, textureHeight, textureWidth,
+                                                     textureHeight);
+        }
         if (inputs.correction && inputs.correction->objectMotion.mode != ObjectMotionMode::Off) {
             r.objectMotionFailure = objectMotionFailure;
         }
@@ -1264,7 +1273,7 @@ TEST_F(FfxMvProjectionDiagTest, TheProjectionLineReportsTheRenderSizeAndTakesIts
     EXPECT_NE(log.find("subrect=960x540 mvBase=(0, 0) depthBase=(0, 0)"), std::string::npos) << log;
 }
 
-TEST_F(FfxMvProjectionDiagTest, TheProjectionLineSaysFullTextureForAZeroRenderSize) {
+TEST_F(FfxMvProjectionDiagTest, TheProjectionLineReportsTheWholeTextureAndItsAspectForAZeroRenderSize) {
     SetUpSdpWithRecords();
     m_ffx.SetMvFixEnabled(true);
     m_ffx.ArmDiagnostics(8);
@@ -1272,7 +1281,38 @@ TEST_F(FfxMvProjectionDiagTest, TheProjectionLineSaysFullTextureForAZeroRenderSi
     desc.renderSize = {0, 0};
     Dispatch(m_context, desc);
     const std::string log = Log();
-    EXPECT_NE(log.find("subrect=full-texture mvBase=(0, 0) depthBase=(0, 0)"), std::string::npos) << log;
+    EXPECT_NE(log.find("aspect=1.778"), std::string::npos) << log;
+    EXPECT_NE(log.find("subrect=1920x1080 mvBase=(0, 0) depthBase=(0, 0)"), std::string::npos) << log;
+}
+
+TEST_F(FfxMvProjectionDiagTest, TheProjectionLineReportsTheWholeTextureAndItsAspectForAnOversizedRenderSize) {
+    SetUpSdpWithRecords();
+    m_ffx.SetMvFixEnabled(true);
+    m_ffx.ArmDiagnostics(8);
+    auto desc = MakeDesc();
+    desc.renderSize = {5000, 3000};
+    Dispatch(m_context, desc);
+    const std::string log = Log();
+    EXPECT_EQ(log.find("subrect=5000x3000"), std::string::npos) << log;
+    EXPECT_NE(log.find("aspect=1.778"), std::string::npos) << log;
+    EXPECT_NE(log.find("subrect=1920x1080 mvBase=(0, 0) depthBase=(0, 0)"), std::string::npos) << log;
+}
+
+TEST_F(FfxMvProjectionDiagTest, TheProjectionLineLeavesTheSubrectOutWhenThePassResolvedNoRegion) {
+    SetUpSdpWithRecords();
+    m_ffx.SetMvFixEnabled(true);
+    m_ffx.ArmDiagnostics(8);
+    Dispatch(m_context, MakeDesc());
+    ASSERT_NE(m_pass, nullptr);
+    m_pass->fail = true;
+    m_ffx.ArmDiagnostics(8);
+    auto desc = MakeDesc();
+    desc.renderSize = {960, 540};
+    Dispatch(m_context, desc);
+    const std::string log = Log();
+    const size_t second = log.rfind("[Diag] MvProjection");
+    ASSERT_NE(second, std::string::npos) << log;
+    EXPECT_EQ(log.find("subrect=", second), std::string::npos) << log;
 }
 
 TEST_F(FfxMvCorrectionTest, DispatchWithoutCommandListOrInputsPassesThroughWithoutDisabling) {

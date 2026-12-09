@@ -131,7 +131,6 @@ bool FidelityFxInterceptor::ApplyMvCorrection(ffxDispatchDescUpscale& desc, uint
     mvreproj::RenderRegion region;
     region.width = desc.renderSize.width;
     region.height = desc.renderSize.height;
-    if (region.width == 0 || region.height == 0) region.width = region.height = 0;
     MvCorrectionRequest correctionRequest;
     const MvCorrectionRequest* correction = nullptr;
     if (BuildMvCorrectionRequest(plan, conventions.mvScaleX, conventions.mvScaleY,
@@ -147,6 +146,8 @@ bool FidelityFxInterceptor::ApplyMvCorrection(ffxDispatchDescUpscale& desc, uint
 
     MvSelfCheckRequest checkRequest;
     const MvSelfCheckRequest* check = nullptr;
+    MvProjectionDiag projectionDiag;
+    bool logProjection = false;
     if (m_diag.IsArmed()) {
         std::string skipReason;
         if (BuildMvSelfCheckRequest(resolved, eye, dispatchIndex, conventions.mvScaleX, conventions.mvScaleY,
@@ -169,7 +170,7 @@ bool FidelityFxInterceptor::ApplyMvCorrection(ffxDispatchDescUpscale& desc, uint
                 std::to_string(eye) + ": " + state);
         if (resolved.current && m_diag.ConsumeProjectionLogFlag()) {
             const CameraRecord& rec = *resolved.current;
-            MvProjectionDiag diag;
+            MvProjectionDiag& diag = projectionDiag;
             diag.source = conventions.hasProjection ? "dispatch-desc" : "camera-record";
             diag.used = conventions.hasProjection
                             ? MvProjectionSide{conventions.nearClip, conventions.farClip,
@@ -177,16 +178,14 @@ bool FidelityFxInterceptor::ApplyMvCorrection(ffxDispatchDescUpscale& desc, uint
                             : MvProjectionSide{rec.nearClip, rec.farClip, rec.fovY};
             diag.projOffsetX = rec.projOffsetX;
             diag.projOffsetY = rec.projOffsetY;
-            diag.aspect = region.width ? mvreproj::RegionAspect(region) : 1.0f;
-            diag.hasRegion = true;
-            diag.region = region;
+            diag.aspect = 1.0f;
             diag.infinite = conventions.depthInfinite;
             diag.depthSource = "create-flags";
             diag.hasComparison = true;
             diag.dispatchRaw = {desc.cameraNear, desc.cameraFar, desc.cameraFovAngleVertical};
             diag.viewSpaceToMeters = desc.viewSpaceToMetersFactor;
             diag.record = {rec.nearClip, rec.farClip, rec.fovY};
-            LogInfo(FormatMvProjectionLine("FidelityFxInterceptor", "Dispatch", eye, dispatchIndex, diag));
+            logProjection = true;
         }
     }
 
@@ -198,6 +197,10 @@ bool FidelityFxInterceptor::ApplyMvCorrection(ffxDispatchDescUpscale& desc, uint
     inputs.correction = correction;
     std::vector<MvSelfCheckReport> reports;
     MvPassRunResult passResult = m_mvRunner.Run(inputs, reports);
+    if (logProjection) {
+        ApplyResolvedRegion(projectionDiag, passResult);
+        LogInfo(FormatMvProjectionLine("FidelityFxInterceptor", "Dispatch", eye, dispatchIndex, projectionDiag));
+    }
     for (const MvSelfCheckReport& report : reports) {
         LogSelfCheckReport("FidelityFxInterceptor", "Dispatch", m_diag, report);
     }

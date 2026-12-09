@@ -1460,6 +1460,8 @@ public:
     MvPassInputs lastInputs;
     ID3D12Resource* output = reinterpret_cast<ID3D12Resource*>(0xBEEF);
     bool fail = false;
+    uint32_t textureWidth = 1920;
+    uint32_t textureHeight = 1080;
     std::string failureReason = "unsupported motion vector format";
     std::vector<MvSelfCheckRequest> selfChecks;
     std::vector<MvCorrectionRequest> corrections;
@@ -1484,6 +1486,13 @@ public:
         if (fail) { r.failureReason = failureReason; return r; }
         r.ok = true;
         r.output = output;
+        const mvreproj::RenderRegion* requested =
+            inputs.correction ? &inputs.correction->region : (inputs.selfCheck ? &inputs.selfCheck->region : nullptr);
+        if (requested) {
+            r.regionResolved = true;
+            r.region = mvreproj::ResolveRenderRegion(*requested, textureWidth, textureHeight, textureWidth,
+                                                     textureHeight);
+        }
         if (inputs.correction && inputs.correction->objectMotion.mode != ObjectMotionMode::Off) {
             r.objectMotionFailure = objectMotionFailure;
         }
@@ -1698,6 +1707,21 @@ TEST(MvPassShaderTest, SelfCheckShaderCompilesWithTheSystemCompiler) {
     std::string bytecode, error;
     ASSERT_TRUE(MvPassCompileShader(bytecode, error, "selfcheck")) << error;
     EXPECT_GT(bytecode.size(), 100u);
+}
+
+TEST(MvPassShaderTest, TheRecoveryClassConstantsCarryTheValuesOfTheCpuEnum) {
+    const std::string source = MvPassShaderSource();
+    const std::pair<const char*, mvreproj::RecoveryClass> classes[] = {
+        {"kRecoveryHit", mvreproj::RecoveryClass::Hit},
+        {"kRecoveryDepthRejected", mvreproj::RecoveryClass::DepthRejected},
+        {"kRecoveryOutOfSubrect", mvreproj::RecoveryClass::OutOfSubrect},
+        {"kRecoveryOther", mvreproj::RecoveryClass::Other},
+    };
+    for (const auto& entry : classes) {
+        const std::string declaration = std::string("static const uint ") + entry.first + " = " +
+                                        std::to_string(static_cast<uint32_t>(entry.second)) + ";";
+        EXPECT_NE(source.find(declaration), std::string::npos) << declaration;
+    }
 }
 
 TEST(MvPassFormatTest, AcceptsTheEnginesFormatsAndRejectsOthers) {
@@ -2034,22 +2058,37 @@ TEST_F(MvRenderSubrectEvaluationTest, AnAbsentSubrectFallsBackToTheFullTextureAn
     ExpectRegion(m_pass->selfChecks[0].region, 0, 0, 0, 0, 0, 0);
 }
 
-TEST_F(MvRenderSubrectEvaluationTest, ZeroDimensionsFallBackToTheFullTextureWhileTheBasesStayAsGiven) {
+TEST_F(MvRenderSubrectEvaluationTest, ZeroDimensionsReachThePassAsReadAndItTakesTheFullTextureWithZeroBases) {
     EvaluateWithChecks();
     SetSubrect(0, 0, 16, 8, 32, 24);
     MockEvaluateFeature(m_cmdList, m_handle, &m_params, nullptr);
 
     ASSERT_EQ(m_pass->corrections.size(), 1u);
     ExpectRegion(m_pass->corrections[0].region, 0, 0, 16, 8, 32, 24);
+    EXPECT_NE(Log().find("aspect=1.778"), std::string::npos) << Log();
+    EXPECT_NE(Log().find("subrect=1920x1080 mvBase=(0, 0) depthBase=(0, 0)"), std::string::npos) << Log();
 }
 
-TEST_F(MvRenderSubrectEvaluationTest, OneZeroDimensionMakesBothFallBackBecauseAHalfSubrectIsMeaningless) {
+TEST_F(MvRenderSubrectEvaluationTest, OneZeroDimensionReachesThePassAsReadAndItTakesTheFullTexture) {
     EvaluateWithChecks();
-    SetSubrect(1280, 0, 0, 0, 0, 0);
+    SetSubrect(1280, 0, 16, 8, 32, 24);
     MockEvaluateFeature(m_cmdList, m_handle, &m_params, nullptr);
 
     ASSERT_EQ(m_pass->corrections.size(), 1u);
-    ExpectRegion(m_pass->corrections[0].region, 0, 0, 0, 0, 0, 0);
+    ExpectRegion(m_pass->corrections[0].region, 1280, 0, 16, 8, 32, 24);
+    EXPECT_NE(Log().find("subrect=1920x1080 mvBase=(0, 0) depthBase=(0, 0)"), std::string::npos) << Log();
+}
+
+TEST_F(MvRenderSubrectEvaluationTest, TheProjectionLineReportsTheFullTextureForASubrectLargerThanTheTextures) {
+    EvaluateWithChecks();
+    SetSubrect(5000, 3000, 0, 0, 0, 0);
+    MockEvaluateFeature(m_cmdList, m_handle, &m_params, nullptr);
+
+    ASSERT_EQ(m_pass->corrections.size(), 1u);
+    ExpectRegion(m_pass->corrections[0].region, 5000, 3000, 0, 0, 0, 0);
+    EXPECT_NE(Log().find("subrect=1920x1080 mvBase=(0, 0) depthBase=(0, 0)"), std::string::npos) << Log();
+    EXPECT_EQ(Log().find("subrect=5000x3000"), std::string::npos) << Log();
+    EXPECT_NE(Log().find("aspect=1.778"), std::string::npos) << Log();
 }
 
 TEST_F(MvRenderSubrectEvaluationTest, AMissingBaseIsZeroWhileTheOthersAreKept) {
@@ -2087,10 +2126,10 @@ TEST_F(MvRenderSubrectEvaluationTest, TheProjectionLineReportsTheActiveSubrectSi
     EXPECT_NE(Log().find("subrect=1280x720 mvBase=(16, 8) depthBase=(32, 24)"), std::string::npos) << Log();
 }
 
-TEST_F(MvRenderSubrectEvaluationTest, TheProjectionLineSaysFullTextureWhenNoSubrectIsGiven) {
+TEST_F(MvRenderSubrectEvaluationTest, TheProjectionLineReportsTheWholeTextureWhenNoSubrectIsGiven) {
     EvaluateWithChecks();
     MockEvaluateFeature(m_cmdList, m_handle, &m_params, nullptr);
-    EXPECT_NE(Log().find("subrect=full-texture mvBase=(0, 0) depthBase=(0, 0)"), std::string::npos) << Log();
+    EXPECT_NE(Log().find("subrect=1920x1080 mvBase=(0, 0) depthBase=(0, 0)"), std::string::npos) << Log();
 }
 
 TEST_F(MvRenderSubrectEvaluationTest, TheProjectionLinesAspectFollowsTheSubrectSize) {

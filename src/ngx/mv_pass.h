@@ -108,6 +108,8 @@ struct MvPassResult {
     std::string failureReason;
     ObjectMotionOutcome objectMotion = ObjectMotionOutcome::None;
     std::string objectMotionFailure;
+    bool regionResolved = false;
+    mvreproj::RenderRegion region;
 };
 
 class IMotionVectorPass {
