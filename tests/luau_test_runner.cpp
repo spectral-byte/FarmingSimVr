@@ -19,7 +19,7 @@ struct CompiledBytecodeResult {
     bool allocFailed = false;
 };
 
-CompiledBytecodeResult CompileUncachedOrCacheable(const std::string& code) {
+CompiledBytecodeResult CompileUncachedOrCacheable(std::string_view code) {
     size_t bytecodeSize = 0;
     char* raw = luau_compile(code.data(), code.size(), nullptr, &bytecodeSize);
     if (!raw) {
@@ -90,37 +90,64 @@ enum class FileLoadOutcome {
     CompileAllocFailed,
 };
 
+template <typename LoadSource>
+bool GetOrCompileCachedBytecode(
+    BytecodeCacheMap& cache,
+    const std::string& key,
+    LoadSource&& loadSource,
+    CompiledBytecodeResult* out) {
+    {
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        if (auto it = cache.entries.find(key); it != cache.entries.end()) {
+            out->cached = it->second;
+            return true;
+        }
+    }
+    std::string_view code;
+    if (!loadSource(&code)) {
+        return false;
+    }
+    *out = CompileUncachedOrCacheable(code);
+    if (out->cached) {
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        auto [it, _] = cache.entries.emplace(key, out->cached);
+        out->cached = it->second;
+    }
+    return true;
+}
+
 FileLoadOutcome LoadFileBytecode(
     const std::filesystem::path& path,
     const std::string& cacheKey,
     bool rejectEmpty,
     CompiledBytecodeResult* out) {
-    auto& cache = FileBytecodeCache();
-    {
-        std::lock_guard<std::mutex> lock(cache.mutex);
-        if (auto it = cache.entries.find(cacheKey); it != cache.entries.end()) {
-            out->cached = it->second;
-            return FileLoadOutcome::Loaded;
-        }
+    FileLoadOutcome failure = FileLoadOutcome::Loaded;
+    std::string fileStorage;
+    const bool produced = GetOrCompileCachedBytecode(
+        FileBytecodeCache(),
+        cacheKey,
+        [&](std::string_view* codeOut) {
+            std::ifstream file(path, std::ios::binary);
+            if (!file.is_open()) {
+                failure = FileLoadOutcome::NotReadable;
+                return false;
+            }
+            std::stringstream buffer;
+            buffer << file.rdbuf();
+            fileStorage = buffer.str();
+            if (rejectEmpty && fileStorage.empty()) {
+                failure = FileLoadOutcome::EmptyFile;
+                return false;
+            }
+            *codeOut = fileStorage;
+            return true;
+        },
+        out);
+    if (!produced) {
+        return failure;
     }
-    std::ifstream file(path, std::ios::binary);
-    if (!file.is_open()) {
-        return FileLoadOutcome::NotReadable;
-    }
-    std::stringstream buffer;
-    buffer << file.rdbuf();
-    const std::string code = buffer.str();
-    if (rejectEmpty && code.empty()) {
-        return FileLoadOutcome::EmptyFile;
-    }
-    *out = CompileUncachedOrCacheable(code);
     if (out->allocFailed) {
         return FileLoadOutcome::CompileAllocFailed;
-    }
-    if (out->cached) {
-        std::lock_guard<std::mutex> lock(cache.mutex);
-        auto [it, _] = cache.entries.emplace(cacheKey, out->cached);
-        out->cached = it->second;
     }
     return FileLoadOutcome::Loaded;
 }
@@ -318,20 +345,15 @@ std::vector<std::string> ParseModDescSourceFiles(const std::string& modDescXml) 
 }
 
 int LuauLoadCachedSource(lua_State* L, const std::string& code, const char* chunkName) {
-    auto& cache = SourceBytecodeCache();
-    {
-        std::lock_guard<std::mutex> lock(cache.mutex);
-        if (auto it = cache.entries.find(code); it != cache.entries.end()) {
-            const auto compiled = it->second;
-            return luau_load(L, chunkName, compiled->data(), compiled->size(), 0);
-        }
-    }
-    auto compiled = CompileUncachedOrCacheable(code);
-    if (compiled.cached) {
-        std::lock_guard<std::mutex> lock(cache.mutex);
-        auto [it, _] = cache.entries.emplace(code, compiled.cached);
-        compiled.cached = it->second;
-    }
+    CompiledBytecodeResult compiled;
+    GetOrCompileCachedBytecode(
+        SourceBytecodeCache(),
+        code,
+        [&](std::string_view* codeOut) {
+            *codeOut = code;
+            return true;
+        },
+        &compiled);
     return LoadBytecodeResult(L, chunkName, compiled);
 }
 
@@ -484,16 +506,25 @@ LuauExecutionResult LuauTestRunner::ExecuteLoadedChunk(int loadResult, int errFu
     };
 }
 
-LuauExecutionResult LuauTestRunner::ExecuteCode(const std::string& code, const std::string& chunkName) {
+bool LuauTestRunner::PrepareExecution(LuauExecutionResult* failureOut) {
     capturedLogs_.clear();
     unexpectedHookErrors_.clear();
     expectedHookErrors_.clear();
 
     if (!L_) {
-        return LuauExecutionResult{
+        *failureOut = LuauExecutionResult{
             .success = false,
             .errorMessage = "Lua state not initialized"
         };
+        return false;
+    }
+    return true;
+}
+
+LuauExecutionResult LuauTestRunner::ExecuteCode(const std::string& code, const std::string& chunkName) {
+    LuauExecutionResult failure;
+    if (!PrepareExecution(&failure)) {
+        return failure;
     }
 
     lua_pushcfunction(L_, &LuauTracebackHandler, "traceback_handler");
@@ -512,15 +543,9 @@ LuauExecutionResult LuauTestRunner::ExecuteFile(const std::string& relativePath)
         };
     }
 
-    capturedLogs_.clear();
-    unexpectedHookErrors_.clear();
-    expectedHookErrors_.clear();
-
-    if (!L_) {
-        return LuauExecutionResult{
-            .success = false,
-            .errorMessage = "Lua state not initialized"
-        };
+    LuauExecutionResult failure;
+    if (!PrepareExecution(&failure)) {
+        return failure;
     }
 
     const std::string cacheKey = CanonicalPathKey(path);

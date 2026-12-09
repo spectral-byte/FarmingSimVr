@@ -89,6 +89,7 @@ private:
     std::vector<std::string> expectedHookErrors_;
 
     void InitializeEnvironment();
+    bool PrepareExecution(LuauExecutionResult* failureOut);
     LuauExecutionResult ExecuteLoadedChunk(int loadResult, int errFuncIdx);
     static int LuauExpectHookError(lua_State* L);
     static int LuauPrint(lua_State* L);

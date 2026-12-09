@@ -117,7 +117,7 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
 ### `tests/luau_test_runner.cpp`
 
 - **`LuauCollectGarbage`**: Luau's base library only has gcinfo. collectgarbage serves weak-table tests (a forced full collection, the default) and allocation tests: "collect", "count" (KB, with the byte remainder), "stop" and "restart".
-- **`SourceBytecodeCache`, `FileBytecodeCache`, `ProjectFileTextCache`**: Process-lifetime, mutex-guarded caches (`#326`) so repeated Companion Mod loads (`LoadCompanionMod`), Luau test suite executions (`LuauTestRunner::ExecuteFile`), engine stubs (`ReadCachedProjectFile`), and inline test/setup chunks (`LuauLoadCachedSource`, `LuauTestRunner::ExecuteCode`, `LuauTestRunner::LuauLoadString`) read and compile Luau source at most once per test-process run while still loading (`luau_load`) and running (`lua_pcall`) into each caller's fresh `lua_State*` with the caller's exact `chunkName`. Missing, unreadable, empty (for `LoadCompanionMod`), allocation-failed, or syntax-error (`bytecode[0] == 0`) results are never cached so error reporting and per-call chunk names remain identical. Because the caches live strictly in process memory, edits to `.lua`/`.luau` files on disk take effect immediately on the next `fs25_vr_tests.exe` run without recompiling C++.
+- **`SourceBytecodeCache`, `FileBytecodeCache`, `ProjectFileTextCache`**: Process-lifetime, mutex-guarded caches (spectral-byte/FarmingSimVr-issues#326) so repeated Companion Mod loads (`LoadCompanionMod`), Luau test suite executions (`LuauTestRunner::ExecuteFile`), engine stubs (`ReadCachedProjectFile`), and inline test/setup chunks (`LuauLoadCachedSource`, `LuauTestRunner::ExecuteCode`, `LuauTestRunner::LuauLoadString`) read and compile Luau source at most once per test-process run while still loading (`luau_load`) and running (`lua_pcall`) into each caller's fresh `lua_State*` with the caller's exact `chunkName`. Missing, unreadable, empty (for `LoadCompanionMod`), allocation-failed, or syntax-error (`bytecode[0] == 0`) results are never cached so error reporting and per-call chunk names remain identical. Because the caches live strictly in process memory, edits to `.lua`/`.luau` files on disk take effect immediately on the next `fs25_vr_tests.exe` run without recompiling C++.
 
 ### `tests/luau_test_runner.h`
 
@@ -1031,7 +1031,7 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
 
 ### `tests/test_companion_mod_stubs.cpp`
 
-- **the file**: The engine stubs are .luau files under tests/stubs/, read from disk by name when a test asks for one (spec #280, ticket #287), so a contributor edits a stub as Lua and reruns the tests without a rebuild.
+- **the file**: The engine stubs are `.luau` files under `tests/stubs/`, read from disk via `StubChunk` / `ReadCachedProjectFile` into the process-local cache (`ProjectFileTextCache` / `SourceBytecodeCache`, spectral-byte/FarmingSimVr-issues#326) when a test asks for one (spec #280, ticket #287), so each existing stub is read once per test-process run while edits to `.luau` stubs still take effect on the next `fs25_vr_tests.exe` run without recompiling C++, and missing or unreadable stubs are never cached so every call still emits `ADD_FAILURE()` and returns the raising `error(...)` chunk.
 - **`LoadAMissingStub`**: Asks for a stub that is not there. Static and self-contained so that EXPECT_NONFATAL_FAILURE can run it.
 
 ### `tests/test_temp_dir.h`, `tests/injector_binary.h`, `tests/test_process_isolation.cpp`, `tests/test_crash_reporter.cpp`
