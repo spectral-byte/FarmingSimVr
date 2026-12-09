@@ -183,7 +183,10 @@ TEST_F(SubsystemSettingsTest, ASavedFileHoldsTheSameKeysAndValuesAsBeforeTheRegi
         "vrSettings.toolHand=left\n"
         "vrSettings.virtualGamepad=true\n"
         "vrSettings.virtualGamepadDefaultsWritten=true\n"
+        "vrSettings.virtualGamepadDpad=right\n"
         "vrSettings.virtualGamepadRecenterMigrated=true\n"
+        "vrSettings.virtualGamepadRumble=0.5\n"
+        "vrSettings.virtualGamepadTrackpad=false\n"
         "vrSettings.wheelGrab=false\n"
         "vrSettings.wheelGrabGain=2");
 }
