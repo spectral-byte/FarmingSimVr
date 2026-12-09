@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <memory>
 #include <optional>
@@ -115,6 +116,8 @@ public:
     bool IsDesktopMirrorEnabled() const { return m_desktopMirrorEnabled; }
     void SetDesktopMirrorEnabled(bool enabled) { m_desktopMirrorEnabled = enabled; }
 
+    std::array<std::string, OpenXrInput::kHandCount> GetInteractionProfiles() const;
+
     float GetFovOverscan() const { return m_fovOverscan; }
     void SetFovOverscan(float percent);
 
@@ -180,6 +183,7 @@ public:
     static int Lua_IsPerfTracing(lua_State* L);
     static int Lua_PerfTraceBegin(lua_State* L);
     static int Lua_PerfTraceEnd(lua_State* L);
+    static int Lua_GetInteractionProfiles(lua_State* L);
     static int Lua_ReportCameraRecord(lua_State* L);
 
     static int Lua_GetRenderingMode(lua_State* L);
@@ -274,6 +278,7 @@ public:
         {"isPerfTracing", &Lua_IsPerfTracing, CallKind::PerFrame},
         {"perfTraceBegin", &Lua_PerfTraceBegin, CallKind::PerFrame},
         {"perfTraceEnd", &Lua_PerfTraceEnd, CallKind::PerFrame},
+        {"getInteractionProfiles", &Lua_GetInteractionProfiles, CallKind::Occasional},
     };
 
     static constexpr int kExposedFieldCount =

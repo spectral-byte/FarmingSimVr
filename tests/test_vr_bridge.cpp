@@ -1612,7 +1612,8 @@ TEST_F(VrBridgeTest, ExposesAllExpectedBridgeKeysAndPreallocatesCapacity) {
         "stopPerfTrace",
         "isPerfTracing",
         "perfTraceBegin",
-        "perfTraceEnd"
+        "perfTraceEnd",
+        "getInteractionProfiles"
     };
 
     lua_getglobal(L, "VRBridge");
