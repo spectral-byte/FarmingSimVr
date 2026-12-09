@@ -156,6 +156,7 @@ public:
     static int Lua_GetHandState(lua_State* L);
     static int Lua_PulseHaptic(lua_State* L);
     static int Lua_SetVirtualGamepad(lua_State* L);
+    static int Lua_SetVirtualGamepadOptions(lua_State* L);
     static int Lua_GetVirtualGamepad(lua_State* L);
     static int Lua_SetVirtualGamepadUse(lua_State* L);
     static int Lua_Recenter(lua_State* L);
@@ -241,6 +242,7 @@ public:
         {"getHandState", &Lua_GetHandState, CallKind::PerFrame},
         {"pulseHaptic", &Lua_PulseHaptic, CallKind::PerFrame},
         {"setVirtualGamepad", &Lua_SetVirtualGamepad, CallKind::PerFrame},
+        {"setVirtualGamepadOptions", &Lua_SetVirtualGamepadOptions, CallKind::Occasional},
         {"getVirtualGamepad", &Lua_GetVirtualGamepad, CallKind::PerFrame},
         {"setVirtualGamepadUse", &Lua_SetVirtualGamepadUse, CallKind::PerFrame},
         {"recenter", &Lua_Recenter, CallKind::Occasional},

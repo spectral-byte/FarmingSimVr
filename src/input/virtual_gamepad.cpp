@@ -123,6 +123,15 @@ void VirtualGamepad::Configure(bool enabled, bool live) {
     if (needSnapshot) RefreshSnapshot();
 }
 
+void VirtualGamepad::SetOptions(const Options& options) {
+    Options sanitized = options;
+    sanitized.rumbleScale = std::isfinite(sanitized.rumbleScale)
+        ? std::clamp(sanitized.rumbleScale, 0.0f, 1.0f)
+        : kDefaultRumbleScale;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_options = sanitized;
+}
+
 void VirtualGamepad::SetInputsInUse(uint32_t hand, uint32_t inputs) {
     if (hand >= m_inUse.size()) return;
     bool needSnapshot = false;
@@ -491,7 +500,7 @@ void VirtualGamepad::PlayRumble() {
         const double now = NowMs();
         for (uint32_t hand = OpenXrInput::kLeft; hand <= OpenXrInput::kRight; ++hand) {
             if (m_motorSpeed[hand] == 0 || now < m_companionPulseUntilMs[hand]) continue;
-            strengths[hand] = kRumbleScale * static_cast<float>(m_motorSpeed[hand]) / 65535.0f;
+            strengths[hand] = m_options.rumbleScale * static_cast<float>(m_motorSpeed[hand]) / 65535.0f;
         }
     }
     if (!m_openXrManager) return;

@@ -665,6 +665,16 @@ int VRBridge::Lua_SetVirtualGamepad(lua_State* L) {
     return 0;
 }
 
+int VRBridge::Lua_SetVirtualGamepadOptions(lua_State* L) {
+    VRBridge* self = &FromUpvalue(L);
+
+    FS25VR_TRACE_THREAD("VRBridge.setVirtualGamepadOptions");
+    VirtualGamepad::Options options;
+    if (lua_isnumber(L, 1)) options.rumbleScale = static_cast<float>(lua_tonumber(L, 1));
+    self->m_virtualGamepad.SetOptions(options);
+    return 0;
+}
+
 int VRBridge::Lua_GetVirtualGamepad(lua_State* L) {
     VRBridge* self = &FromUpvalue(L);
 

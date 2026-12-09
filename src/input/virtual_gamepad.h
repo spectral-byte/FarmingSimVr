@@ -27,6 +27,12 @@ public:
 
     void Configure(bool enabled, bool live);
 
+    static constexpr float kDefaultRumbleScale = 0.5f;
+    struct Options {
+        float rumbleScale = kDefaultRumbleScale;
+    };
+    void SetOptions(const Options& options);
+
     static constexpr uint32_t kInputTrigger = 1u << 0;
     static constexpr uint32_t kInputGrip = 1u << 1;
     static constexpr uint32_t kInputStick = 1u << 2;        // both axes
@@ -80,7 +86,6 @@ private:
     static constexpr float kGripPress = 0.6f;
     static constexpr float kGripRelease = 0.4f;
 
-    static constexpr float kRumbleScale = 0.5f;
     static constexpr double kRumblePulseMs = 50.0;
 
     static constexpr float kStickEngage = 0.7f;
@@ -120,6 +125,7 @@ private:
     bool m_hooksStopping = false;
     bool m_enabled = true;
     bool m_live = true;
+    Options m_options;
     bool m_owned = false;
     bool m_hooksFailed = false;      // an install was tried and failed: not tried again until the setting or the owner changes
     bool m_snapshotTaken = false;
