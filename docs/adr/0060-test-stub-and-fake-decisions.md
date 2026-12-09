@@ -1015,6 +1015,14 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
 
 - **`StubSteer.equip`, `vehicle.setSteeringInput`**: Vehicle:load copies the class functions onto the instance
 
+### `tests/stubs/xml_settings.luau`
+
+- **the file**: The engine's settings.xml functions on one flat table, `savedXml`: every set writes a key into it and every get reads one back, whichever file handle is passed, and nothing is kept as a file. Most tests need nothing more: a setting saved and then loaded in the same test.
+
+### `tests/stubs/xml_settings_per_file.luau`
+
+- **the file**: The same engine functions, but a saved file is kept under its path in `xmlFiles` and a handle reads and writes only its own copy, so a test can compare the settings.xml of two moments (`xmlFiles[SETTINGS_PATH]`) and see that a load of a missing path fails. It does not fill `savedXml`, so a test that asserts on that table needs xml_settings instead. The two are not merged because the per-file copies would hide a key a test reads from `savedXml` straight after a set; vrHudReset's test needs the saved file as a whole (ADR-0042).
+
 ### `tests/test_companion_mod_stubs.cpp`
 
 - **the file**: The engine stubs are .luau files under tests/stubs/, read from disk by name when a test asks for one (spec #280, ticket #287), so a contributor edits a stub as Lua and reruns the tests without a rebuild.

@@ -102,7 +102,7 @@ protected:
         ASSERT_TRUE(bridge_.Inject(L));
         ASSERT_EQ(LoadCompanionModChecked(L), 0);
         ASSERT_EQ(RunLuauChunk(L, StubChunk("console"), "=consoleStubs"), 0);
-        ASSERT_EQ(RunLuauChunk(L, StubChunk("xml_settings_files"), "=xmlStubs"), 0);
+        ASSERT_EQ(RunLuauChunk(L, StubChunk("xml_settings_per_file"), "=xmlStubs"), 0);
         ASSERT_EQ(RunLuauChunk(L, kHudStubs, "=hudStubs"), 0);
         ASSERT_EQ(RunLuauChunk(L, R"luau(
             VRCompanion:loadMap("mapUS")
