@@ -11,6 +11,7 @@
 #include "fake_openxr_tracking.h"
 #include "fake_openxr_runtime.h"
 #include "ngx/ngx_interceptor.h"
+#include "test_temp_dir.h"
 #include <wrl/client.h>
 #include <array>
 #include <chrono>
@@ -3931,12 +3932,11 @@ TEST(DxgiProxyTest, InterceptCreateSwapChainForHwndReportsFailureWhenNoOriginalI
 namespace {
 class LogCapture {
 public:
-    explicit LogCapture(const char* fileName) : m_path(std::filesystem::temp_directory_path() / fileName) {
+    explicit LogCapture(const char* fileName) : m_path(m_dir.File(fileName)) {
         Logger::Instance().SetLogFile(m_path);
     }
     ~LogCapture() {
-        Logger::Instance().SetLogFile(Logger::DefaultLogPath());
-        std::filesystem::remove(m_path);
+        Logger::Instance().SetLogFile({});
     }
     std::string Text() const {
         Logger::Instance().Flush();
@@ -3944,6 +3944,7 @@ public:
         return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
     }
 private:
+    UniqueTempDir m_dir;
     std::filesystem::path m_path;
 };
 }

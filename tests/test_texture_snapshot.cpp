@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "core/texture_snapshot.h"
+#include "test_temp_dir.h"
 #include <d3d12.h>
 #include <dxgi1_4.h>
 #include <wrl/client.h>
@@ -159,7 +160,8 @@ TEST(TextureSnapshotTest, ReadsBackATextureInThePresentStateAndWritesEveryStepth
     ID3D12CommandList* lists[] = { list.Get() };
     queue->ExecuteCommandLists(1, lists);
 
-    const std::filesystem::path file = std::filesystem::temp_directory_path() / "fs25vr_texture_snapshot_test.bmp";
+    fs25vr::UniqueTempDir tempDir;
+    const std::filesystem::path file = tempDir.File("fs25vr_texture_snapshot_test.bmp");
     auto readFile = [&]() {
         std::ifstream in(file, std::ios::binary);
         return std::vector<uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
@@ -826,7 +828,8 @@ TEST(TextureSnapshotTest, SkipsRedundantBarriersWhenTextureIsAlreadyInCopySource
     ComPtr<SnapshotMockQueue> mockQueue;
     mockQueue.Attach(new SnapshotMockQueue(queue, S_OK));
 
-    const std::filesystem::path file = std::filesystem::temp_directory_path() / "fs25vr_texture_snapshot_copy_source.bmp";
+    fs25vr::UniqueTempDir tempDir;
+    const std::filesystem::path file = tempDir.File("fs25vr_texture_snapshot_copy_source.bmp");
     EXPECT_EQ(fs25vr::SnapshotTextureToBmp(mockDevice.Get(), mockQueue.Get(), texture.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, file, 1), "");
     EXPECT_TRUE(barriers.empty());
     std::filesystem::remove(file);
@@ -859,7 +862,8 @@ TEST(TextureSnapshotTest, LeavesInFlightGpuObjectsAndEventAliveOnPostSubmitWaitF
     ASSERT_TRUE(SUCCEEDED(device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &desc,
                                                           D3D12_RESOURCE_STATE_PRESENT, nullptr, IID_PPV_ARGS(&texture))));
 
-    const std::filesystem::path file = std::filesystem::temp_directory_path() / "fs25vr_texture_snapshot_wait_fail.bmp";
+    fs25vr::UniqueTempDir tempDir;
+    const std::filesystem::path file = tempDir.File("fs25vr_texture_snapshot_wait_fail.bmp");
 
     {
         std::atomic<int> destroyCount{ 0 };

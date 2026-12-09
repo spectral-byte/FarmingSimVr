@@ -22,6 +22,7 @@ public:
 
     static std::filesystem::path DefaultLogPath();
     static std::filesystem::path BackupPathFor(const std::filesystem::path& filepath);
+    static void SuppressDefaultLogFile();
     static LogLevel ParseLevel(const char* name);
     static LogLevel LevelFromEnvironment();
 

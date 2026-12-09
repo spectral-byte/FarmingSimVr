@@ -17,10 +17,17 @@ Logger& Logger::Instance() {
 }
 
 constexpr const char* kLogLevelEnvVar = "FS25VR_LOG_LEVEL";
+std::atomic<bool> g_suppressDefaultLogFile{false};
+
+void Logger::SuppressDefaultLogFile() {
+    g_suppressDefaultLogFile.store(true);
+}
 
 Logger::Logger() {
     m_minLevel = LevelFromEnvironment();
-    SetLogFile(DefaultLogPath());
+    if (!g_suppressDefaultLogFile.load()) {
+        SetLogFile(DefaultLogPath());
+    }
 }
 
 LogLevel Logger::LevelFromEnvironment() {

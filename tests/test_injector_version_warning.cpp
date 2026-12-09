@@ -1,5 +1,6 @@
 #include "companion_mod_fixture.h"
 #include "core/logger.h"
+#include "test_temp_dir.h"
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -32,13 +33,11 @@ struct Warning {
 
 class InjectorLog {
 public:
-    InjectorLog() : m_path(std::filesystem::temp_directory_path() / "fs25vr_version_warning_test.log") {
-        std::filesystem::remove(m_path);
+    InjectorLog() : m_path(m_dir.File("fs25vr_version_warning_test.log")) {
         fs25vr::Logger::Instance().SetLogFile(m_path);
     }
     ~InjectorLog() {
-        fs25vr::Logger::Instance().SetLogFile(fs25vr::Logger::DefaultLogPath());
-        std::filesystem::remove(m_path);
+        fs25vr::Logger::Instance().SetLogFile({});
     }
     std::vector<std::string> Lines() const {
         fs25vr::Logger::Instance().Flush();
@@ -49,6 +48,7 @@ public:
         return lines;
     }
 private:
+    fs25vr::UniqueTempDir m_dir;
     std::filesystem::path m_path;
 };
 

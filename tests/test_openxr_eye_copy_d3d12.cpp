@@ -4,6 +4,7 @@
 #include "openxr/openxr_manager.h"
 #include "openxr/d3d12_eye_copy.h"
 #include "fake_openxr_runtime.h"
+#include "test_temp_dir.h"
 #include <d3d12.h>
 #include <dxgi1_4.h>
 #include <wrl/client.h>
@@ -835,12 +836,11 @@ private:
 
 class EyeCopyLogCapture {
 public:
-    EyeCopyLogCapture() : m_path(std::filesystem::temp_directory_path() / "fs25vr_eye_copy_device_lost_test.log") {
+    EyeCopyLogCapture() : m_path(m_dir.File("fs25vr_eye_copy_device_lost_test.log")) {
         Logger::Instance().SetLogFile(m_path);
     }
     ~EyeCopyLogCapture() {
-        Logger::Instance().SetLogFile(Logger::DefaultLogPath());
-        std::filesystem::remove(m_path);
+        Logger::Instance().SetLogFile({});
     }
     std::string Text() const {
         Logger::Instance().Flush();
@@ -849,6 +849,7 @@ public:
     }
 
 private:
+    UniqueTempDir m_dir;
     std::filesystem::path m_path;
 };
 
