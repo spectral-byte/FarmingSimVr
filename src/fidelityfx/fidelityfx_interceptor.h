@@ -68,6 +68,9 @@ public:
     bool IsMvFixDisabledForSession() const { return m_mvRunner.IsDisabledForSession(); }
     std::string GetMvFixDisableReason() const;
     const char* DescribeMvFixState() const;
+    void SetObjectMotionEnabled(bool enabled) { m_mvRunner.SetObjectMotionEnabled(enabled); }
+    bool IsObjectMotionEnabled() const { return m_mvRunner.IsObjectMotionEnabled(); }
+    bool IsObjectMotionActive() const { return m_mvRunner.IsObjectMotionActive(); }
 
     void TriggerDiscontinuityFlush();
     bool ConsumeDiscontinuity(uint32_t contextIndex);

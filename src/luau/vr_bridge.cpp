@@ -158,6 +158,19 @@ bool VRBridge::IsMvFixDisabledForSession() const {
                                    DualBackendCombine::ActiveAllInactiveAny);
 }
 
+void VRBridge::SetObjectMotionEnabled(bool enabled) {
+    if (m_ngxInterceptor) m_ngxInterceptor->SetObjectMotionEnabled(enabled);
+    if (FidelityFxInterceptor* ffx = ResolveFidelityFxInterceptor()) ffx->SetObjectMotionEnabled(enabled);
+}
+
+bool VRBridge::IsObjectMotionActive() const {
+    FidelityFxInterceptor* ffx = ResolveFidelityFxInterceptor();
+    const bool ngxActive = m_ngxInterceptor ? m_ngxInterceptor->IsObjectMotionActive() : false;
+    const bool ffxActive = ffx ? ffx->IsObjectMotionActive() : false;
+    return CombineUpscalerBackends(m_ngxInterceptor.get(), ffx, ngxActive, ffxActive,
+                                   DualBackendCombine::ActiveAnyInactiveAll);
+}
+
 const char* VRBridge::DescribeMvFixState() const {
     if (!m_ngxInterceptor && !ResolveFidelityFxInterceptor()) return "unavailable";
     if (IsMvFixDisabledForSession()) return "failed";
@@ -1359,6 +1372,14 @@ int VRBridge::Lua_SetDlssMvFix(lua_State* L) {
     bool enabled = lua_toboolean(L, 1) != 0;
     VRBridge* self = &FromUpvalue(L);
     lua_pushboolean(L, self->SetMvFixEnabled(enabled) ? 1 : 0);
+    return 1;
+}
+
+int VRBridge::Lua_SetDlssObjMotion(lua_State* L) {
+    bool enabled = lua_toboolean(L, 1) != 0;
+    VRBridge* self = &FromUpvalue(L);
+    self->SetObjectMotionEnabled(enabled);
+    lua_pushboolean(L, self->IsObjectMotionActive() ? 1 : 0);
     return 1;
 }
 

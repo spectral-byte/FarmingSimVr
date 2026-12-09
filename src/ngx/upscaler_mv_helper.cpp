@@ -131,6 +131,7 @@ void UpscalerMvPassRunner::Reset() {
     m_enabled.store(kDefaultEnabled);
     m_disabled.store(false);
     m_objectMotionFailed.store(false);
+    m_objectMotionEnabled.store(true);
 }
 
 void UpscalerMvPassRunner::SetFactory(MotionVectorPassFactory factory) {
@@ -146,6 +147,16 @@ void UpscalerMvPassRunner::InvalidateObjectMotion() {
     if (m_pass) m_pass->InvalidateObjectMotion();
 }
 
+void UpscalerMvPassRunner::SetObjectMotionEnabled(bool enabled) {
+    if (m_objectMotionEnabled.exchange(enabled) != enabled) {
+        LogInfo(std::string(m_logPrefix) + ": Object motion recovery (vrDlssObjMotion) " + (enabled ? "on" : "off"));
+    }
+}
+
+bool UpscalerMvPassRunner::IsObjectMotionActive() const {
+    return m_objectMotionEnabled.load() && !m_objectMotionFailed.load() && m_enabled.load() && !m_disabled.load();
+}
+
 std::string UpscalerMvPassRunner::GetObjectMotionFailure() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_objectMotionFailure;
@@ -153,7 +164,7 @@ std::string UpscalerMvPassRunner::GetObjectMotionFailure() const {
 
 ObjectMotionRequest UpscalerMvPassRunner::PlanObjectMotion(bool sequentialDualPass, uint32_t eye, bool discontinuity,
                                                           const ResolvedCameras& resolved) const {
-    if (m_objectMotionFailed.load()) return {};
+    if (!m_objectMotionEnabled.load() || m_objectMotionFailed.load()) return {};
     return fs25vr::PlanObjectMotion(sequentialDualPass, eye, discontinuity, resolved);
 }
 
