@@ -180,9 +180,17 @@ This record holds the non-obvious decisions behind the build, CI and release scr
 
 - **the file**: Runs scripts\check_pins.ps1 against the repository and against scratch copies of its CMakeLists.txt and workflows with one pin broken, and inspects its exit code and message. Needs no build. Fails (non-zero exit) if any assertion fails. No Pester.
 
-  Extending: add a Test-Case at the bottom. New-ScratchRepo copies what the check reads; Edit-File breaks one pin in the copy; Invoke-PinCheck runs the script in a child shell.
+  Extending: add a Test-Case at the bottom. New-ScratchRepo copies what the check reads; Edit-File breaks one pin in the copy; Invoke-PinCheck runs the script via the shared in-process harness (`scripts/test_harness.ps1`).
 
 - **`Edit-File`**: Replaces the first match of a regex in a scratch file; throws when it does not match, so a case cannot pass because the repository changed shape under it.
+
+### `scripts/test_harness.ps1`
+
+- **the file**: Shared in-process PowerShell test harness (`Initialize-TestSuite`, `Test-Case`, `Complete-TestSuite`, `Invoke-ScriptInProcess`) dot-sourced by the `scripts/test_*.ps1` suites so each test case does not pay a `Start-Process` PowerShell startup cost. Compatible with both Windows PowerShell 5.1 and PowerShell 7.
+- **`Invoke-ScriptInProcess`**: Creates a fresh `[InitialSessionState]::CreateDefault2()` runspace per invocation and sets its location via `$runspace.SessionStateProxy.Path.SetLocation(...)` so scripts never share global/script variables, `$ErrorActionPreference`, or working directory state across runs.
+- **Process state isolation (`$savedEnv`, `$savedCurrentDir`, `$savedOutputEncoding`)**: Snapshots all process environment variables (case-insensitively on Windows), `[Environment]::CurrentDirectory`, and `[Console]::OutputEncoding` before applying `-Environment`, and restores all of them in `finally` (guarding `[Console]::OutputEncoding` with `try { ... } catch {}` when no console handle is attached) so a script that mutates environment variables, directory, or console encoding cannot leak into subsequent tests.
+- **Exit code and `$__scriptOk` / `LASTEXITCODE`**: Resets `$global:LASTEXITCODE = 0`, invokes `& $__scriptPath` (splatting named and positional parameters only when non-empty), and captures `$__scriptOk = $?`. If `$ps.Invoke()` throws, `ExitCode` is `1` and `MethodInvocationException.InnerException` is unwrapped for the message; otherwise `-not $__scriptOk` maps to non-zero `LASTEXITCODE` (or `1`), while `$__scriptOk` maps to `0` so scripts that handle a failing native command (such as `git describe` or `cmd`) do not appear to fail.
+- **Stream capture**: Collects pipeline output records, `$ps.Streams.Information` (`Write-Host`), `$ps.Streams.Warning`, `$ps.Streams.Error`, and any unwrapped `$thrownMessage` (when not already present) into a single `` "`n" ``-joined `Output` string.
 
 ### `scripts/write_release_checksums.ps1`
 
