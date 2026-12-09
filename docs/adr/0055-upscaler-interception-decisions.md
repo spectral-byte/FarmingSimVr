@@ -29,7 +29,9 @@ This record holds the non-obvious decisions behind the NGX and FidelityFX interc
 - **`FidelityFxInterceptor::Intercept_Configure`, `left`**: Both eye contexts must hold the same settings.
 - **`FidelityFxInterceptor::Intercept_Query`, `left`**: Both contexts share one description, so they answer alike.
 - **`FidelityFxInterceptor::Intercept_Dispatch`, `FindInChain<ffxDispatchDescUpscale>`**: Walks the `pNext` chain rather than checking only the head descriptor. Non-upscale dispatches have no eye to route and no history to reset.
-- **`FidelityFxInterceptor::Intercept_Dispatch`, `bypass`**: The motion vector pass: FSR3 reads the Injector's texture for this one dispatch. Monoscopic presentation (menus, 2D Floating Window Mode) keeps the engine's vectors.
+- **`FidelityFxInterceptor::Intercept_Dispatch`, `bypass`**: The motion vector pass: FSR3 reads the Injector's texture for this one dispatch. Monoscopic presentation (menus, 2D Floating Window Mode) keeps the engine's vectors, and drops the FSR3 object motion cache since no pass call is made.
+- **`FidelityFxInterceptor::Intercept_Dispatch`, `m_mvRunner.InvalidateObjectMotion()`**: The same three drop points as `NgxInterceptor`, on FSR3's own runner: a Stereo Presentation Mode switch, a dispatch in Single-Context Bypass and a consumed Discontinuity Flush (`needReset`, handed on to `ApplyMvCorrection` so `PlanObjectMotion` drops the recovery the flush invalidated). Each interceptor's runner and pass are separate, so a drop or a failure on one side never touches the other.
+- **`FidelityFxInterceptor::ApplyMvCorrection`, `PlanObjectMotion`**: The eye for the plan is the context the dispatch is routed to, and a plan is made only for a virtual context that has a right-eye context (the same condition as NGX's `alternatesEyeContexts`); a game that creates a single FSR3 context gets the correction as before and no capture or recovery.
 - **`FidelityFxInterceptor::Intercept_Dispatch`, `if (wroteReset) upscale->reset = false;`**: Always undo our writes so a reused descriptor never carries our reset or texture into later dispatches.
 
 ### `src/fidelityfx/fidelityfx_interceptor.h`
@@ -213,6 +215,8 @@ This record holds the non-obvious decisions behind the NGX and FidelityFX interc
 - **`FfxMvConventionsTest.ANegativeXMotionVectorScaleIsReadWithItsSign`, `desc.motionVectorScale = {-3004.0f, 1690.0f};`**: -width/2, +height/2 of a 6008x3380 render, as seen in game
 - **`SetUpSdpWithRecords`, `m_bridge.SetRenderingMode(mode);`**: switching mode drops camera records, so it comes first
 - **`FfxMvCorrectionTest.InfiniteDepthContextsAreCorrectedAndTheRequestSaysSo`, `context`**: The game's FSR3 flags: HDR | DepthInverted | DepthInfinite (0x19), with a negative x scale.
+- **`FfxObjectMotionTest`, `ReportSecondEye`**: Same record sequence as `ObjectMotionEvaluationTest` (eye 0 at frame 2, eye 1 at frame 3), which is what the recovery request is keyed on.
+- **`FfxObjectMotionWithDlssTest`, `DummyNgx`**: Both interceptors attached to the one bridge, each with its own fake pass, so a failure latched in one pass is checked against the other upscaler's next request.
 
 ### `tests/test_mv_reprojection.cpp`
 
