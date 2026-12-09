@@ -154,6 +154,40 @@ SampleResult EvaluateRegionSample(const RenderRegion& region, uint32_t gridX, ui
                                   float scaleX, float scaleY, const Projection& current, const Projection& previous,
                                   const RelativeTransform& toPrevious);
 
+constexpr float kObjectMotionDepthGate = 0.02f;
+
+struct ObjectMotionTexel {
+    float residualX = 0.0f;
+    float residualY = 0.0f;
+    float viewDepth = 0.0f;
+};
+
+ObjectMotionTexel CaptureObjectMotion(uint32_t x, uint32_t y, float depth, float mvX, float mvY, float scaleX,
+                                      float scaleY, uint32_t width, uint32_t height, const Projection& current,
+                                      const Projection& previousFrame, const RelativeTransform& toPreviousFrame);
+
+enum class RecoveryOutcome {
+    Applied,
+    Unavailable,
+    NotStatic,
+    Sky,
+    OutsideSubrect,
+    DepthRejected,
+};
+
+RecoveryOutcome RecoverObjectMotion(uint32_t x, uint32_t y, float depth, float mvX, float mvY, float scaleX,
+                                    float scaleY, uint32_t width, uint32_t height, const Projection& current,
+                                    const Projection& previousFrame, const RelativeTransform& toPreviousFrame,
+                                    const ObjectMotionTexel* cache, float& addX, float& addY);
+
+RecoveryOutcome CorrectMotionVectorWithRecovery(uint32_t x, uint32_t y, float depth, float mvX, float mvY,
+                                                float scaleX, float scaleY, uint32_t width, uint32_t height,
+                                                const Projection& current, const Projection& previousFrame,
+                                                const Projection& sameEye, const RelativeTransform& toPreviousFrame,
+                                                const RelativeTransform& toSameEye, const ObjectMotionTexel* cache,
+                                                float& outX, float& outY, float objectMotionFactor = 1.0f,
+                                                bool gateNonStatic = false);
+
 // Frames between two evaluations of one eye's upscaler context under Alternate Frame Rendering.
 constexpr float kAfrEyeStride = 2.0f;
 

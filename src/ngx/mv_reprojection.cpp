@@ -169,6 +169,91 @@ bool CorrectMotionVector(uint32_t x, uint32_t y, float depth, float mvX, float m
     return true;
 }
 
+ObjectMotionTexel CaptureObjectMotion(uint32_t x, uint32_t y, float depth, float mvX, float mvY, float scaleX,
+                                      float scaleY, uint32_t width, uint32_t height, const Projection& current,
+                                      const Projection& previousFrame, const RelativeTransform& toPreviousFrame) {
+    ObjectMotionTexel texel;
+    if (!(depth > 0.0f)) return texel;
+    const float w = static_cast<float>(width);
+    const float h = static_cast<float>(height);
+    const float cx = static_cast<float>(x) + 0.5f;
+    const float cy = static_cast<float>(y) + 0.5f;
+    const float viewDepth = ReverseZToViewDepth(depth, current.nearClip, current.farClip, current.infiniteDepth);
+    texel.viewDepth = viewDepth;
+    if (!(std::fabs(scaleX) > 1e-6f) || !(std::fabs(scaleY) > 1e-6f)) return texel;
+
+    float p[3];
+    UnprojectAtViewDepth(cx, cy, viewDepth, w, h, current, p);
+    float q[3];
+    float prevX = 0.0f, prevY = 0.0f;
+    ApplyRelativeTransform(toPreviousFrame, p, q);
+    if (!ProjectToPixel(q, w, h, previousFrame, prevX, prevY)) return texel;
+
+    const float dx = prevX - cx;
+    const float dy = prevY - cy;
+    const float ex = mvX * scaleX;
+    const float ey = mvY * scaleY;
+    if (IsStaticConsistent(ex, ey, dx, dy)) return texel;
+    texel.residualX = ex - dx;
+    texel.residualY = ey - dy;
+    return texel;
+}
+
+RecoveryOutcome RecoverObjectMotion(uint32_t x, uint32_t y, float depth, float mvX, float mvY, float scaleX,
+                                    float scaleY, uint32_t width, uint32_t height, const Projection& current,
+                                    const Projection& previousFrame, const RelativeTransform& toPreviousFrame,
+                                    const ObjectMotionTexel* cache, float& addX, float& addY) {
+    addX = 0.0f;
+    addY = 0.0f;
+    if (!(std::fabs(scaleX) > 1e-6f) || !(std::fabs(scaleY) > 1e-6f)) return RecoveryOutcome::Unavailable;
+    if (!(depth > 0.0f)) return RecoveryOutcome::Sky;
+    const float w = static_cast<float>(width);
+    const float h = static_cast<float>(height);
+    const float cx = static_cast<float>(x) + 0.5f;
+    const float cy = static_cast<float>(y) + 0.5f;
+
+    float p[3];
+    UnprojectAtViewDepth(cx, cy, ReverseZToViewDepth(depth, current.nearClip, current.farClip, current.infiniteDepth),
+                         w, h, current, p);
+    float q[3];
+    float prevX = 0.0f, prevY = 0.0f;
+    ApplyRelativeTransform(toPreviousFrame, p, q);
+    if (!ProjectToPixel(q, w, h, previousFrame, prevX, prevY)) return RecoveryOutcome::Unavailable;
+
+    if (!IsStaticConsistent(mvX * scaleX, mvY * scaleY, prevX - cx, prevY - cy)) return RecoveryOutcome::NotStatic;
+    if (!(prevX >= 0.0f && prevX < w && prevY >= 0.0f && prevY < h)) return RecoveryOutcome::OutsideSubrect;
+
+    const ObjectMotionTexel& texel =
+        cache[static_cast<size_t>(static_cast<uint32_t>(prevY)) * width + static_cast<uint32_t>(prevX)];
+    const float predictedDepth = -q[2];
+    if (!(texel.viewDepth > 0.0f) || !(std::fabs(predictedDepth - texel.viewDepth) <= kObjectMotionDepthGate * predictedDepth)) {
+        return RecoveryOutcome::DepthRejected;
+    }
+    const float fovRatio = previousFrame.tanHalfFovY / current.tanHalfFovY;
+    addX = texel.residualX * fovRatio / scaleX;
+    addY = texel.residualY * fovRatio / scaleY;
+    return RecoveryOutcome::Applied;
+}
+
+RecoveryOutcome CorrectMotionVectorWithRecovery(uint32_t x, uint32_t y, float depth, float mvX, float mvY,
+                                                float scaleX, float scaleY, uint32_t width, uint32_t height,
+                                                const Projection& current, const Projection& previousFrame,
+                                                const Projection& sameEye, const RelativeTransform& toPreviousFrame,
+                                                const RelativeTransform& toSameEye, const ObjectMotionTexel* cache,
+                                                float& outX, float& outY, float objectMotionFactor,
+                                                bool gateNonStatic) {
+    if (!CorrectMotionVector(x, y, depth, mvX, mvY, scaleX, scaleY, width, height, current, previousFrame, sameEye,
+                             toPreviousFrame, toSameEye, outX, outY, objectMotionFactor, gateNonStatic)) {
+        return RecoveryOutcome::Unavailable;
+    }
+    float addX = 0.0f, addY = 0.0f;
+    const RecoveryOutcome outcome = RecoverObjectMotion(x, y, depth, mvX, mvY, scaleX, scaleY, width, height, current,
+                                                        previousFrame, toPreviousFrame, cache, addX, addY);
+    outX += addX;
+    outY += addY;
+    return outcome;
+}
+
 bool operator==(const RenderRegion& a, const RenderRegion& b) {
     return a.width == b.width && a.height == b.height && a.mvBaseX == b.mvBaseX && a.mvBaseY == b.mvBaseY &&
            a.depthBaseX == b.depthBaseX && a.depthBaseY == b.depthBaseY;

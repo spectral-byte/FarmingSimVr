@@ -1398,6 +1398,307 @@ TEST(MvRenderSubrectTest, ABaseOutsideATextureFallsBackToTheFullTexture) {
     EXPECT_EQ(r.depthBaseX, 0u);
 }
 
+TEST(MvObjectMotionCaptureTest, AStaticPixelLeavesNoResidualAndRecordsItsViewDepth) {
+    const ObjectMotionTexel t = CaptureObjectMotion(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, 1.0f, 200, 100,
+                                                   TestProjection(), TestProjection(), Aside(1.0));
+    EXPECT_EQ(t.residualX, 0.0f);
+    EXPECT_EQ(t.residualY, 0.0f);
+    EXPECT_NEAR(t.viewDepth, 2.0f, 1e-4f);
+}
+
+TEST(MvObjectMotionCaptureTest, AMovingPixelKeepsTheEnginesVectorLessTheStaticPredictionInPixels) {
+    const ObjectMotionTexel t = CaptureObjectMotion(150, 25, DepthAtMetres2(), -17.0f, 3.0f, 1.0f, 1.0f, 200, 100,
+                                                   TestProjection(), TestProjection(), Aside(1.0));
+    EXPECT_NEAR(t.residualX, 8.0f, 1e-3f);
+    EXPECT_NEAR(t.residualY, 3.0f, 1e-3f);
+    EXPECT_NEAR(t.viewDepth, 2.0f, 1e-4f);
+}
+
+TEST(MvObjectMotionCaptureTest, TheResidualIsInPixelsWhateverTheMotionVectorScale) {
+    const ObjectMotionTexel t = CaptureObjectMotion(150, 25, DepthAtMetres2(), -8.5f, 1.5f, 2.0f, 2.0f, 200, 100,
+                                                   TestProjection(), TestProjection(), Aside(1.0));
+    EXPECT_NEAR(t.residualX, 8.0f, 1e-3f);
+    EXPECT_NEAR(t.residualY, 3.0f, 1e-3f);
+}
+
+TEST(MvObjectMotionCaptureTest, MotionInsideTheStaticGateIsZeroed) {
+    const ObjectMotionTexel t = CaptureObjectMotion(150, 25, DepthAtMetres2(), -24.0f, 1.0f, 1.0f, 1.0f, 200, 100,
+                                                   TestProjection(), TestProjection(), Aside(1.0));
+    EXPECT_EQ(t.residualX, 0.0f);
+    EXPECT_EQ(t.residualY, 0.0f);
+}
+
+TEST(MvObjectMotionCaptureTest, TheSkyHasNoResidualAndNoDepth) {
+    const ObjectMotionTexel t = CaptureObjectMotion(150, 25, 0.0f, 4.0f, 0.0f, 1.0f, 1.0f, 200, 100, TestProjection(),
+                                                   TestProjection(), Aside(1.0));
+    EXPECT_EQ(t.residualX, 0.0f);
+    EXPECT_EQ(t.residualY, 0.0f);
+    EXPECT_EQ(t.viewDepth, 0.0f);
+}
+
+TEST(MvObjectMotionCaptureTest, TheViewDepthFollowsTheInfiniteReverseZModel) {
+    const ObjectMotionTexel t = CaptureObjectMotion(150, 25, 0.5f, -25.0f, 0.0f, 1.0f, 1.0f, 200, 100,
+                                                   InfiniteProjection(), TestProjection(), Aside(1.0));
+    EXPECT_NEAR(t.viewDepth, 2.0f, 1e-4f);
+    EXPECT_EQ(t.residualX, 0.0f);
+}
+
+TEST(MvObjectMotionCaptureTest, APixelBehindThePreviousCameraLeavesNoResidual) {
+    RelativeTransform behind = Identity();
+    behind.c[2] = 5.0f;
+    const ObjectMotionTexel t = CaptureObjectMotion(150, 25, DepthAtMetres2(), -2.0f, 0.0f, 1.0f, 1.0f, 200, 100,
+                                                   TestProjection(), TestProjection(), behind);
+    EXPECT_EQ(t.residualX, 0.0f);
+    EXPECT_NEAR(t.viewDepth, 2.0f, 1e-4f);
+}
+
+namespace {
+
+std::vector<ObjectMotionTexel> EmptyObjectMotionCache() {
+    return std::vector<ObjectMotionTexel>(static_cast<size_t>(kW) * static_cast<size_t>(kH));
+}
+
+void PutTexel(std::vector<ObjectMotionTexel>& cache, uint32_t x, uint32_t y, float rx, float ry, float viewDepth) {
+    ObjectMotionTexel& t = cache[static_cast<size_t>(y) * 200 + x];
+    t.residualX = rx;
+    t.residualY = ry;
+    t.viewDepth = viewDepth;
+}
+
+struct Recovered {
+    RecoveryOutcome outcome;
+    float x, y;
+};
+
+Recovered Recover(uint32_t px, uint32_t py, float depth, float mvX, float mvY, float scale,
+                  const std::vector<ObjectMotionTexel>& cache, const RelativeTransform& toPrev,
+                  const Projection& current = TestProjection(), const Projection& previous = TestProjection()) {
+    Recovered r = {};
+    r.outcome = RecoverObjectMotion(px, py, depth, mvX, mvY, scale, scale, 200, 100, current, previous, toPrev,
+                                    cache.data(), r.x, r.y);
+    return r;
+}
+
+float DepthAtMetres6() { return 5.0f / 60.0f; }
+
+}
+
+TEST(MvObjectMotionRecoveryTest, AStaticBackgroundPixelGainsNothing) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 0.0f, 0.0f, 2.0f);
+    const Recovered r = Recover(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, cache, Aside(1.0));
+    EXPECT_EQ(r.outcome, RecoveryOutcome::Applied);
+    EXPECT_EQ(r.x, 0.0f);
+    EXPECT_EQ(r.y, 0.0f);
+}
+
+TEST(MvObjectMotionRecoveryTest, AMovingForegroundPixelGainsTheOtherEyesResidual) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 8.0f, -4.0f, 2.0f);
+    const Recovered r = Recover(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, cache, Aside(1.0));
+    EXPECT_EQ(r.outcome, RecoveryOutcome::Applied);
+    EXPECT_NEAR(r.x, 8.0f, 1e-4f);
+    EXPECT_NEAR(r.y, -4.0f, 1e-4f);
+}
+
+TEST(MvObjectMotionRecoveryTest, TheResidualIsReturnedInTheMotionVectorsUnits) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 8.0f, -4.0f, 2.0f);
+    const Recovered r = Recover(150, 25, DepthAtMetres2(), -12.5f, 0.0f, 2.0f, cache, Aside(1.0));
+    EXPECT_EQ(r.outcome, RecoveryOutcome::Applied);
+    EXPECT_NEAR(r.x, 4.0f, 1e-4f);
+    EXPECT_NEAR(r.y, -2.0f, 1e-4f);
+}
+
+TEST(MvObjectMotionRecoveryTest, TheResidualIsScaledByTheRatioOfTheTwoEyesFields) {
+    Projection otherEye = TestProjection();
+    otherEye.tanHalfFovY = 2.0f;
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 112, 37, 3.0f, -1.0f, 2.0f);
+    const Recovered r = Recover(150, 25, DepthAtMetres2(), -37.5f, 12.5f, 1.0f, cache, Aside(1.0), TestProjection(),
+                                otherEye);
+    EXPECT_EQ(r.outcome, RecoveryOutcome::Applied);
+    EXPECT_NEAR(r.x, 6.0f, 1e-4f);
+    EXPECT_NEAR(r.y, -2.0f, 1e-4f);
+}
+
+TEST(MvObjectMotionRecoveryTest, ADisoccludedBackgroundPixelGetsNoForegroundMotion) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 142, 25, 8.0f, -4.0f, 2.0f);
+    const Recovered r = Recover(150, 25, DepthAtMetres6(), -8.3333f, 0.0f, 1.0f, cache, Aside(1.0));
+    EXPECT_EQ(r.outcome, RecoveryOutcome::DepthRejected);
+    EXPECT_EQ(r.x, 0.0f);
+    EXPECT_EQ(r.y, 0.0f);
+}
+
+TEST(MvObjectMotionRecoveryTest, TheBackgroundItselfStillMatchesItsOwnDepthBehindTheObject) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 142, 25, 0.0f, 0.0f, 6.0f);
+    const Recovered r = Recover(150, 25, DepthAtMetres6(), -8.3333f, 0.0f, 1.0f, cache, Aside(1.0));
+    EXPECT_EQ(r.outcome, RecoveryOutcome::Applied);
+}
+
+TEST(MvObjectMotionRecoveryTest, TheDepthGateIsTwoPercentOfThePredictedDepth) {
+    EXPECT_FLOAT_EQ(kObjectMotionDepthGate, 0.02f);
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 8.0f, 0.0f, 2.03f);
+    EXPECT_EQ(Recover(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, cache, Aside(1.0)).outcome,
+              RecoveryOutcome::Applied);
+    PutTexel(cache, 125, 25, 8.0f, 0.0f, 2.05f);
+    EXPECT_EQ(Recover(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, cache, Aside(1.0)).outcome,
+              RecoveryOutcome::DepthRejected);
+    PutTexel(cache, 125, 25, 8.0f, 0.0f, 1.97f);
+    EXPECT_EQ(Recover(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, cache, Aside(1.0)).outcome,
+              RecoveryOutcome::Applied);
+    PutTexel(cache, 125, 25, 8.0f, 0.0f, 1.95f);
+    EXPECT_EQ(Recover(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, cache, Aside(1.0)).outcome,
+              RecoveryOutcome::DepthRejected);
+}
+
+TEST(MvObjectMotionRecoveryTest, AnEyeZeroPixelBeyondTheRightEdgeGetsNothing) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 199, 25, 8.0f, 0.0f, 2.0f);
+    const Recovered r = Recover(190, 25, DepthAtMetres2(), 25.0f, 0.0f, 1.0f, cache, Aside(-1.0));
+    EXPECT_EQ(r.outcome, RecoveryOutcome::OutsideSubrect);
+    EXPECT_EQ(r.x, 0.0f);
+}
+
+TEST(MvObjectMotionRecoveryTest, AnEyeZeroPixelBeforeTheLeftEdgeGetsNothing) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 0, 25, 8.0f, 0.0f, 2.0f);
+    const Recovered r = Recover(3, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, cache, Aside(1.0));
+    EXPECT_EQ(r.outcome, RecoveryOutcome::OutsideSubrect);
+}
+
+TEST(MvObjectMotionRecoveryTest, TheEyeZeroPixelIsFoundInsideTheSubrectNotTheTexture) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 103, 25, 8.0f, 0.0f, 2.0f);
+    float x = 0, y = 0;
+    EXPECT_EQ(RecoverObjectMotion(90, 25, DepthAtMetres2(), 12.5f, 0.0f, 1.0f, 1.0f, 100, 100, TestProjection(),
+                                  TestProjection(), Aside(-1.0), cache.data(), x, y),
+              RecoveryOutcome::OutsideSubrect);
+}
+
+TEST(MvObjectMotionRecoveryTest, ASkyPixelGetsNothing) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 150, 25, 8.0f, 0.0f, 2.0f);
+    const Recovered r = Recover(150, 25, 0.0f, 0.0f, 0.0f, 1.0f, cache, Identity());
+    EXPECT_EQ(r.outcome, RecoveryOutcome::Sky);
+    EXPECT_EQ(r.x, 0.0f);
+}
+
+TEST(MvObjectMotionRecoveryTest, AForegroundPixelThatLandsOnTheOtherEyesSkyGetsNothing) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 8.0f, 0.0f, 0.0f);
+    const Recovered r = Recover(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, cache, Aside(1.0));
+    EXPECT_EQ(r.outcome, RecoveryOutcome::DepthRejected);
+}
+
+TEST(MvObjectMotionRecoveryTest, InfiniteReverseZMatchesTheFiniteSceneAndMixesWithIt) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 8.0f, -4.0f, 2.0f);
+    const Recovered infinite = Recover(150, 25, 0.5f, -25.0f, 0.0f, 1.0f, cache, Aside(1.0), InfiniteProjection(),
+                                       TestProjection());
+    EXPECT_EQ(infinite.outcome, RecoveryOutcome::Applied);
+    EXPECT_NEAR(infinite.x, 8.0f, 1e-4f);
+    const ObjectMotionTexel captured = CaptureObjectMotion(125, 25, 0.5f, 33.0f, -4.0f, 1.0f, 1.0f, 200, 100,
+                                                          InfiniteProjection(), TestProjection(), Aside(-1.0));
+    EXPECT_NEAR(captured.viewDepth, 2.0f, 1e-4f);
+    EXPECT_NEAR(captured.residualX, 8.0f, 1e-3f);
+    EXPECT_NEAR(captured.residualY, -4.0f, 1e-3f);
+    PutTexel(cache, 125, 25, captured.residualX, captured.residualY, captured.viewDepth);
+    const Recovered mixed = Recover(150, 25, DepthAtMetres2(), -25.0f, 0.0f, 1.0f, cache, Aside(1.0));
+    EXPECT_EQ(mixed.outcome, RecoveryOutcome::Applied);
+}
+
+TEST(MvObjectMotionRecoveryTest, ASkyAtInfiniteDepthIsNotRecovered) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 150, 25, 8.0f, 0.0f, kInfiniteSkyViewDepth);
+    EXPECT_EQ(Recover(150, 25, 0.0f, 0.0f, 0.0f, 1.0f, cache, Identity(), InfiniteProjection()).outcome,
+              RecoveryOutcome::Sky);
+}
+
+TEST(MvObjectMotionRecoveryTest, ACameraAttachedPixelIsNotStaticConsistentSoItIsLeftAlone) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 30.0f, 0.0f, 2.0f);
+    const Recovered r = Recover(150, 25, DepthAtMetres2(), 0.0f, 0.0f, 1.0f, cache, Aside(1.0));
+    EXPECT_EQ(r.outcome, RecoveryOutcome::NotStatic);
+    EXPECT_EQ(r.x, 0.0f);
+    EXPECT_EQ(r.y, 0.0f);
+}
+
+TEST(MvObjectMotionRecoveryTest, APixelBehindTheOtherEyeIsUnavailable) {
+    RelativeTransform behind = Identity();
+    behind.c[2] = 5.0f;
+    auto cache = EmptyObjectMotionCache();
+    EXPECT_EQ(Recover(150, 25, DepthAtMetres2(), 0.0f, 0.0f, 1.0f, cache, behind).outcome,
+              RecoveryOutcome::Unavailable);
+}
+
+namespace {
+
+Recovered Final(uint32_t px, uint32_t py, float depth, float mvX, float mvY, const std::vector<ObjectMotionTexel>& cache,
+                bool gateNonStatic) {
+    Recovered r = {};
+    r.outcome = CorrectMotionVectorWithRecovery(px, py, depth, mvX, mvY, 1.0f, 1.0f, 200, 100, TestProjection(),
+                                                TestProjection(), TestProjection(), Aside(1.0), Aside(0.0),
+                                                cache.data(), r.x, r.y, 1.0f, gateNonStatic);
+    return r;
+}
+
+float FinalWithoutRecovery(uint32_t px, uint32_t py, float depth, float mvX, float mvY, bool gateNonStatic,
+                           float& outY) {
+    float x = 0, y = 0;
+    CorrectMotionVector(px, py, depth, mvX, mvY, 1.0f, 1.0f, 200, 100, TestProjection(), TestProjection(),
+                        TestProjection(), Aside(1.0), Aside(0.0), x, y, 1.0f, gateNonStatic);
+    outY = y;
+    return x;
+}
+
+}
+
+TEST(MvObjectMotionRecoveryTest, AMovingObjectEndsUpWithItsOwnMotionOnTopOfTheCameraCorrection) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 8.0f, -4.0f, 2.0f);
+    for (bool gated : {true, false}) {
+        const Recovered r = Final(150, 25, DepthAtMetres2(), -25.0f, 0.0f, cache, gated);
+        EXPECT_EQ(r.outcome, RecoveryOutcome::Applied);
+        EXPECT_NEAR(r.x, 8.0f, 1e-3f);
+        EXPECT_NEAR(r.y, -4.0f, 1e-3f);
+    }
+}
+
+TEST(MvObjectMotionRecoveryTest, ACameraAttachedPixelEndsNoFurtherFromItsSameEyePreviousPositionThanWithoutRecovery) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 30.0f, -12.0f, 2.0f);
+    for (bool gated : {true, false}) {
+        float offY = 0.0f;
+        const float offX = FinalWithoutRecovery(150, 25, DepthAtMetres2(), 0.0f, 0.0f, gated, offY);
+        const Recovered on = Final(150, 25, DepthAtMetres2(), 0.0f, 0.0f, cache, gated);
+        EXPECT_LE(std::hypot(on.x, on.y), std::hypot(offX, offY) + 1e-4f) << gated;
+        EXPECT_EQ(on.x, offX);
+        EXPECT_EQ(on.y, offY);
+    }
+}
+
+TEST(MvObjectMotionRecoveryTest, ADisoccludedBackgroundEndsExactlyWhereTheCameraCorrectionPutsIt) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 142, 25, 8.0f, -4.0f, 2.0f);
+    float offY = 0.0f;
+    const float offX = FinalWithoutRecovery(150, 25, DepthAtMetres6(), -8.3333f, 0.0f, true, offY);
+    const Recovered on = Final(150, 25, DepthAtMetres6(), -8.3333f, 0.0f, cache, true);
+    EXPECT_EQ(on.x, offX);
+    EXPECT_EQ(on.y, offY);
+}
+
+TEST(MvObjectMotionRecoveryTest, AGatedPixelTheCorrectionKeepsIsNotRecovered) {
+    auto cache = EmptyObjectMotionCache();
+    PutTexel(cache, 125, 25, 8.0f, 0.0f, 2.0f);
+    const Recovered r = Final(150, 25, DepthAtMetres2(), -10.0f, 0.0f, cache, true);
+    EXPECT_EQ(r.outcome, RecoveryOutcome::Unavailable);
+    EXPECT_EQ(r.x, -10.0f);
+}
+
 namespace {
 
 using Microsoft::WRL::ComPtr;
