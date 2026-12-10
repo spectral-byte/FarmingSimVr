@@ -1083,6 +1083,323 @@ test("TheHoverLabelAllocatesNothingWhileShowingOnAClickPoint", function()
     end, true)
 end)
 
+local function withWristWatchScene(run)
+    local nextNode, parents, names = 100, {}, {}
+    local function newNode(name, parent)
+        nextNode = nextNode + 1
+        parents[nextNode], names[nextNode] = parent or 0, name
+        return nextNode
+    end
+    local function makeWatchTree()
+        local fileRoot = newNode("wristWatchFile", 0)
+        local root = newNode("wristWatch", fileRoot)
+        for index = 1, 3 do newNode("textLine" .. index, root) end
+        return fileRoot
+    end
+    local function childrenOf(node)
+        local list = {}
+        for child, parent in pairs(parents) do
+            if parent == node then table.insert(list, child) end
+        end
+        table.sort(list)
+        return list
+    end
+    local function copyTree(node, parent)
+        local copy = newNode(names[node], parent)
+        for _, child in ipairs(childrenOf(node)) do copyTree(child, copy) end
+        return copy
+    end
+    local holder = newNode("virtualHand_left", 0)
+    local written = {}
+    local environment = { currentHour = 14, currentMinute = 35 }
+    local mission = { environment = environment, timeScale = 5 }
+    function mission:getEffectiveTimeScale() return self.timeScale end
+    local lineClass = {}
+    lineClass.__index = lineClass
+    function lineClass:setSizeAndScale() end
+    function lineClass:setTextAlignment() end
+    function lineClass:setTextVerticalAlignment() end
+    function lineClass:setColor() end
+    function lineClass:setText(text) table.insert(written, text) end
+    withGlobals({
+        loadI3DFile = function() return makeWatchTree(), 0 end,
+        clone = function(node) return copyTree(node, 0) end,
+        createTransformGroup = function(name) return newNode(name, 0) end,
+        link = function(parent, child) parents[child] = parent end,
+        delete = function(node) parents[node] = nil end,
+        fileExists = function() return true end,
+        entityExists = function(node) return node ~= nil and parents[node] ~= nil end,
+        getParent = function(node) return parents[node] or 0 end,
+        getName = function(node) return names[node] or "" end,
+        getNumOfChildren = function(node) return #childrenOf(node) end,
+        getChildAt = function(node, index) return childrenOf(node)[index + 1] or 0 end,
+        setTranslation = function() end,
+        setQuaternion = function() end,
+        setVisibility = function() end,
+        unlink = function(node) parents[node] = 0 end,
+        RenderText = { ALIGN_CENTER = 1, VERTICAL_ALIGN_MIDDLE = 2 },
+        CharacterLine = { new = function() return setmetatable({}, lineClass) end },
+        g_materialManager = { getFontMaterial = function() return {} end },
+        g_currentMission = mission,
+    }, function()
+        local originalHolder = VRCompanion.getVirtualHandHolder
+        VRCompanion.getVirtualHandHolder = function() return holder end
+        VRCompanion:runSubsystemMapLoad()
+        local ok, err = pcall(run, { written = written, environment = environment, mission = mission, parents = parents, holder = holder })
+        VRCompanion.getVirtualHandHolder = originalHolder
+        VRCompanion:runSubsystemMapUnload()
+        VRCompanion.wristWatchWrist = VRCompanion.DEFAULT_WRIST_WATCH_WRIST
+        assert(ok, tostring(err))
+    end)
+end
+
+test("TheWristWatchAllocatesNothingWhileTheTimeAndItsScaleStandStillAndOnAChangeItWritesTheNewTime", function()
+    withWristWatchScene(function(scene)
+        local written, environment = scene.written, scene.environment
+        VRCompanion:updateWristWatch(16.6)
+        assert(written[#written] == "14:35 x5", "the face shows the time and its scale: " .. tostring(written[#written]))
+        local writes = #written
+        local bytes = bytesAllocatedOver(UPDATES, function() VRCompanion:updateWristWatch(16.6) end)
+        assert(#written == writes, "nothing is written while the time stands")
+        assert(bytes <= SLACK_BYTES, string.format("the Wrist Watch allocated %d bytes over %d updates with the time standing still", bytes, UPDATES))
+        environment.currentMinute = 36
+        VRCompanion:updateWristWatch(16.6)
+        assert(written[#written] == "14:36 x5", "and the new minute is written: " .. tostring(written[#written]))
+        scene.mission.timeScale = 15
+        VRCompanion:updateWristWatch(16.6)
+        assert(written[#written] == "14:36 x15", "and the new scale is written: " .. tostring(written[#written]))
+    end)
+end)
+
+test("TheWristWatchSwitchedOffAllocatesNothingAndIsUnlinkedAndWritesNothingEvenWhenTheTimeMoves", function()
+    withWristWatchScene(function(scene)
+        local written, environment = scene.written, scene.environment
+        VRCompanion:updateWristWatch(16.6)
+        local writes = #written
+        VRCompanion:setWristWatchWrist("off", false)
+        local bytes = bytesAllocatedOver(UPDATES, function()
+            environment.currentMinute = (environment.currentMinute + 1) % 60
+            VRCompanion:updateWristWatch(16.6)
+        end)
+        assert(#written == writes, "nothing is written while the watch is off")
+        assert(bytes <= SLACK_BYTES, string.format("the switched-off Wrist Watch allocated %d bytes over %d updates", bytes, UPDATES))
+        local linked = 0
+        for node, parent in pairs(scene.parents) do
+            if parent == scene.holder then linked = linked + 1 end
+        end
+        assert(linked == 0, "nothing hangs below the hand")
+    end)
+end)
+
+test("TheWristWatchAllocatesNothingOnFootOrInAVehicleWhileTheMoneyStandsStillAndOnAChangeItWritesTheNewAmount", function()
+    local nextNode, parents, names = 100, {}, {}
+    local function newNode(name, parent)
+        nextNode = nextNode + 1
+        parents[nextNode], names[nextNode] = parent or 0, name
+        return nextNode
+    end
+    local function makeWatchTree()
+        local fileRoot = newNode("wristWatchFile", 0)
+        local root = newNode("wristWatch", fileRoot)
+        for index = 1, 3 do newNode("textLine" .. index, root) end
+        return fileRoot
+    end
+    local function childrenOf(node)
+        local list = {}
+        for child, parent in pairs(parents) do
+            if parent == node then table.insert(list, child) end
+        end
+        table.sort(list)
+        return list
+    end
+    local function copyTree(node, parent)
+        local copy = newNode(names[node], parent)
+        for _, child in ipairs(childrenOf(node)) do copyTree(child, copy) end
+        return copy
+    end
+    local holder = newNode("virtualHand_left", 0)
+    local written = {}
+    local balance = 1234567
+    local mission = { environment = { currentHour = 14, currentMinute = 35 } }
+    function mission:getFarmId() return 1 end
+    local farm = {}
+    function farm:getBalance() return balance end
+    local farmManager = {}
+    function farmManager:getFarmById(id) return farm end
+    local i18n = {}
+    function i18n:formatMoney(value, decimals, addCurrency)
+        return tostring(math.floor(value + 0.5))
+    end
+    local lineClass = {}
+    lineClass.__index = lineClass
+    function lineClass:setSizeAndScale() end
+    function lineClass:setTextAlignment() end
+    function lineClass:setTextVerticalAlignment() end
+    function lineClass:setColor() end
+    function lineClass:setText(text) table.insert(written, text) end
+    withGlobals({
+        loadI3DFile = function() return makeWatchTree(), 0 end,
+        clone = function(node) return copyTree(node, 0) end,
+        createTransformGroup = function(name) return newNode(name, 0) end,
+        link = function(parent, child) parents[child] = parent end,
+        delete = function(node) parents[node] = nil end,
+        fileExists = function() return true end,
+        entityExists = function(node) return node ~= nil and parents[node] ~= nil end,
+        getParent = function(node) return parents[node] or 0 end,
+        getName = function(node) return names[node] or "" end,
+        getNumOfChildren = function(node) return #childrenOf(node) end,
+        getChildAt = function(node, index) return childrenOf(node)[index + 1] or 0 end,
+        setTranslation = function() end,
+        setQuaternion = function() end,
+        RenderText = { ALIGN_CENTER = 1, VERTICAL_ALIGN_MIDDLE = 2 },
+        CharacterLine = { new = function() return setmetatable({}, lineClass) end },
+        g_materialManager = { getFontMaterial = function() return {} end },
+        g_currentMission = mission,
+        g_farmManager = farmManager,
+        g_i18n = i18n,
+        FarmManager = { SPECTATOR_FARM_ID = 0 },
+    }, function()
+        local originalHolder = VRCompanion.getVirtualHandHolder
+        VRCompanion.getVirtualHandHolder = function() return holder end
+        VRCompanion:runSubsystemMapLoad()
+        local ok, err = pcall(function()
+            VRCompanion:updateWristWatch(16.6)
+            assert(written[#written] == "1234567", "the face shows the money: " .. tostring(written[#written]))
+            local writes = #written
+            local bytes = bytesAllocatedOver(UPDATES, function() VRCompanion:updateWristWatch(16.6) end)
+            assert(#written == writes, "nothing is written while the money stands")
+            assert(bytes <= SLACK_BYTES, string.format("the Wrist Watch allocated %d bytes over %d updates with the money standing still", bytes, UPDATES))
+            balance = 1234568
+            VRCompanion:updateWristWatch(16.6)
+            assert(written[#written] == "1234568", "and the new amount is written: " .. tostring(written[#written]))
+
+            mission.controlledVehicle = {}
+            VRCompanion:updateWristWatch(16.6)
+            assert(written[#written] == "", "a vehicle takes the money line off: " .. tostring(written[#written]))
+            writes = #written
+            bytes = bytesAllocatedOver(UPDATES, function() VRCompanion:updateWristWatch(16.6) end)
+            assert(#written == writes, "nothing is written in a vehicle while nothing changed")
+            assert(bytes <= SLACK_BYTES, string.format("the Wrist Watch allocated %d bytes over %d updates in a vehicle", bytes, UPDATES))
+        end)
+        VRCompanion.getVirtualHandHolder = originalHolder
+        VRCompanion:runSubsystemMapUnload()
+        assert(ok, tostring(err))
+    end)
+end)
+
+test("TheWristWatchInAVehicleAllocatesNothingWhileTheFuelAndTheFillLevelStandStillAndWritesTheNewFillLevelWhenItChanges", function()
+    local nextNode, parents, names = 100, {}, {}
+    local function newNode(name, parent)
+        nextNode = nextNode + 1
+        parents[nextNode], names[nextNode] = parent or 0, name
+        return nextNode
+    end
+    local function makeWatchTree()
+        local fileRoot = newNode("wristWatchFile", 0)
+        local root = newNode("wristWatch", fileRoot)
+        for index = 1, 3 do newNode("textLine" .. index, root) end
+        return fileRoot
+    end
+    local function childrenOf(node)
+        local list = {}
+        for child, parent in pairs(parents) do
+            if parent == node then table.insert(list, child) end
+        end
+        table.sort(list)
+        return list
+    end
+    local function copyTree(node, parent)
+        local copy = newNode(names[node], parent)
+        for _, child in ipairs(childrenOf(node)) do copyTree(child, copy) end
+        return copy
+    end
+    local holder = newNode("virtualHand_left", 0)
+    local written = {}
+    local lineClass = {}
+    lineClass.__index = lineClass
+    function lineClass:setSizeAndScale() end
+    function lineClass:setTextAlignment() end
+    function lineClass:setTextVerticalAlignment() end
+    function lineClass:setColor() end
+    function lineClass:setText(text) table.insert(written, self.name .. text) end
+    local lineCount = 0
+    local fillType = { UNKNOWN = 0, DIESEL = 1, DEF = 2, WHEAT = 3, FERTILIZER = 4 }
+    local fuel = { level = 78, capacity = 100 }
+    local grain = { level = 640, capacity = 1000 }
+    local fertilizer = { level = 300, capacity = 0 }
+    local trailer = {
+        getFillLevelInformation = function(self, display)
+            display:addFillLevel(fillType.WHEAT, grain.level, grain.capacity, 1, false, nil, nil, nil)
+            display:addFillLevel(fillType.FERTILIZER, fertilizer.level, fertilizer.capacity, 1, false, nil, nil, nil)
+        end,
+    }
+    local vehicle = {
+        getConsumerFillUnitIndex = function(self, type) return (type == fillType.DIESEL and 1) or (type == fillType.DEF and 2) or nil end,
+        getFillUnitFillLevel = function(self, unit) return fuel.level end,
+        getFillUnitCapacity = function(self, unit) return fuel.capacity end,
+        getFillLevelInformation = function(self, display)
+            display:addFillLevel(fillType.DIESEL, fuel.level, fuel.capacity, 1, false, nil, nil, nil)
+            display:addFillLevel(fillType.DEF, 5, 20, 1, false, nil, nil, nil)
+            trailer:getFillLevelInformation(display)
+        end,
+    }
+    local titles = { [1] = "Diesel", [2] = "DEF", [3] = "Wheat" }
+    withGlobals({
+        loadI3DFile = function() return makeWatchTree(), 0 end,
+        clone = function(node) return copyTree(node, 0) end,
+        createTransformGroup = function(name) return newNode(name, 0) end,
+        link = function(parent, child) parents[child] = parent end,
+        delete = function(node) parents[node] = nil end,
+        fileExists = function() return true end,
+        entityExists = function(node) return node ~= nil and parents[node] ~= nil end,
+        getParent = function(node) return parents[node] or 0 end,
+        getName = function(node) return names[node] or "" end,
+        getNumOfChildren = function(node) return #childrenOf(node) end,
+        getChildAt = function(node, index) return childrenOf(node)[index + 1] or 0 end,
+        setTranslation = function() end,
+        setQuaternion = function() end,
+        RenderText = { ALIGN_CENTER = 1, VERTICAL_ALIGN_MIDDLE = 2 },
+        CharacterLine = { new = function()
+            lineCount = lineCount + 1
+            return setmetatable({ name = "line" .. lineCount .. ":" }, lineClass)
+        end },
+        g_materialManager = { getFontMaterial = function() return {} end },
+        g_currentMission = { environment = { currentHour = 14, currentMinute = 35 }, controlledVehicle = vehicle },
+        FillType = fillType,
+        g_fillTypeManager = { getFillTypeTitleByIndex = function(self, index) return titles[index] end },
+    }, function()
+        local originalHolder = VRCompanion.getVirtualHandHolder
+        VRCompanion.getVirtualHandHolder = function() return holder end
+        VRCompanion:runSubsystemMapLoad()
+        local ok, err = pcall(function()
+            VRCompanion:updateWristWatch(16.6)
+            local text = table.concat(written, "|")
+            assert(text:find("line2:78%%", 1, false) ~= nil, "the fuel is on the second line: " .. text)
+            assert(text:find("line3:Wheat 64%%", 1, false) ~= nil, "the fill level is on the third line: " .. text)
+            local writes = #written
+            local bytes = bytesAllocatedOver(UPDATES, function() VRCompanion:updateWristWatch(16.6) end)
+            assert(#written == writes, "nothing is written while the levels stand")
+            assert(bytes <= SLACK_BYTES, string.format("the Wrist Watch in a vehicle allocated %d bytes over %d updates with the levels standing still", bytes, UPDATES))
+            grain.level = 650
+            VRCompanion:updateWristWatch(16.6)
+            assert(written[#written] == "line3:Wheat 65%", "and the new fill level is written: " .. tostring(written[#written]))
+
+            fertilizer.capacity = 1000
+            VRCompanion:updateWristWatch(16.6)
+            assert(written[#written] == "line2:78% 30%", "a second fill level goes beside the fuel: " .. tostring(written[#written]))
+            writes = #written
+            bytes = bytesAllocatedOver(UPDATES, function() VRCompanion:updateWristWatch(16.6) end)
+            assert(#written == writes, "nothing is written while two levels stand")
+            assert(bytes <= SLACK_BYTES, string.format("the Wrist Watch with two fill levels allocated %d bytes over %d updates with the levels standing still", bytes, UPDATES))
+            fertilizer.level = 310
+            VRCompanion:updateWristWatch(16.6)
+            assert(written[#written] == "line2:78% 31%", "and a new second level is written: " .. tostring(written[#written]))
+        end)
+        VRCompanion.getVirtualHandHolder = originalHolder
+        VRCompanion:runSubsystemMapUnload()
+        assert(ok, tostring(err))
+    end)
+end)
 
 print(string.format("Summary: %d passed, %d failed", passed, failed))
 assert(failed == 0, string.format("%d tests failed in test_per_update_allocations.luau", failed))

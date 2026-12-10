@@ -30,6 +30,10 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
     model_loading          the engine's model loading and node functions the Virtual Hands use (StubModel), on top of
                            the scene graph: a loadable hand model with finger joints, clones, visibility, scale, world
                            transforms, joint rotations, shadow flags, and a model that is missing, failing or lacking joints
+    wrist_watch_text       the game's font material and CharacterLine, recording the text each line is given (StubWatchText;
+                           run after scene_graph and model_loading)
+    mission_environment    g_currentMission.environment with the game's hour and minute, and its time scale (StubEnvironment)
+    farm_money             the player's farm, its balance and g_i18n:formatMoney in an English and a German format (StubFarm)
     interactive_control    a stand-in for the Interactive Control mod's Click Point class and manager (StubIC), with a
                            mismatched variant
     input_binding          a stand-in for g_inputBinding and Binding (StubInput), shaped after the finding of spike #99:
@@ -868,6 +872,67 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
 - **`STUB_METRES_PER_UNIT`**: The shipped LEFT model's geometry, in the glove's original units (about 2.1 units from the wrist to the middle fingertip) and in the file's own axes: fingers along -Z, the palm facing -Y (the back of the hand +Y), the thumb on the +X side. The numbers are the model's bone positions and mesh bounds as the Blender file gives them, in the exporter's Y-up axes. The shipped files are these times 0.0875 m per unit (a real hand is about 0.19 m long), so buildHand scales them; the right hand is mirrored across X = 0.
 - **`buildHand`, `local x, y, z = 0, 0, 0`**: the model's relaxed pose, like the shipped one's: each joint flexed a little relative to its parent (a NEGATIVE turn about X is toward the palm in this model; the shipped file has -3 to -9, -15 to -21 and -14 to -21 degrees for the three segments), with a small twist. The bones run along their local -Z, as the shipped ones do. The first joint sits at the finger's knuckle.
 - **`StubModel.curlOfNode`, `return -2 * math.atan2(x, w)`**: a negative turn about X flexes this model's fingers toward the palm, so that is a positive curl
+- **`buildWatch`, `StubModel.watchLoads`, `StubModel.watchClones`, `StubModel.watch()`**: the Wrist Watch's file (spectral-byte/FarmingSimVr-issues#340): a file name containing `WristWatch` loads a stand-in for `WristWatch.i3d` instead of a hand, a file root whose first child is the root `wristWatch` with the shapes `case`, `face` and `strap` (casting no shadows, like the shipped file) and the transform groups `textLine1..3` at the shipped file's positions. The file obeys `fileExists`, `missingFiles`, `failLoad` and `failFiles` like the hand files. Its loads and clones are kept in their own lists, not in `StubModel.loads` and `StubModel.clones`, so that the tests that count the hands' loads and clones, and `StubModel.hands()` and `StubModel.model()`, see no difference. `StubModel.watch()` is the newest clone that still exists, or nil.
+
+### `tests/stubs/wrist_watch_text.luau`
+
+- **the file**:
+
+  ```text
+  The game's text on a model for the Wrist Watch. Run after scene_graph.luau (and model_loading.luau, for the watch's nodes).
+
+    StubWatchText.fontAvailable (default true)   what g_materialManager:getFontMaterial(name) answers: a font material, or nil
+                                                 as the game's does until its fonts have loaded
+    StubWatchText.fontRequests                   the font names asked for, in order
+    StubWatchText.lines                          every CharacterLine made: { linkNode, rootNode, fontMaterial, numCharacters,
+                                                 texts (every setText call), setTextCalls, shown }
+    StubWatchText.line(n) -> line                the newest line that still exists below the watch's node textLine<n>
+    StubWatchText.shown(n) -> string             what that line shows
+    StubWatchText.setTextCalls() -> number       the setText calls of every line made, the first (empty) one of each included
+    StubWatchText.liveLines() -> number          how many lines' root nodes still exist (deleting the watch deletes them)
+  ```
+
+- **`CharacterLine.new`, `line:setText("")`**: the game's `CharacterLine.new` writes the empty text once itself, so each line starts with `setTextCalls` 1. A test that counts writes compares two readings of `StubWatchText.setTextCalls()` and never the absolute number.
+- **`Line:setText`, `shown`**: the game's `setText` fills the glyph shapes from the right end of the text and there are `numCharacters` of them, so a text longer than that shows only its last characters: `shown` is that tail, which is what a face with too short a line would show. It asserts it is given a string. The stub makes no glyph shapes, so it never calls `setScale` (the real one does, on its glyphs only).
+- **`RenderText`**: defined if the game's table is not there (the text_draw stub defines the same values).
+
+### `tests/stubs/mission_environment.luau`
+
+- **the file**: `StubEnvironment.set(hour, minute)` makes `g_currentMission.environment` with `currentHour` and `currentMinute`, the two fields the Wrist Watch reads from the game's mission environment; `StubEnvironment.remove()` takes the environment away, as it is while a map is loading. `StubEnvironment.setTimeScale(scale)` gives `g_currentMission` the game's `getEffectiveTimeScale()`, answering `scale`; `nil` takes it away (the default, so the other tests see the time alone) and `"raises"` makes it raise. It keeps the rest of `g_currentMission` as it is: the scene graph stub builds the controlled vehicle there.
+
+
+### `tests/stubs/farm_money.luau`
+
+- **the file**: the Wrist Watch's money line of spectral-byte/FarmingSimVr-issues#342 reads three things from the game and the stub makes all three: `g_currentMission:getFarmId()`, `g_farmManager:getFarmById(id):getBalance()` and `g_i18n:formatMoney(value, decimals, addCurrency, prefixCurrencySymbol)`, plus `FarmManager.SPECTATOR_FARM_ID` (0). `StubFarm.set(balance)` sets the balance of the current farm, `setLocale('en' | 'de' | 'fr' | 'pl' | 'cs')` switches the formatter, `spectate()` makes the player a spectator, `available = false` makes the farm manager answer nil for the farm, and `formatCalls` counts the formatter's calls so a test can show that no text is built while the money stands still. `raises.format` and `raises.balance` make the formatter and `getBalance` raise, for the test that the money read leaves the line as it was. The three added locales group thousands the way their languages do: `fr` with a narrow no-break space (U+202F), `pl` with a no-break space (U+00A0) and a symbol that it writes even when `addCurrency` is false (`alwaysSymbol`), `cs` with a plain space; the grouping is built from the digits and not reversed as a string, because reversing a multi-byte separator breaks it. Run after scene_graph.luau; it adds `formatMoney` to an existing `g_i18n` table instead of replacing it.
+- **`formatMoney`**: modelled on the game's call signature and on how its callers use it (`TextElement.lua`, `ProductionPoint.lua`), not on a measured output: English groups thousands with `,`, writes the decimal with `.` and puts `$` in front; German groups with `.`, uses `,` for the decimal and puts a space and a euro sign behind (the symbols are there so that a test sees the mod throw them away). The game's real output, in every language, is unchecked off-device and belongs to the headset check of spectral-byte/FarmingSimVr-issues#344.
+
+### `tests/stubs/wrist_watch_vehicle.luau`
+
+- **the file**:
+
+  ```text
+  The game's fill types and a controlled vehicle's fill units for the Wrist Watch's vehicle lines (spectral-byte/FarmingSimVr-issues#341).
+  Run after scene_graph.luau, which makes the controlled vehicle.
+
+    FillType                                      the game's table: UNKNOWN = 0 and the names DIESEL, ELECTRICCHARGE, METHANE, DEF, AIR,
+                                                  WHEAT, BARLEY, SILAGE, CHAFF, SUGARBEET, CLOVER, OIL, FERTILIZER, STRAW, WATER, LIQUIDMANURE
+    g_fillTypeManager:getFillTypeTitleByIndex(i)  the title in StubFill.language ("en" or "de"), or nil
+    StubFill.titles[NAME][language]               the title table, a test adds a language to it
+    StubFill.equip(vehicle, { units, consumers, implements }) -> vehicle
+                                                  gives the vehicle getFillLevelInformation, getFillUnitFillLevel/Capacity and, when consumers
+                                                  is given, getConsumerFillUnitIndex; vehicle.fill holds the three lists, and a test changes them
+    StubFill.tractor(vehicle, { diesel, def, air, units, implements }) -> vehicle
+                                                  a motorized vehicle: unit 1 diesel at 100 capacity, DEF and air units when asked for, each of
+                                                  them a consumer, then the extra units
+    StubFill.trailer({ units, implements }) -> vehicle
+                                                  an Implement: fill units but no consumers
+    StubFill.raises.fuel / .fill / .title         a call that raises: the fuel level, the fill level information, the title lookup
+    StubFill.informationCalls, StubFill.titleCalls   how often the game was asked
+  ```
+
+- **`getFillLevelInformation`**: the game's `FillUnit:getFillLevelInformation` followed by `AttacherJoints:getFillLevelInformation`: the vehicle's own units in order, each as `display:addFillLevel(fillType, level, capacity, precision, maxReached, nil, nil, nil)` (three arguments for a unit with `threeArguments`, as the callers other than FillUnit pass), then each Implement of `fill.implements` in list order. A unit with no capacity or `showOnHud = false` is not listed; an empty unit with no fill type that supports exactly one type reports that type, and one that supports several reports `FillType.UNKNOWN`, as the game's does.
+- **`StubFill.equip`, `vehicle.getConsumerFillUnitIndex = nil`**: a vehicle equipped again without consumers loses the function, as a trailer has none, so a test can turn a tractor into one.
+- **`StubFill.titles`, the German titles**: written with the UTF-8 bytes of the game's own German texts (umlauts and the sharp s) because the mod has to handle what the game's `getFillTypeTitleByIndex` answers; the fill types other than the vehicle's fuel are a few real ones chosen for their umlauts and for their length. `SEEDS` (Seeds, Saatgut) is there for the cart of the tests with several fill levels; the seeder there uses a crop type for its seed unit, as the game reports the selected seed.
 
 ### `tests/stubs/object_grab_helpers.luau`
 
