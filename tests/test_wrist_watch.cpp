@@ -406,3 +406,117 @@ TEST_F(CompanionModTest, TheWristWatchIsOnePlacementForBothPassesUnderSequential
             "the watch moved with the vehicle although no update ran")
     )luau", "=sameInBothPasses"), 0);
 }
+
+TEST_F(CompanionModTest, VrWristWatchOffHidesAndUnlinksTheWatchInTheSameUpdateAndOnShowsItAgainOnTheWristTheToolHandLeavesFree) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge));
+    SetGameTime(10000);
+    PICK_UP_BOTH_HANDS();
+    ASSERT_EQ(EvalLua(L, "watchIsShown()"), "true") << "a new install has the watch on";
+    ASSERT_EQ(RunLuauChunk(L, "_G.watchBefore = watchNode()", "=remember"), 0);
+
+    ASSERT_EQ(RunLuauChunk(L, "runCommand('vrWristWatch', 'off')", "=off"), 0);
+    EXPECT_EQ(EvalLua(L, "tostring(watchIsShown()) .. tostring(StubModel.isShown(watchBefore)) .. tostring(watchParent())"), "falsefalse0")
+        << "hidden and unlinked at once";
+    FRAMES(5);
+    EXPECT_EQ(EvalLua(L, "tostring(watchIsShown()) .. tostring(watchParent())"), "false0") << "and it stays so";
+    EXPECT_EQ(EvalLua(L, "tostring(handIsShown('left') and handIsShown('right'))"), "true") << "the Virtual Hands are unaffected";
+
+    ASSERT_EQ(RunLuauChunk(L, "runCommand('vrToolHand', 'left')", "=toolHandLeft"), 0);
+    FRAMES(2);
+    EXPECT_EQ(EvalLua(L, "tostring(watchIsShown()) .. tostring(watchParent())"), "false0") << "a Tool Hand swap does not bring it back";
+
+    ASSERT_EQ(RunLuauChunk(L, "runCommand('vrWristWatch', 'on')", "=on"), 0);
+    EXPECT_EQ(EvalLua(L, "tostring(watchIsShown()) .. tostring(watchParent() == handNode('right'))"), "truetrue")
+        << "back at once, on the wrist the Tool Hand dictates";
+    EXPECT_EQ(EvalLua(L, "tostring(watchNode() == watchBefore) .. #StubModel.watchClones .. StubWatchText.shown(1)"), "true114:35")
+        << "the same watch, with its face";
+    FRAMES(2);
+    EXPECT_EQ(EvalLua(L, "tostring(watchIsShown()) .. tostring(watchParent() == handNode('right'))"), "truetrue");
+}
+
+TEST_F(CompanionModTest, AWristWatchSwitchedOffBeforeTheHandsAppearIsNeverBuiltAndOnPutsItOnTheWrist) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge));
+    ASSERT_EQ(RunLuauChunk(L, "runCommand('vrWristWatch', 'off')", "=off"), 0);
+    SetGameTime(10000);
+    PICK_UP_BOTH_HANDS();
+    FRAMES(3);
+    EXPECT_EQ(EvalLua(L, "tostring(watchIsShown()) .. #StubModel.watchClones .. StubWatchText.liveLines()"), "false00") << "nothing is built while it is off";
+
+    ASSERT_EQ(RunLuauChunk(L, "runCommand('vrWristWatch', 'on')", "=on"), 0);
+    FRAMES(1);
+    EXPECT_EQ(EvalLua(L, "tostring(watchParent() == handNode('left')) .. tostring(watchIsShown()) .. StubWatchText.shown(1)"), "truetrue14:35");
+}
+
+TEST_F(CompanionModTest, VrWristWatchWithoutAnArgumentReportsOnOrOffTheWristAndTheTextOfEachLineAndChangesNothing) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge, "StubScene.cab({})", 9, 5));
+    ASSERT_EQ(RunLuauChunk(L, R"luau(
+        _G.shownTexts = {}
+        g_currentMission.showBlinkingWarning = function(_, text) table.insert(_G.shownTexts, text) end
+    )luau", "=notifications"), 0);
+    SetGameTime(10000);
+    PICK_UP_BOTH_HANDS();
+
+    const std::string on = EvalLua(L, "runCommand('vrWristWatch')");
+    EXPECT_NE(on.find("is on"), std::string::npos) << on;
+    EXPECT_NE(on.find("left wrist"), std::string::npos) << on;
+    EXPECT_NE(on.find("09:05"), std::string::npos) << "the first line's text: " << on;
+    EXPECT_NE(on.find("vrWristWatch <on|off>"), std::string::npos) << "with the usage: " << on;
+
+    ASSERT_EQ(RunLuauChunk(L, "runCommand('vrToolHand', 'left')", "=toolHandLeft"), 0);
+    ASSERT_EQ(RunLuauChunk(L, "StubEnvironment.set(23, 59)", "=clock"), 0);
+    FRAMES(1);
+    const std::string moved = EvalLua(L, "runCommand('vrWristWatch', 'status')");
+    EXPECT_NE(moved.find("right wrist"), std::string::npos) << moved;
+    EXPECT_NE(moved.find("23:59"), std::string::npos) << "what the line was last given: " << moved;
+    EXPECT_EQ(moved.find("09:05"), std::string::npos) << moved;
+
+    ASSERT_EQ(RunLuauChunk(L, "runCommand('vrWristWatch', 'off')", "=off"), 0);
+    ASSERT_EQ(RunLuauChunk(L, "_G.shownTexts = {}", "=forgetNotification"), 0);
+    const std::string off = EvalLua(L, "runCommand('vrWristWatch')");
+    EXPECT_NE(off.find("is off"), std::string::npos) << off;
+    EXPECT_NE(off.find("right wrist"), std::string::npos) << off;
+    EXPECT_EQ(EvalLua(L, "#shownTexts"), "0") << "a report shows no notification";
+    EXPECT_EQ(EvalLua(L, "tostring(VRCompanion.wristWatchEnabled)"), "false") << "and changes nothing";
+}
+
+TEST_F(CompanionModTest, VrWristWatchRefusesAnInvalidArgumentWithTheUsageAndChangesNothingSavesNothingAndShowsNothing) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge));
+    ASSERT_EQ(RunLuauChunk(L, R"luau(
+        _G.shownTexts = {}
+        g_currentMission.showBlinkingWarning = function(_, text) table.insert(_G.shownTexts, text) end
+        _G.savedXml['vrSettings.wristWatch'] = nil
+    )luau", "=notifications"), 0);
+    SetGameTime(10000);
+    PICK_UP_BOTH_HANDS();
+
+    for (const char* argument : { "perhaps", "2", "onn" }) {
+        SCOPED_TRACE(argument);
+        EXPECT_EQ(EvalLua(L, std::string("runCommand('vrWristWatch', '") + argument + "')"), "Usage: vrWristWatch <on|off>");
+    }
+    EXPECT_EQ(EvalLua(L, "#shownTexts"), "0");
+    EXPECT_EQ(EvalLua(L, "tostring(VRCompanion.wristWatchEnabled) .. tostring(watchIsShown())"), "truetrue");
+    EXPECT_EQ(EvalLua(L, "tostring(savedXml['vrSettings.wristWatch'])"), "nil");
+}
+
+TEST_F(CompanionModTest, VrWristWatchShowsOneNotificationForEachChangeAndSavesTheSetting) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge));
+    ASSERT_EQ(RunLuauChunk(L, R"luau(
+        _G.shownTexts = {}
+        g_currentMission.showBlinkingWarning = function(_, text) table.insert(_G.shownTexts, text) end
+        _G.reply = runCommand('vrWristWatch', 'off')
+    )luau", "=off"), 0);
+    EXPECT_EQ(EvalLua(L, "#shownTexts"), "1");
+    EXPECT_NE(EvalLua(L, "shownTexts[1]").find("Wrist Watch"), std::string::npos);
+    EXPECT_EQ(EvalLua(L, "tostring(savedXml['vrSettings.wristWatch'])"), "false");
+    EXPECT_NE(EvalLua(L, "reply").find("off"), std::string::npos);
+}
