@@ -28,6 +28,19 @@ function Edit-Model([string]$dir, [string]$pattern, [string]$replacement) {
     [IO.File]::WriteAllText($path, $regex.Replace($text, $replacement, 1), [Text.Encoding]::GetEncoding("iso-8859-1"))
 }
 
+function Find-Blender {
+    if ($env:BLENDER -and (Test-Path $env:BLENDER)) { return $env:BLENDER }
+    $onPath = Get-Command blender -ErrorAction SilentlyContinue
+    if ($onPath) { return $onPath.Source }
+    foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+        if (-not $root) { continue }
+        $found = Get-ChildItem (Join-Path $root "Blender Foundation") -Filter blender.exe -Recurse -Depth 2 -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending | Select-Object -First 1
+        if ($found) { return $found.FullName }
+    }
+    return $null
+}
+
 function Invoke-WatchCheck([string]$dir) {
     Invoke-ScriptInProcess -ScriptPath $script -Parameters @{ ModelsDirectory = $dir }
 }
@@ -159,6 +172,31 @@ try {
         $dir = New-ScratchModels
         Edit-Model $dir '(<TransformGroup name="wristWatch")' '$1 translation="0 0.04 0" rotation="0 180 0"'
         Assert-Rejected (Invoke-WatchCheck $dir) @("wristWatch", "translation", "rotation")
+    }
+    $rebuildCase = "rebuilding the model with Blender passes the check and gives the shipped .i3d byte for byte, line endings aside"
+    $blender = Find-Blender
+    if ($null -eq $blender) {
+        if (-not $Filter -or $rebuildCase -like $Filter) {
+            Write-Host "SKIP  $rebuildCase -- Blender was not found (put blender on the PATH or set BLENDER to its path)"
+        }
+    } else {
+        Test-Case $rebuildCase {
+            $out = Join-Path $scratch "rebuilt"
+            $log = Join-Path $scratch "blender.log"
+            $process = Start-Process -FilePath $blender -Wait -PassThru -NoNewWindow -RedirectStandardOutput $log `
+                -RedirectStandardError (Join-Path $scratch "blender-errors.log") `
+                -ArgumentList @("-b", "--python", "`"$(Join-Path $PSScriptRoot "build_wrist_watch.py")`"", "--", "`"$out`"")
+            if ($process.ExitCode -ne 0 -or -not (Test-Path (Join-Path $out "WristWatch.i3d"))) {
+                throw "Blender did not build the model (exit $($process.ExitCode)): $(Get-Content $log -Raw) $(Get-Content (Join-Path $scratch 'blender-errors.log') -Raw)"
+            }
+            Assert-Passed (Invoke-WatchCheck $out)
+            $latin1 = [Text.Encoding]::GetEncoding("iso-8859-1")
+            $rebuilt = $latin1.GetString([IO.File]::ReadAllBytes((Join-Path $out "WristWatch.i3d"))).Replace("`r`n", "`n")
+            $shipped = $latin1.GetString([IO.File]::ReadAllBytes((Join-Path $shippedModels "WristWatch.i3d"))).Replace("`r`n", "`n")
+            if ($rebuilt -cne $shipped) {
+                throw "the rebuilt WristWatch.i3d differs from the shipped one ($($rebuilt.Length) and $($shipped.Length) bytes): rebuild and copy both files, or fix the script"
+            }
+        }
     }
 } finally {
     Remove-Item $scratch -Recurse -Force -ErrorAction SilentlyContinue
