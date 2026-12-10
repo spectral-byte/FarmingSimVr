@@ -100,7 +100,8 @@ Write-Host "[Package] Staged LICENSE"
 
 Push-Location $companionDir
 try {
-    Invoke-Tar "$bundleDir\mods\FS25_VRCompanion.zip" @("modDesc.xml", "icon_vr.png", "src/*.lua", "models/*", "-C", $repoRoot, "LICENSE")
+    Invoke-NativeCommand { tar.exe -a -cf "$bundleDir\mods\FS25_VRCompanion.zip" modDesc.xml icon_vr.png src/*.lua models/* -C $repoRoot LICENSE }
+    Assert-TarSucceeded "$bundleDir\mods\FS25_VRCompanion.zip"
     Copy-Item "$bundleDir\mods\FS25_VRCompanion.zip" "$releaseDir\FS25_VRCompanion.zip" -Force
     Write-Host "[Package] Packaged FS25_VRCompanion.zip"
 } finally {
@@ -379,14 +380,16 @@ Set-Content -Path "$bundleDir\README.txt" -Value $readmeContent -Encoding utf8
 $zipBundle = Join-Path $releaseDir "$bundleName.zip"
 Push-Location $bundleDir
 try {
-    Invoke-Tar $zipBundle @("x64/version.dll", "mods/FS25_VRCompanion.zip", "README.txt", "LICENSE", "THIRD_PARTY_NOTICES.txt")
+    Invoke-NativeCommand { tar.exe -a -cf $zipBundle x64/version.dll mods/FS25_VRCompanion.zip README.txt LICENSE THIRD_PARTY_NOTICES.txt }
+    Assert-TarSucceeded $zipBundle
     Write-Host "[Package] Created $zipBundle"
 } finally {
     Pop-Location
 }
 
 $symbolsZip = Join-Path $releaseDir "${bundleName}_Symbols.zip"
-Invoke-Tar $symbolsZip @("-C", $releaseDir, "version.pdb")
+Invoke-NativeCommand { tar.exe -a -cf $symbolsZip -C $releaseDir version.pdb }
+Assert-TarSucceeded $symbolsZip
 Write-Host "[Package] Created $symbolsZip"
 
 $iscc = @(

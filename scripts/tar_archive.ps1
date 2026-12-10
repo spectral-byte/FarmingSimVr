@@ -8,8 +8,7 @@ function Invoke-NativeCommand([scriptblock]$Command) {
     }
 }
 
-function Invoke-Tar([string]$ZipPath, [string[]]$Arguments) {
-    Invoke-NativeCommand { & tar.exe -a -cf $ZipPath @Arguments }
+function Assert-TarSucceeded([string]$ZipPath) {
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $ZipPath)) {
         $exitCode = $LASTEXITCODE
         Remove-Item -LiteralPath $ZipPath -Force -ErrorAction SilentlyContinue

@@ -74,7 +74,8 @@ $destZip = Join-Path $modsDir "FS25_VRCompanion.zip"
 
 Push-Location $companionDir
 try {
-    Invoke-Tar $destZip @("modDesc.xml", "icon_vr.png", "src/*.lua", "models/*")
+    Invoke-NativeCommand { tar.exe -a -cf $destZip modDesc.xml icon_vr.png src/*.lua models/* }
+    Assert-TarSucceeded $destZip
     Write-Host "[Deploy] Packaged and deployed FS25_VRCompanion.zip to $modsDir"
 } finally {
     Pop-Location
