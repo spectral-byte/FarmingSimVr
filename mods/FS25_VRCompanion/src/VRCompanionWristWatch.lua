@@ -39,6 +39,7 @@ local function newState()
         fontLogged = false,
         hour = nil,
         minute = nil,
+        money = nil,
     }
 end
 
@@ -129,7 +130,7 @@ local function buildWatch(self)
     state.root = root
     state.lines = {}
     state.hand = nil
-    state.hour, state.minute = nil, nil
+    state.hour, state.minute, state.money = nil, nil, nil
     local ok, err = pcall(buildLines, self, root, font)
     if not ok then
         deleteNode(root)
@@ -169,6 +170,47 @@ local function writeTime()
     writeLine(1, string.format("%02d:%02d", hour, minute))
 end
 
+local function currentBalance()
+    local mission = engine("g_currentMission")
+    local farmManager, farmClass = engine("g_farmManager"), engine("FarmManager")
+    if type(mission) ~= "table" or type(mission.getFarmId) ~= "function" then return nil end
+    if type(farmManager) ~= "table" or type(farmManager.getFarmById) ~= "function" then return nil end
+    local farmId = mission:getFarmId()
+    if farmId == nil or (type(farmClass) == "table" and farmId == farmClass.SPECTATOR_FARM_ID) then return nil end
+    local farm = farmManager:getFarmById(farmId)
+    if type(farm) ~= "table" or type(farm.getBalance) ~= "function" then return nil end
+    local balance = farm:getBalance()
+    if type(balance) ~= "number" or balance ~= balance then return nil end
+    return balance
+end
+
+local function drawableNumber(i18n, value, decimals)
+    return (i18n:formatMoney(value, decimals, false):gsub("[^%d%.,]", ""))
+end
+
+local function moneyText(self, i18n, balance)
+    local whole = math.floor(math.abs(balance) + 0.5)
+    local sign = (balance < 0 and whole > 0) and "-" or ""
+    local text = sign .. drawableNumber(i18n, whole, 0)
+    if #text <= self.WRIST_WATCH_LINE_CHARACTERS then return text end
+    return sign .. drawableNumber(i18n, whole / 1000000, 2) .. "M"
+end
+
+local function writeMoney(self)
+    local balance = currentBalance()
+    if balance == nil or balance == state.money then return end
+    local i18n = engine("g_i18n")
+    if type(i18n) ~= "table" or type(i18n.formatMoney) ~= "function" then return end
+    state.money = balance
+    writeLine(2, moneyText(self, i18n, balance))
+end
+
+local function clearMoney()
+    if state.money == nil then return end
+    state.money = nil
+    writeLine(2, "")
+end
+
 function VRCompanion:updateWristWatch(dt)
     if state.template == nil or state.failure ~= nil then return end
     local hand = 1 - self:getToolHand()
@@ -177,6 +219,7 @@ function VRCompanion:updateWristWatch(dt)
     if not nodeExists(state.root) and not buildWatch(self) then return end
     if hand ~= state.hand or engine("getParent")(state.root) ~= holder then wear(self, hand, holder) end
     writeTime()
+    if self:getControlledVehicle() ~= nil then clearMoney() else writeMoney(self) end
 end
 
 function VRCompanion:loadWristWatch()
