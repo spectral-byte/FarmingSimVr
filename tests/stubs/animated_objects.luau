@@ -227,3 +227,12 @@
         animation.time = math.max(0, math.min(1, animation.time + animation.direction * fraction))
         if animation.time <= 0 or animation.time >= 1 then animation.direction = 0 end
     end
+
+    function _G.animatedCasts()
+        local length = VRCompanion.POINTER_RAY_LENGTH + VRCompanion.OBJECT_GRAB_REACH_BEHIND
+        local casts = {}
+        for _, cast in ipairs(StubAnimatedObject.casts) do
+            if math.abs(cast.maxDistance - length) < 1e-6 then table.insert(casts, cast) end
+        end
+        return casts
+    end

@@ -68,3 +68,12 @@ protected:
         headset.SetHandPointing((hand), hand_tools_test::HandAt((x), (y), (z))); \
         FRAMES(2); \
     } while (0)
+
+#define OBJECT_GRAB_START_WITH(startOptions, handsVariant) \
+    FakeTrackedHeadset headset; \
+    headset.SetHeadPose(HandAt(0.0f, 0.0f, 0.0f)); \
+    fs25vr::VRBridge bridge(headset.manager, nullptr); \
+    ASSERT_NO_FATAL_FAILURE(StartObjectGrabMod(L, bridge, (startOptions), (handsVariant))); \
+    SetGameTime(10000)
+
+#define OBJECT_GRAB_START() OBJECT_GRAB_START_WITH(StartOptions(), "ok")

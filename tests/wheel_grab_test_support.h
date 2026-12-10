@@ -2,6 +2,7 @@
 
 #include "companion_mod_fixture.h"
 #include "companion_mod_stubs.h"
+#include <cmath>
 #include <string>
 
 namespace wheel_grab_test {
@@ -32,6 +33,20 @@ inline HeadPose HandAt(float x, float y, float z) {
 
 inline HeadPose HandAtWorld(const Point& p) {
     return HandAt(static_cast<float>(-p.x), static_cast<float>(p.y - 1.5), static_cast<float>(-p.z));
+}
+
+inline bool Contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+
+inline double Distance(const Point& a, const Point& b) {
+    return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z));
+}
+
+inline size_t PulsesTo(const FakeTrackedHeadset& headset, int hand) {
+    size_t count = 0;
+    for (const auto& pulse : headset.HapticPulses()) {
+        if (pulse.hand == hand) ++count;
+    }
+    return count;
 }
 
 inline FakeOpenXrControllers::Inputs Grip(float value) {

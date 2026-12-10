@@ -198,29 +198,18 @@ This record holds the non-obvious decisions behind the Virtual Gamepad on both s
 - **`StartMod`, `Pad().SetClockForTesting([this] { return GameTime(); });`**: a click let go times its RS press by the game clock
 - **`VirtualGamepadTest`, `Read`**: What the game reads from XInput slot 3 (the highest free slot of a machine without real pads).
 - **`VirtualGamepadTest.TheGameReadsTheSnapshotOfTheLastFrameAndAReadNeverSyncsOpenXr`, `headset.manager->EndFrame();`**: The controller moves between two frames (the frame has ended, the next has not begun). XInput is polled off the render thread, so the poll answers from what the last frame began with and asks OpenXR for nothing (a read with no frame in flight would sync the actions again, and xrSyncActions is the render thread's alone).
+- **`VirtualGamepadRumbleTest`, `SetUp`**: A cab at the world origin and the Interactive Control stand-in, as test_haptics.cpp has them: the player sits at (0, 1.5, 0) looking along +Z, so a hand held at (x, y, -z) points at world (-x, 1.5 + y, +z).
+- **`VirtualGamepadRumbleTest`, `AimRightHandAtAClickPoint`**: The last frame is a short one (1 ms): the Click Point is selected within a millisecond of the clock reading afterwards.
+- **`VirtualGamepadRumbleTest.AClickPointTickOnAHandPlaysAsItAlwaysDidAndRumbleResumesAfterIt`, `GameRumbles(0, 13107)`**: The right motor at a fifth: a rumble of 0.1. The tick lasts 25 ms: four 5 ms frames after it the rumble is still off the hand, and it is back by the sixth.
+- **`VirtualGamepadRumbleTest.AClickOnAHandPlaysOverTheRumbleAndTheRumbleComesBackAfterIt`, `FramesUntilAnotherPulseTo(kRight, 5.0, 14)`**: The click lasts 45 ms: eight 5 ms frames after it the rumble is still off the hand, back by the tenth.
+- **`VirtualGamepadMenuUseTest`, `ShowPausePage`**: The pause menu showing one of its pages (g_inGameMenu field name: "pageSettings", "pageMapOverview", "pageSave").
+- **`CompanionModTest.TheInputsTheCompanionModSaysItIsUsingReadReleasedOnThePadPerHandAndOnlyThose`, `VRBridge.setVirtualGamepadUse(1 + 2 + 8, 4)`**: The bits of the in-use mask: 1 trigger, 2 grip, 4 thumbstick, 8 thumbstick click, 16 lower, 32 upper, 64 menu.
 
-### `tests/test_virtual_gamepad_buttons.cpp`
-
-- **the file**: The Virtual Gamepad is how Motion Controller buttons work (ADR-0028, spec #98, ticket #105), seen from outside: the real Companion Mod runs against the real VRBridge over FakeTrackedHeadset, the test pushes the fake Motion Controllers' thumbsticks and buttons, drives frames and the game clock, and observes the camera's yaw, the Recenter calls reaching the bridge, the HUD state and what the game would read from XInput.
+- **the buttons tests (`VirtualGamepadButtonsTest`)**: The Virtual Gamepad is how Motion Controller buttons work (ADR-0028, spec #98, ticket #105), seen from outside: the real Companion Mod runs against the real VRBridge over FakeTrackedHeadset, the test pushes the fake Motion Controllers' thumbsticks and buttons, drives frames and the game clock, and observes the camera's yaw, the Recenter calls reaching the bridge, the HUD state and what the game would read from XInput.
 
   These replace the tests of the Companion Mod's own button mapping (spec #71), which is gone: Snap Turn, the Recenter Action and the HUD Toggle Action from the Motion Controllers now arrive only as game actions bound on the Virtual Gamepad, so with the pad off the buttons fire none of them, and with it on they reach the game as pad inputs and nothing fires twice.
 
-### `tests/test_virtual_gamepad_cab_use.cpp`
-
-- **the file**: The Virtual Gamepad while the Companion Mod uses a Motion Controller input in the world (ADR-0028, spec #98, ticket #101), seen from outside: the real Companion Mod runs against the real VRBridge over FakeTrackedHeadset, in a cab whose vehicle steers the way the game's does (StubSteer) and has the stand-in for the Interactive Control mod (StubIC) with a Click Point straight ahead of each hand (companion_mod_stubs.h). The test moves the fake Motion Controllers and reads what the game would read from XInput (the answers the hooks route the game's calls to) next to what Interactive Control executed and whether a hand holds the Steering Wheel. Two uses are covered:
-
-  - the Pointer Hand's trigger while the Pointer Ray is on a Click Point: it clicks it and reads released on the pad
-    - the grip of a hand holding the Steering Wheel: it steers and reads released on the pad
-
-  and in both the held-input rule: an input already held on the pad when the use would begin keeps its binding until it is let go, and the use does not act on it. Prior art: test_wheel_grab_pointer.cpp and test_virtual_gamepad.cpp.
-
-  The cab is at the world origin facing +Z with the head at the tracking space origin (see wheel_grab_test_support.h).
-
-- **`VirtualGamepadCabUseTest.WhileAStereoDialogShowsThePointerRayHitsNoClickPointAndTheTriggerClicksNothing`**: A Stereo Dialog (spec #142, story 10): the dialog is answered with the pad's buttons, so the Pointer Ray does not select Click Points behind it and a pull of the trigger is not also a click.
-
-### `tests/test_virtual_gamepad_default_bindings.cpp`
-
-- **the file**: The Virtual Gamepad's VR-comfort default bindings (ADR-0028, spec #98, ticket #104), seen from outside: the real Companion Mod runs against the real VRBridge over FakeTrackedHeadset, with a stand-in for the game's g_inputBinding shaped after the finding of spike #99 (companion_mod_stubs.h). The test turns the Virtual Gamepad on, lets frames run and reads what the game's bindings look like and whether the game was told to save them. Covered: the one-time rewrite of the Virtual Gamepad's device only, a real pad left alone, the saved flag that stops a second rewrite for good (also after the player changed a binding), and the fallback (no API, an API that raises) that leaves the bindings and the flag as they were.
+- **the default bindings tests (`VirtualGamepadDefaultBindingsTest`)**: The Virtual Gamepad's VR-comfort default bindings (ADR-0028, spec #98, ticket #104), seen from outside: the real Companion Mod runs against the real VRBridge over FakeTrackedHeadset, with a stand-in for the game's g_inputBinding shaped after the finding of spike #99 (companion_mod_stubs.h). The test turns the Virtual Gamepad on, lets frames run and reads what the game's bindings look like and whether the game was told to save them. Covered: the one-time rewrite of the Virtual Gamepad's device only, a real pad left alone, the saved flag that stops a second rewrite for good (also after the player changed a binding), and the fallback (no API, an API that raises) that leaves the bindings and the flag as they were.
 
   The Virtual Gamepad takes XInput slot 3 here (no real pads in the test process), so its device is 3_XINPUT_GAMEPAD; the stand-in also has a real pad in slot 0. The button numbers are the game's own for an Xbox pad (the default gamepad binding template): BUTTON_5 / BUTTON_6 are LB / RB, BUTTON_10 Start, BUTTON_11 / BUTTON_12 the left / right stick click.
 
@@ -233,11 +222,22 @@ This record holds the non-obvious decisions behind the Virtual Gamepad on both s
 - **`VirtualGamepadDefaultBindingsTest.ABindingTakenOffTheVirtualGamepadStopsActingInTheGameAndARealPadsKeepsActing`, `ASSERT_NO_FATAL_FAILURE(StartGame("{ devices = { '0_XINPUT_GAMEPAD', '3_XINPU...`**: The Controls screen shows action.bindings, the game acts on action.activeBindings: both must lose the smooth look.
 - **`VirtualGamepadDefaultBindingsTest.BindingsOfAnOldPadThatUsedTheSameSlotAreNotRewrittenUntilTheGameHasThePadAttached`, `ASSERT_NO_FATAL_FAILURE(StartGame("{ devices = { '0_XINPUT_GAMEPAD', '3_XINPU...`**: An unplugged pad once sat in slot 3: the game still lists its saved bindings (and the Companion Mod's defaults on them), but there is no connected device behind them yet.
 
-### `tests/test_virtual_gamepad_menu_use.cpp`
-
-- **the file**: The Virtual Gamepad while a menu shows (ADR-0028, spec #98, ticket #101), seen from outside: the real Companion Mod runs against the real VRBridge over FakeTrackedHeadset, the test drives the fake Motion Controllers and the game's menu, and reads what the game would read from XInput (the answers the hooks route the game's calls to) next to what the stub GUI receives. While a menu shows, the Companion Mod is using every input on both hands (the Pointer Ray menus: cursor, trigger click, grip or lower face button for back, stick scroll), so none of them reaches the pad, except an input already held when the menu came up, which keeps its binding until it is let go.
+- **the menu use tests (`VirtualGamepadMenuUseTest`)**: The Virtual Gamepad while a menu shows (ADR-0028, spec #98, ticket #101), seen from outside: the real Companion Mod runs against the real VRBridge over FakeTrackedHeadset, the test drives the fake Motion Controllers and the game's menu, and reads what the game would read from XInput (the answers the hooks route the game's calls to) next to what the stub GUI receives. While a menu shows, the Companion Mod is using every input on both hands (the Pointer Ray menus: cursor, trigger click, grip or lower face button for back, stick scroll), so none of them reaches the pad, except an input already held when the menu came up, which keeps its binding until it is let go.
 - **`kGuiStubs`**: The engine's console, and the game's GUI as the mod sees it: it records the mouse events (cursor moves, clicks, wheel steps) and the menu back input it is given. `list` covers the middle of the screen and scrolls the way the game's list elements do (they poll the mouse wheel state while handling a mouse-down inside them).
 - **`VirtualGamepadMenuUseTest.OnThePauseMenusSettingsPageTheMotionControllersReachThePadSoTheyCanBeBoundInTheControlsScreen`**: The pause menu's Settings page (the Controls screen is a sub-page of it): the player must be able to bind the pad
+
+### `tests/test_virtual_gamepad_cab_use.cpp`
+
+- **the file**: The Virtual Gamepad while the Companion Mod uses a Motion Controller input in the world (ADR-0028, spec #98, ticket #101), seen from outside: the real Companion Mod runs against the real VRBridge over FakeTrackedHeadset, in a cab whose vehicle steers the way the game's does (StubSteer) and has the stand-in for the Interactive Control mod (StubIC) with a Click Point straight ahead of each hand (companion_mod_stubs.h). The test moves the fake Motion Controllers and reads what the game would read from XInput (the answers the hooks route the game's calls to) next to what Interactive Control executed and whether a hand holds the Steering Wheel. Two uses are covered:
+
+  - the Pointer Hand's trigger while the Pointer Ray is on a Click Point: it clicks it and reads released on the pad
+    - the grip of a hand holding the Steering Wheel: it steers and reads released on the pad
+
+  and in both the held-input rule: an input already held on the pad when the use would begin keeps its binding until it is let go, and the use does not act on it. Prior art: the `pointer` section of test_wheel_grab.cpp and test_virtual_gamepad.cpp.
+
+  The cab is at the world origin facing +Z with the head at the tracking space origin (see wheel_grab_test_support.h).
+
+- **`VirtualGamepadCabUseTest.WhileAStereoDialogShowsThePointerRayHitsNoClickPointAndTheTriggerClicksNothing`**: A Stereo Dialog (spec #142, story 10): the dialog is answered with the pad's buttons, so the Pointer Ray does not select Click Points behind it and a pull of the trigger is not also a click.
 
 ### `tests/test_xinput_hooks.cpp`
 

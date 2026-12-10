@@ -261,110 +261,38 @@ add_executable(fs25_vr_tests
     tests/test_pointer_handover.cpp
     tests/test_haptics.cpp
     tests/test_virtual_gamepad.cpp
-    tests/test_virtual_gamepad_rumble.cpp
     tests/test_xinput_hooks.cpp
     tests/test_interactive_control_auto_on.cpp
     tests/test_menu_pointer_panel.cpp
     tests/test_menu_pointer.cpp
     tests/test_pointer_hand_switch.cpp
-    tests/test_virtual_gamepad_buttons.cpp
     tests/test_menu_scroll_back.cpp
-    tests/test_wheel_grab_steering_wrap.cpp
-    tests/test_wheel_grab_shared_steering.cpp
+    tests/test_wheel_grab_steering.cpp
     tests/test_wheel_grab.cpp
-    tests/test_wheel_grab_pinned_hand.cpp
-    tests/test_wheel_grab_vehicles.cpp
-    tests/test_wheel_grab_pointer.cpp
-    tests/test_wheel_grab_ending.cpp
-    tests/test_wheel_grab_two_hands.cpp
-    tests/test_wheel_grab_gain.cpp
-    tests/test_wheel_grab_rim.cpp
-    tests/test_wheel_grab_gain_pull_away.cpp
     tests/test_grab_module.cpp
-    tests/test_cab_joystick_input.cpp
-    tests/test_cab_joystick_game_changes.cpp
-    tests/test_cab_joystick_hands_win.cpp
-    tests/test_cab_joystick_diagnostics.cpp
-    tests/test_cab_joystick_settings.cpp
-    tests/test_cab_joystick_availability.cpp
-    tests/test_cab_joystick_discovery.cpp
-    tests/test_cab_joystick_grab.cpp
-    tests/test_cab_joystick_ending.cpp
-    tests/test_cab_joystick_ending_axes.cpp
-    tests/test_cab_joystick_axes.cpp
-    tests/test_cab_joystick_tilt_settings.cpp
-    tests/test_cab_joystick_pinned_hand.cpp
-    tests/test_cab_joystick_pointer.cpp
-    tests/test_cab_joystick_haptics.cpp
-    tests/test_cab_joystick_two_hands.cpp
-    tests/test_cab_joystick_allocations.cpp
+    tests/test_cab_joystick.cpp
     tests/test_cab_joystick_skid_steer.cpp
     tests/test_cab_joystick_drive.cpp
-    tests/test_cab_joystick_drive_steering.cpp
-    tests/test_cab_joystick_drive_holding.cpp
-    tests/test_cab_joystick_drive_pedals.cpp
-    tests/test_cab_joystick_full_deflection.cpp
-    tests/test_cab_joystick_loader_dashboard.cpp
-    tests/test_cab_joystick_drive_reverse.cpp
-    tests/test_cab_joystick_unmatched_sticks.cpp
-    tests/test_virtual_gamepad_menu_use.cpp
     tests/test_virtual_gamepad_cab_use.cpp
-    tests/test_virtual_gamepad_default_bindings.cpp
     tests/test_virtual_ngx_handle.cpp
     tests/test_dlss_evaluation.cpp
     tests/test_ngx_interceptor.cpp
     tests/test_fidelityfx_interceptor.cpp
-    tests/test_hand_tools_lance.cpp
-    tests/test_hand_tools_trigger.cpp
-    tests/test_hand_tools_look_ray.cpp
-    tests/test_hand_tools_flashlight.cpp
+    tests/test_hand_tools.cpp
+    tests/test_hand_tools_flashlight_chainsaw.cpp
     tests/luau_test_runner.cpp
     tests/test_luau_suites.cpp
-    tests/test_hand_tools_left_hand.cpp
-    tests/test_hand_tools_chainsaw.cpp
-    tests/test_hand_tools_haptics.cpp
-    tests/test_hand_tools_wrist_roll.cpp
-    tests/test_hand_tools_offset_tuning.cpp
-    tests/test_hand_tool_offset_persistence.cpp
-    tests/test_hand_tools_describe_unsupported.cpp
-    tests/test_hand_tools_spray_can.cpp
-    tests/test_hand_tools_spray_can_feedback.cpp
-    tests/test_hand_tools_draw.cpp
-    tests/test_hand_tools_horse_brush.cpp
+    tests/test_hand_tools_spray_can_horse_brush.cpp
     tests/test_hand_tools_fishing_rod.cpp
-    tests/test_hand_tools_fishing_rod_haptics.cpp
-    tests/test_hand_tools_fishing_rod_diagnostics.cpp
     tests/test_dialog_diagnostics.cpp
     tests/test_stereo_dialogs.cpp
     tests/test_fish_catch_auto_answer.cpp
     tests/test_settings_subsystems.cpp
-    tests/test_object_grab_aim.cpp
-    tests/test_object_grab_carry.cpp
-    tests/test_object_grab_diagnostics.cpp
-    tests/test_object_grab_feedback.cpp
-    tests/test_object_grab_game_actions.cpp
-    tests/test_object_grab_grip.cpp
-    tests/test_object_grab_off_hand.cpp
-    tests/test_object_grab_snap.cpp
-    tests/test_object_grab_throw.cpp
-    tests/test_object_grab_wraps.cpp
+    tests/test_object_grab.cpp
+    tests/test_object_grab_game.cpp
     tests/test_animated_objects.cpp
-    tests/test_animated_objects_haptics.cpp
-    tests/test_animated_objects_nearer.cpp
-    tests/test_animated_objects_pointer.cpp
-    tests/test_animated_objects_wraps.cpp
     tests/test_hover_label.cpp
-    tests/test_hover_label_setting.cpp
-    tests/test_hover_label_object_grab.cpp
-    tests/test_hover_label_coupling.cpp
-    tests/test_hover_label_click_point.cpp
-    tests/test_manual_attach_shared_cone.cpp
-    tests/test_manual_attach_hitch.cpp
-    tests/test_manual_attach_reach.cpp
-    tests/test_manual_attach_pointer.cpp
-    tests/test_manual_attach_wraps.cpp
-    tests/test_manual_attach_pto_hoses.cpp
-    tests/test_manual_attach_prompts.cpp
+    tests/test_manual_attach.cpp
     tests/test_crash_reporter.cpp
     tests/test_crash_dump_consistency.cpp
 )
