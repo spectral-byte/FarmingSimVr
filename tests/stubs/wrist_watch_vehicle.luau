@@ -2,7 +2,7 @@
     local F = StubFill
 
     local names = { "DIESEL", "ELECTRICCHARGE", "METHANE", "DEF", "AIR", "WHEAT", "BARLEY", "SILAGE", "CHAFF", "SUGARBEET",
-                    "CLOVER", "OIL", "FERTILIZER", "STRAW", "WATER", "LIQUIDMANURE" }
+                    "CLOVER", "OIL", "FERTILIZER", "STRAW", "WATER", "LIQUIDMANURE", "SEEDS" }
     local titles = {
         DIESEL = { en = "Diesel", de = "Diesel" },
         ELECTRICCHARGE = { en = "Electric charge", de = "Strom" },
@@ -20,6 +20,7 @@
         STRAW = { en = "Straw", de = "Stroh" },
         WATER = { en = "Water", de = "Wasser" },
         LIQUIDMANURE = { en = "Liquid manure", de = "G\195\188lle" },
+        SEEDS = { en = "Seeds", de = "Saatgut" },
     }
     F.titles = titles
     local nameOf = {}

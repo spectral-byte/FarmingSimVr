@@ -1323,12 +1323,14 @@ test("TheWristWatchInAVehicleAllocatesNothingWhileTheFuelAndTheFillLevelStandSti
     function lineClass:setColor() end
     function lineClass:setText(text) table.insert(written, self.name .. text) end
     local lineCount = 0
-    local fillType = { UNKNOWN = 0, DIESEL = 1, DEF = 2, WHEAT = 3 }
+    local fillType = { UNKNOWN = 0, DIESEL = 1, DEF = 2, WHEAT = 3, FERTILIZER = 4 }
     local fuel = { level = 78, capacity = 100 }
     local grain = { level = 640, capacity = 1000 }
+    local fertilizer = { level = 300, capacity = 0 }
     local trailer = {
         getFillLevelInformation = function(self, display)
             display:addFillLevel(fillType.WHEAT, grain.level, grain.capacity, 1, false, nil, nil, nil)
+            display:addFillLevel(fillType.FERTILIZER, fertilizer.level, fertilizer.capacity, 1, false, nil, nil, nil)
         end,
     }
     local vehicle = {
@@ -1381,6 +1383,17 @@ test("TheWristWatchInAVehicleAllocatesNothingWhileTheFuelAndTheFillLevelStandSti
             grain.level = 650
             VRCompanion:updateWristWatch(16.6)
             assert(written[#written] == "line3:Wheat 65%", "and the new fill level is written: " .. tostring(written[#written]))
+
+            fertilizer.capacity = 1000
+            VRCompanion:updateWristWatch(16.6)
+            assert(written[#written] == "line3:65% 30%", "two fill levels are their percentages: " .. tostring(written[#written]))
+            writes = #written
+            bytes = bytesAllocatedOver(UPDATES, function() VRCompanion:updateWristWatch(16.6) end)
+            assert(#written == writes, "nothing is written while two levels stand")
+            assert(bytes <= SLACK_BYTES, string.format("the Wrist Watch with two fill levels allocated %d bytes over %d updates with the levels standing still", bytes, UPDATES))
+            fertilizer.level = 310
+            VRCompanion:updateWristWatch(16.6)
+            assert(written[#written] == "line3:65% 31%", "and a new second level is written: " .. tostring(written[#written]))
         end)
         VRCompanion.getVirtualHandHolder = originalHolder
         VRCompanion:runSubsystemMapUnload()

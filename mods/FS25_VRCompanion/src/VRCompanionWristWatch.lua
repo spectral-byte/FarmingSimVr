@@ -35,7 +35,7 @@ local ON_OFF_COMMAND = {
 }
 
 local function newReadings()
-    return { inVehicle = false, time = {}, money = {}, fuel = {}, fill = {} }
+    return { inVehicle = false, time = {}, money = {}, fuel = {}, fill = { percents = {} } }
 end
 
 local function newState()
@@ -345,57 +345,78 @@ local function readFuel(vehicle)
     return nil
 end
 
-local function writeFillLine(self, index, reading, key, typeIndex, percent)
-    if typeIndex == reading.typeIndex and percent == reading.percent then return end
-    local text = ""
-    if percent then
-        local built, result = pcall(fillLineText, self, typeIndex, percent)
-        if not built then return logOnce(key, result) end
-        text = result
-    end
-    reading.typeIndex, reading.percent = typeIndex, percent
-    writeLine(index, text)
-end
-
 local function writeFuel(self, vehicle)
     local ok, typeIndex, level, capacity = pcall(readFuel, vehicle)
     if not ok then return logOnce("fuel", typeIndex) end
     local percent = typeIndex and percentOf(level, capacity) or false
-    writeFillLine(self, 2, state.readings.fuel, "fuel", false, percent)
+    local reading = state.readings.fuel
+    if percent == reading.percent then return end
+    reading.percent = percent
+    writeLine(2, percent and string.format("%d%%", percent) or "")
 end
 
-local fillCollector = { vehicle = nil, found = false, fillType = false, fillLevel = 0, capacity = 0 }
+local fillCollector = { vehicle = nil, limit = 0, count = 0, types = {}, percents = {} }
 
 local function isConsumedBy(vehicle, fillType)
     return type(vehicle.getConsumerFillUnitIndex) == "function" and vehicle:getConsumerFillUnitIndex(fillType) ~= nil
 end
 
 function fillCollector:addFillLevel(fillType, fillLevel, capacity)
-    if self.found or type(fillLevel) ~= "number" or type(capacity) ~= "number" or capacity <= 0 then return end
+    if self.count >= self.limit then return end
+    local percent = percentOf(fillLevel, capacity)
+    if percent == nil then return end
     local unknown = fillType == nil or fillType == engine("FillType").UNKNOWN
     if not unknown and isConsumedBy(self.vehicle, fillType) then return end
-    self.found = true
-    self.fillType = not unknown and fillType
-    self.fillLevel, self.capacity = fillLevel, capacity
+    self.count = self.count + 1
+    self.types[self.count] = not unknown and fillType
+    self.percents[self.count] = percent
 end
 
-local function readFillLevels(vehicle)
-    fillCollector.vehicle, fillCollector.found, fillCollector.fillType = vehicle, false, false
+local function readFillLevels(self, vehicle)
+    fillCollector.vehicle, fillCollector.count = vehicle, 0
+    fillCollector.limit = math.floor((self.WRIST_WATCH_LINE_CHARACTERS + 1) / 3)
     if type(vehicle.getFillLevelInformation) == "function" and type(engine("FillType")) == "table" then
         vehicle:getFillLevelInformation(fillCollector)
     end
 end
 
+local function fillLevelsUnchanged(reading)
+    local count = fillCollector.count
+    if count ~= reading.count then return false end
+    if count == 1 and fillCollector.types[1] ~= reading.typeIndex then return false end
+    for index = 1, count do
+        if fillCollector.percents[index] ~= reading.percents[index] then return false end
+    end
+    return true
+end
+
+local function percentagesText(self)
+    local text = string.format("%d%%", fillCollector.percents[1])
+    for index = 2, fillCollector.count do
+        local piece = string.format(" %d%%", fillCollector.percents[index])
+        if #text + #piece > self.WRIST_WATCH_LINE_CHARACTERS then break end
+        text = text .. piece
+    end
+    return text
+end
+
 local function writeMainFillLevel(self, vehicle)
-    local ok, err = pcall(readFillLevels, vehicle)
+    local ok, err = pcall(readFillLevels, self, vehicle)
     fillCollector.vehicle = nil
     if not ok then return logOnce("fill level", err) end
-    local typeIndex, percent = false, false
-    if fillCollector.found then
-        percent = percentOf(fillCollector.fillLevel, fillCollector.capacity) or false
-        if percent then typeIndex = fillCollector.fillType end
+    local reading = state.readings.fill
+    if fillLevelsUnchanged(reading) then return end
+    local count, text = fillCollector.count, ""
+    if count == 1 then
+        local built, result = pcall(fillLineText, self, fillCollector.types[1], fillCollector.percents[1])
+        if not built then return logOnce("fill level", result) end
+        text = result
+    elseif count > 1 then
+        text = percentagesText(self)
     end
-    writeFillLine(self, 3, state.readings.fill, "fill level", typeIndex, percent)
+    reading.count, reading.typeIndex = count, fillCollector.types[1]
+    for index = 1, count do reading.percents[index] = fillCollector.percents[index] end
+    writeLine(3, text)
 end
 
 local function enterVehicle()
@@ -414,7 +435,7 @@ end
 local function leaveVehicle()
     local readings = state.readings
     readings.inVehicle = false
-    readings.fuel, readings.fill = {}, {}
+    readings.fuel, readings.fill = {}, { percents = {} }
     writeLine(2, "")
     writeLine(3, "")
 end

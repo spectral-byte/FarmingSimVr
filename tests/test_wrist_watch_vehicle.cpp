@@ -138,35 +138,118 @@ TEST_F(CompanionModTest, TheWristWatchLeavesTheFuelLineBlankInAVehicleThatBurnsN
     for (const auto& line : s_capturedLogs) EXPECT_EQ(line.find("raised"), std::string::npos) << line;
 }
 
-TEST_F(CompanionModTest, TheWristWatchShowsACombinesOwnTankAndNotTheHeaderAttachedToIt) {
+TEST_F(CompanionModTest, TheWristWatchShowsACombinesOwnTankByNameAndAddsTheTrailerItPullsAsAPercentage) {
     WATCH_IN_A_VEHICLE(R"luau(
         _G.scene = StubScene.cab({})
-        local header = StubFill.trailer({ units = { { fillType = "STRAW", level = 90, capacity = 100 } } })
+        _G.header = StubFill.trailer({ units = {} })
         StubFill.tractor(scene.vehicle, { diesel = 60, def = 10, air = 100, implements = { header },
             units = { { fillType = "WHEAT", level = 6400, capacity = 10000 } } })
     )luau");
-    EXPECT_FACE("60%", "Wheat 64%");
+    EXPECT_FACE("60%", "Wheat 64%") << "a header has no fill level of its own";
+
+    ASSERT_EQ(RunLuauChunk(L, R"luau(
+        scene.vehicle.fill.implements = { header, StubFill.trailer({ units = { { fillType = "WHEAT", level = 25, capacity = 100 } } }) }
+    )luau", "=trailerBehind"), 0);
+    FRAMES(1);
+    EXPECT_FACE("60%", "64% 25%") << "the combine's own tank first, then the trailer";
 }
 
-TEST_F(CompanionModTest, TheWristWatchShowsTheTrailerLevelOfATractorWithNoTankOfItsOwnAndTheFirstImplementInAttachOrderWins) {
+TEST_F(CompanionModTest, TheWristWatchShowsTheTrailerLevelOfATractorWithNoTankOfItsOwnAndSeveralImplementsInAttachOrder) {
     WATCH_IN_A_VEHICLE(R"luau(
         _G.scene = StubScene.cab({})
         _G.first = StubFill.trailer({ units = { { fillType = "BARLEY", level = 25, capacity = 100 } } })
         _G.second = StubFill.trailer({ units = { { fillType = "SILAGE", level = 50, capacity = 100 } } })
-        StubFill.tractor(scene.vehicle, { diesel = 78, implements = { first, second } })
+        StubFill.tractor(scene.vehicle, { diesel = 78, implements = { first } })
     )luau");
     EXPECT_FACE("78%", "Barley 25%");
 
+    ASSERT_EQ(RunLuauChunk(L, "scene.vehicle.fill.implements = { first, second }", "=secondTrailer"), 0);
+    FRAMES(1);
+    EXPECT_FACE("78%", "25% 50%");
+
     ASSERT_EQ(RunLuauChunk(L, "scene.vehicle.fill.implements = { second, first }", "=otherOrder"), 0);
     FRAMES(1);
-    EXPECT_FACE("78%", "Silage 50%") << "the order the game answers in decides, not the fill type";
+    EXPECT_FACE("78%", "50% 25%") << "the order the game answers in decides, not the fill type";
 
-    ASSERT_EQ(RunLuauChunk(L, "first.fill.units[1].level = 75", "=firstFiller"), 0);
-    FRAMES(1);
-    EXPECT_FACE("78%", "Silage 50%");
     ASSERT_EQ(RunLuauChunk(L, "second.fill.units[1].level = 51", "=secondFiller"), 0);
     FRAMES(1);
-    EXPECT_FACE("78%", "Silage 51%");
+    EXPECT_FACE("78%", "51% 25%");
+}
+
+TEST_F(CompanionModTest, TheWristWatchShowsTheSeedAndTheFertilizerOfASeederAsTheirPercentagesAloneOnTheThirdLine) {
+    WATCH_IN_A_VEHICLE(R"luau(
+        _G.scene = StubScene.cab({})
+        _G.seeder = StubFill.trailer({ units = {
+            { fillType = "SEEDS", level = 640, capacity = 1000 },
+            { fillType = "FERTILIZER", level = 300, capacity = 1000 } } })
+        StubFill.tractor(scene.vehicle, { diesel = 78, def = 10, implements = { seeder } })
+    )luau");
+    EXPECT_FACE("78%", "64% 30%");
+
+    ASSERT_EQ(RunLuauChunk(L, "seeder.fill.units[2].level = 0", "=fertilizerUsedUp"), 0);
+    FRAMES(1);
+    EXPECT_FACE("78%", "64% 0%") << "an empty unit is still a fill level";
+
+    ASSERT_EQ(RunLuauChunk(L, "seeder.fill.units[2].capacity = 0", "=noFertilizerTank"), 0);
+    FRAMES(1);
+    EXPECT_FACE("78%", "Seeds 64%") << "back to one fill level: its name comes back";
+
+    ASSERT_EQ(RunLuauChunk(L, R"luau(
+        StubFill.language = "de"
+        seeder.fill.units[2].capacity = 1000
+        seeder.fill.units[2].level = 500
+    )luau", "=german"), 0);
+    FRAMES(1);
+    EXPECT_FACE("78%", "64% 50%") << "no names, so no language";
+}
+
+TEST_F(CompanionModTest, TheWristWatchShowsAsManyFillLevelsAsTheLineHoldsWholeInTheGamesOrder) {
+    WATCH_IN_A_VEHICLE(R"luau(
+        _G.scene = StubScene.cab({})
+        _G.cart = StubFill.trailer({ units = {
+            { fillType = "SEEDS", level = 64, capacity = 100 },
+            { fillType = "FERTILIZER", level = 30, capacity = 100 },
+            { fillType = "WATER", level = 12, capacity = 100 } } })
+        StubFill.tractor(scene.vehicle, { diesel = 78, implements = { cart } })
+    )luau");
+    EXPECT_FACE("78%", "64% 30% 12%") << "eleven characters: all three fit";
+
+    ASSERT_EQ(RunLuauChunk(L, "for _, unit in ipairs(cart.fill.units) do unit.level = 100 end", "=full"), 0);
+    FRAMES(1);
+    EXPECT_FACE("78%", "100% 100%") << "a third would make fourteen: it is left off, never cut";
+
+    ASSERT_EQ(RunLuauChunk(L, R"luau(
+        for _, unit in ipairs(cart.fill.units) do unit.level = 5 end
+        table.insert(cart.fill.units, { fillType = "STRAW", level = 5, capacity = 100 })
+        table.insert(cart.fill.units, { fillType = "SILAGE", level = 5, capacity = 100 })
+    )luau", "=five"), 0);
+    FRAMES(1);
+    EXPECT_FACE("78%", "5% 5% 5% 5%") << "five fill levels: the four that fit";
+}
+
+TEST_F(CompanionModTest, TheWristWatchWritesSeveralFillLevelsOnlyWhenOneOfTheirPercentagesChangedAndAsksForNoTitle) {
+    WATCH_IN_A_VEHICLE(R"luau(
+        _G.scene = StubScene.cab({})
+        _G.seeder = StubFill.trailer({ units = {
+            { fillType = "SEEDS", level = 640, capacity = 1000 },
+            { fillType = "FERTILIZER", level = 300, capacity = 1000 } } })
+        StubFill.tractor(scene.vehicle, { diesel = 78, implements = { seeder } })
+    )luau");
+    ASSERT_EQ(EvalLua(L, "StubWatchText.shown(3)"), "64% 30%");
+    const std::string writes = EvalLua(L, "StubWatchText.setTextCalls()");
+    const std::string titles = EvalLua(L, "StubFill.titleCalls");
+    FRAMES(30);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.setTextCalls()"), writes) << "nothing is written while the levels stand";
+    EXPECT_EQ(EvalLua(L, "StubFill.titleCalls"), titles) << "no title is asked for";
+
+    ASSERT_EQ(RunLuauChunk(L, "seeder.fill.units[2].level = 302", "=belowAPercent"), 0);
+    FRAMES(1);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.setTextCalls()"), writes) << "a change below one percent writes nothing";
+    ASSERT_EQ(RunLuauChunk(L, "seeder.fill.units[2].level = 290", "=fertilizerUsed"), 0);
+    FRAMES(1);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(3)"), "64% 29%");
+    EXPECT_EQ(EvalLua(L, "StubWatchText.setTextCalls()"), std::to_string(std::stoi(writes) + 1)) << "one write for the change";
+    EXPECT_EQ(EvalLua(L, "StubFill.titleCalls"), titles);
 }
 
 TEST_F(CompanionModTest, TheWristWatchNeverChoosesTheVehiclesOwnDefOrAirButChoosesAnImplementsAndSkipsUnitsWithoutCapacity) {
@@ -188,7 +271,7 @@ TEST_F(CompanionModTest, TheWristWatchNeverChoosesTheVehiclesOwnDefOrAirButChoos
 
     ASSERT_EQ(RunLuauChunk(L, "StubFill.tractor(scene.vehicle, { diesel = 40, implements = { sprayer } })", "=noDefConsumer"), 0);
     FRAMES(1);
-    EXPECT_FACE("40%", "DEF 50%") << "a vehicle that does not consume DEF can show an Implement's";
+    EXPECT_FACE("40%", "50% 75%") << "a vehicle that does not consume DEF shows an Implement's, beside its water";
 
     ASSERT_EQ(RunLuauChunk(L, "sprayer.fill.units[1].capacity = 0", "=noCapacity"), 0);
     FRAMES(1);
