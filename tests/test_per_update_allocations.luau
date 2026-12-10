@@ -1083,7 +1083,7 @@ test("TheHoverLabelAllocatesNothingWhileShowingOnAClickPoint", function()
     end, true)
 end)
 
-test("TheWristWatchAllocatesNothingWhileTheTimeStandsStillAndOnTheMinuteItWritesTheNewTime", function()
+local function withWristWatchScene(run)
     local nextNode, parents, names = 100, {}, {}
     local function newNode(name, parent)
         nextNode = nextNode + 1
@@ -1133,6 +1133,8 @@ test("TheWristWatchAllocatesNothingWhileTheTimeStandsStillAndOnTheMinuteItWrites
         getChildAt = function(node, index) return childrenOf(node)[index + 1] or 0 end,
         setTranslation = function() end,
         setQuaternion = function() end,
+        setVisibility = function() end,
+        unlink = function(node) parents[node] = 0 end,
         RenderText = { ALIGN_CENTER = 1, VERTICAL_ALIGN_MIDDLE = 2 },
         CharacterLine = { new = function() return setmetatable({}, lineClass) end },
         g_materialManager = { getFontMaterial = function() return {} end },
@@ -1141,20 +1143,46 @@ test("TheWristWatchAllocatesNothingWhileTheTimeStandsStillAndOnTheMinuteItWrites
         local originalHolder = VRCompanion.getVirtualHandHolder
         VRCompanion.getVirtualHandHolder = function() return holder end
         VRCompanion:runSubsystemMapLoad()
-        local ok, err = pcall(function()
-            VRCompanion:updateWristWatch(16.6)
-            assert(written[#written] == "14:35", "the face shows the time: " .. tostring(written[#written]))
-            local writes = #written
-            local bytes = bytesAllocatedOver(UPDATES, function() VRCompanion:updateWristWatch(16.6) end)
-            assert(#written == writes, "nothing is written while the time stands")
-            assert(bytes <= SLACK_BYTES, string.format("the Wrist Watch allocated %d bytes over %d updates with the time standing still", bytes, UPDATES))
-            environment.currentMinute = 36
-            VRCompanion:updateWristWatch(16.6)
-            assert(written[#written] == "14:36", "and the new minute is written: " .. tostring(written[#written]))
-        end)
+        local ok, err = pcall(run, { written = written, environment = environment, parents = parents, holder = holder })
         VRCompanion.getVirtualHandHolder = originalHolder
         VRCompanion:runSubsystemMapUnload()
+        VRCompanion.wristWatchEnabled = true
         assert(ok, tostring(err))
+    end)
+end
+
+test("TheWristWatchAllocatesNothingWhileTheTimeStandsStillAndOnTheMinuteItWritesTheNewTime", function()
+    withWristWatchScene(function(scene)
+        local written, environment = scene.written, scene.environment
+        VRCompanion:updateWristWatch(16.6)
+        assert(written[#written] == "14:35", "the face shows the time: " .. tostring(written[#written]))
+        local writes = #written
+        local bytes = bytesAllocatedOver(UPDATES, function() VRCompanion:updateWristWatch(16.6) end)
+        assert(#written == writes, "nothing is written while the time stands")
+        assert(bytes <= SLACK_BYTES, string.format("the Wrist Watch allocated %d bytes over %d updates with the time standing still", bytes, UPDATES))
+        environment.currentMinute = 36
+        VRCompanion:updateWristWatch(16.6)
+        assert(written[#written] == "14:36", "and the new minute is written: " .. tostring(written[#written]))
+    end)
+end)
+
+test("TheWristWatchSwitchedOffAllocatesNothingAndIsUnlinkedAndWritesNothingEvenWhenTheTimeMoves", function()
+    withWristWatchScene(function(scene)
+        local written, environment = scene.written, scene.environment
+        VRCompanion:updateWristWatch(16.6)
+        local writes = #written
+        VRCompanion:setWristWatchEnabled(false, false)
+        local bytes = bytesAllocatedOver(UPDATES, function()
+            environment.currentMinute = (environment.currentMinute + 1) % 60
+            VRCompanion:updateWristWatch(16.6)
+        end)
+        assert(#written == writes, "nothing is written while the watch is off")
+        assert(bytes <= SLACK_BYTES, string.format("the switched-off Wrist Watch allocated %d bytes over %d updates", bytes, UPDATES))
+        local linked = 0
+        for node, parent in pairs(scene.parents) do
+            if parent == scene.holder then linked = linked + 1 end
+        end
+        assert(linked == 0, "nothing hangs below the hand")
     end)
 end)
 
