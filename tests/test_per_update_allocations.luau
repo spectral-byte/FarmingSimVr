@@ -1386,14 +1386,14 @@ test("TheWristWatchInAVehicleAllocatesNothingWhileTheFuelAndTheFillLevelStandSti
 
             fertilizer.capacity = 1000
             VRCompanion:updateWristWatch(16.6)
-            assert(written[#written] == "line3:65% 30%", "two fill levels are their percentages: " .. tostring(written[#written]))
+            assert(written[#written] == "line2:78% 30%", "a second fill level goes beside the fuel: " .. tostring(written[#written]))
             writes = #written
             bytes = bytesAllocatedOver(UPDATES, function() VRCompanion:updateWristWatch(16.6) end)
             assert(#written == writes, "nothing is written while two levels stand")
             assert(bytes <= SLACK_BYTES, string.format("the Wrist Watch with two fill levels allocated %d bytes over %d updates with the levels standing still", bytes, UPDATES))
             fertilizer.level = 310
             VRCompanion:updateWristWatch(16.6)
-            assert(written[#written] == "line3:65% 31%", "and a new second level is written: " .. tostring(written[#written]))
+            assert(written[#written] == "line2:78% 31%", "and a new second level is written: " .. tostring(written[#written]))
         end)
         VRCompanion.getVirtualHandHolder = originalHolder
         VRCompanion:runSubsystemMapUnload()
