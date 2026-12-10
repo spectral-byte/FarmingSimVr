@@ -1,4 +1,4 @@
-    StubFarm = { farmId = 1, balances = {}, locale = "en", formatCalls = 0, available = true }
+    StubFarm = { farmId = 1, balances = {}, locale = "en", formatCalls = 0, available = true, raises = {} }
     local F = StubFarm
 
     _G.FarmManager = _G.FarmManager or { SPECTATOR_FARM_ID = 0 }
@@ -6,17 +6,23 @@
     local LOCALES = {
         en = { thousands = ",", decimal = ".", symbol = "$", symbolFirst = true },
         de = { thousands = ".", decimal = ",", symbol = "\u{20AC}", symbolFirst = false },
+        fr = { thousands = "\u{202F}", decimal = ",", symbol = "\u{20AC}", symbolFirst = false },
+        pl = { thousands = "\u{00A0}", decimal = ",", symbol = "z\u{0142}", symbolFirst = false, alwaysSymbol = true },
+        cs = { thousands = " ", decimal = ",", symbol = "K\u{010D}", symbolFirst = false },
     }
 
     local function group(whole, separator)
-        local reversed = tostring(whole):reverse()
+        local digits = tostring(whole)
         local parts = {}
-        for index = 1, #reversed, 3 do table.insert(parts, reversed:sub(index, index + 2)) end
-        return table.concat(parts, separator):reverse()
+        local first = #digits % 3
+        if first > 0 then table.insert(parts, digits:sub(1, first)) end
+        for index = first + 1, #digits, 3 do table.insert(parts, digits:sub(index, index + 2)) end
+        return table.concat(parts, separator)
     end
 
     local function formatMoney(self, value, decimals, addCurrency, prefixCurrencySymbol)
         F.formatCalls = F.formatCalls + 1
+        if F.raises.format then error("the money format raised") end
         local locale = LOCALES[F.locale]
         decimals = decimals or 0
         local scale = 10 ^ decimals
@@ -26,7 +32,7 @@
         if decimals > 0 then
             text = text .. locale.decimal .. string.format("%0" .. decimals .. "d", scaled - whole * scale)
         end
-        if addCurrency then
+        if addCurrency or locale.alwaysSymbol then
             if prefixCurrencySymbol == nil then prefixCurrencySymbol = locale.symbolFirst end
             text = prefixCurrencySymbol and (locale.symbol .. text) or (text .. " " .. locale.symbol)
         end
@@ -40,7 +46,10 @@
     _G.g_farmManager = {
         getFarmById = function(self, id)
             if not F.available or F.balances[id] == nil then return nil end
-            return { getBalance = function() return F.balances[id] end }
+            return { getBalance = function()
+                if F.raises.balance then error("the balance raised") end
+                return F.balances[id]
+            end }
         end,
     }
 

@@ -26,10 +26,17 @@ VRCompanion.WRIST_WATCH_PLACEMENT = {
 }
 
 VRCompanion.DEFAULT_WRIST_WATCH_ENABLED = true
-VRCompanion.wristWatchEnabled = true
+VRCompanion.wristWatchEnabled = VRCompanion.DEFAULT_WRIST_WATCH_ENABLED
 
-local HAND_NAMES = { [0] = "left", [1] = "right" }
 local SETTING_KEY_ENABLED = "vrSettings.wristWatch"
+local ON_OFF_COMMAND = {
+    name = "Wrist Watch", console = "vrWristWatch", setter = "setWristWatchEnabled",
+    textKey = "vrWristWatch_set", textFallback = "VR Wrist Watch: %s (Saved)",
+}
+
+local function newReadings()
+    return { inVehicle = false, time = {}, money = {}, fuel = {}, fill = {} }
+end
 
 local function newState()
     return {
@@ -42,13 +49,7 @@ local function newState()
         hand = nil,
         fontLogged = false,
         hidden = false,
-        hour = nil,
-        minute = nil,
-        money = nil,
-        fuelType = nil,
-        fuelPercent = nil,
-        fillType = nil,
-        fillPercent = nil,
+        readings = newReadings(),
         logged = {},
     }
 end
@@ -140,9 +141,7 @@ local function buildWatch(self)
     state.root = root
     state.lines = {}
     state.hand = nil
-    state.hour, state.minute, state.money = nil, nil, nil
-    state.fuelType, state.fuelPercent = nil, nil
-    state.fillType, state.fillPercent = nil, nil
+    state.readings = newReadings()
     local ok, err = pcall(buildLines, self, root, font)
     if not ok then
         deleteNode(root)
@@ -161,8 +160,12 @@ local function writeLine(index, text)
     entry.line:setText(text)
 end
 
-local function wear(self, hand, holder)
-    local placement = self.WRIST_WATCH_PLACEMENT[HAND_NAMES[hand]]
+local function wristHand(self)
+    return 1 - self:getToolHand()
+end
+
+local function wearOnWrist(self, hand, holder)
+    local placement = self.WRIST_WATCH_PLACEMENT[VRCompanion.Grab.HAND_NAMES[hand]]
     local root = state.root
     if state.hidden then
         state.hidden = false
@@ -182,8 +185,9 @@ local function writeTime()
     local hour, minute = environment.currentHour, environment.currentMinute
     if type(hour) ~= "number" or type(minute) ~= "number" then return end
     hour, minute = math.floor(hour), math.floor(minute)
-    if hour == state.hour and minute == state.minute then return end
-    state.hour, state.minute = hour, minute
+    local reading = state.readings.time
+    if hour == reading.hour and minute == reading.minute then return end
+    reading.hour, reading.minute = hour, minute
     writeLine(1, string.format("%02d:%02d", hour, minute))
 end
 
@@ -201,25 +205,40 @@ local function currentBalance()
     return balance
 end
 
-local function drawableNumber(i18n, value, decimals)
-    return (i18n:formatMoney(value, decimals, false):gsub("[^%d%.,]", ""))
+local function logOnce(key, err)
+    if state.logged[key] then return end
+    state.logged[key] = true
+    print("[FS25_VR] Wrist Watch: reading the " .. key .. " raised: " .. tostring(err))
+end
+
+local function formattedNumber(i18n, value, decimals)
+    local text = i18n:formatMoney(value, decimals, false)
+    text = text:gsub("\194\160", " "):gsub("\226\128\175", " "):gsub("[^%d%.,%s]", "")
+    return (text:match("^%s*(.-)%s*$"))
 end
 
 local function moneyText(self, i18n, balance)
     local whole = math.floor(math.abs(balance) + 0.5)
     local sign = (balance < 0 and whole > 0) and "-" or ""
-    local text = sign .. drawableNumber(i18n, whole, 0)
+    local text = sign .. formattedNumber(i18n, whole, 0)
     if #text <= self.WRIST_WATCH_LINE_CHARACTERS then return text end
-    return sign .. drawableNumber(i18n, whole / 1000000, 2) .. "M"
+    return sign .. formattedNumber(i18n, whole / 1000000, 2) .. "M"
+end
+
+local function readMoney(self)
+    local balance = currentBalance()
+    if balance == nil or balance == state.readings.money.balance then return nil end
+    local i18n = engine("g_i18n")
+    if type(i18n) ~= "table" or type(i18n.formatMoney) ~= "function" then return nil end
+    return balance, moneyText(self, i18n, balance)
 end
 
 local function writeMoney(self)
-    local balance = currentBalance()
-    if balance == nil or balance == state.money then return end
-    local i18n = engine("g_i18n")
-    if type(i18n) ~= "table" or type(i18n.formatMoney) ~= "function" then return end
-    state.money = balance
-    writeLine(2, moneyText(self, i18n, balance))
+    local ok, balance, text = pcall(readMoney, self)
+    if not ok then return logOnce("money", balance) end
+    if balance == nil then return end
+    state.readings.money.balance = balance
+    writeLine(2, text)
 end
 
 local function hideWatch()
@@ -234,12 +253,6 @@ local function hideWatch()
 end
 
 local FUEL_FILL_TYPE_NAMES = { "DIESEL", "ELECTRICCHARGE", "METHANE" }
-
-local function logOnce(key, err)
-    if state.logged[key] then return end
-    state.logged[key] = true
-    print("[FS25_VR] Wrist Watch: reading the " .. key .. " raised: " .. tostring(err))
-end
 
 local function percentOf(level, capacity)
     if type(level) ~= "number" or type(capacity) ~= "number" or capacity <= 0 then return nil end
@@ -280,17 +293,17 @@ local function transliteratedSequence(sequence)
     return TRANSLITERATION[sequence] or ""
 end
 
-local function drawable(title)
+local function drawableLetters(title)
     return (title:gsub("[\128-\255][\128-\191]*", transliteratedSequence))
 end
 
-local function lineText(self, typeIndex, percent)
+local function fillLineText(self, typeIndex, percent)
     local suffix = string.format("%d%%", percent)
     local manager = engine("g_fillTypeManager")
     local title = typeIndex and type(manager) == "table" and manager:getFillTypeTitleByIndex(typeIndex) or nil
     if type(title) ~= "string" then return suffix end
     local room = self.WRIST_WATCH_LINE_CHARACTERS - #suffix - 1
-    title = drawable(title):sub(1, room):gsub("%s+$", "")
+    title = drawableLetters(title):sub(1, room):gsub("%s+$", "")
     if title == "" then return suffix end
     return title .. " " .. suffix
 end
@@ -310,20 +323,24 @@ local function readFuel(vehicle)
     return nil
 end
 
+local function writeFillLine(self, index, reading, key, typeIndex, percent)
+    if typeIndex == reading.typeIndex and percent == reading.percent then return end
+    local text = ""
+    if percent then
+        local built, result = pcall(fillLineText, self, typeIndex, percent)
+        if not built then return logOnce(key, result) end
+        text = result
+    end
+    reading.typeIndex, reading.percent = typeIndex, percent
+    writeLine(index, text)
+end
+
 local function writeFuel(self, vehicle)
     local ok, typeIndex, level, capacity = pcall(readFuel, vehicle)
     if not ok then return logOnce("fuel", typeIndex) end
     local percent = typeIndex and percentOf(level, capacity)
     if not percent then typeIndex, percent = false, false end
-    if typeIndex == state.fuelType and percent == state.fuelPercent then return end
-    local text = ""
-    if percent then
-        local built, result = pcall(lineText, self, typeIndex, percent)
-        if not built then return logOnce("fuel", result) end
-        text = result
-    end
-    state.fuelType, state.fuelPercent = typeIndex, percent
-    writeLine(2, text)
+    writeFillLine(self, 2, state.readings.fuel, "fuel", typeIndex, percent)
 end
 
 local fillCollector = { vehicle = nil, found = false, fillType = false, fillLevel = 0, capacity = 0 }
@@ -357,31 +374,26 @@ local function writeMainFillLevel(self, vehicle)
         percent = percentOf(fillCollector.fillLevel, fillCollector.capacity) or false
         if percent then typeIndex = fillCollector.fillType end
     end
-    if typeIndex == state.fillType and percent == state.fillPercent then return end
-    local text = ""
-    if percent then
-        local built, result = pcall(lineText, self, typeIndex, percent)
-        if not built then return logOnce("fill level", result) end
-        text = result
-    end
-    state.fillType, state.fillPercent = typeIndex, percent
-    writeLine(3, text)
+    writeFillLine(self, 3, state.readings.fill, "fill level", typeIndex, percent)
+end
+
+local function enterVehicle()
+    local readings = state.readings
+    readings.inVehicle = true
+    readings.money = {}
+    writeLine(2, "")
 end
 
 local function writeVehicle(self, vehicle)
-    if state.money ~= nil then
-        state.money = nil
-        writeLine(2, "")
-    end
+    if not state.readings.inVehicle then enterVehicle() end
     writeFuel(self, vehicle)
     writeMainFillLevel(self, vehicle)
 end
 
 local function leaveVehicle()
-    if state.fuelType == nil and state.fillType == nil then return end
-    state.money = nil
-    state.fuelType, state.fuelPercent = nil, nil
-    state.fillType, state.fillPercent = nil, nil
+    local readings = state.readings
+    readings.inVehicle = false
+    readings.fuel, readings.fill = {}, {}
     writeLine(2, "")
     writeLine(3, "")
 end
@@ -389,17 +401,17 @@ end
 function VRCompanion:updateWristWatch(dt)
     if state.template == nil or state.failure ~= nil then return end
     if self.wristWatchEnabled == false then return hideWatch() end
-    local hand = 1 - self:getToolHand()
+    local hand = wristHand(self)
     local holder = self:getVirtualHandHolder(hand)
     if holder == nil then return end
     if not nodeExists(state.root) and not buildWatch(self) then return end
-    if hand ~= state.hand or engine("getParent")(state.root) ~= holder then wear(self, hand, holder) end
+    if hand ~= state.hand or engine("getParent")(state.root) ~= holder then wearOnWrist(self, hand, holder) end
     writeTime()
     local vehicle = self:getControlledVehicle()
     if vehicle ~= nil then
         writeVehicle(self, vehicle)
     else
-        leaveVehicle()
+        if state.readings.inVehicle then leaveVehicle() end
         writeMoney(self)
     end
 end
@@ -434,19 +446,17 @@ function VRCompanion:loadWristWatchSetting(xmlFile, xml)
     end
 end
 
-local USAGE = "vrWristWatch <on|off>"
-
 function VRCompanion:describeWristWatch()
     local enabled = self.wristWatchEnabled ~= false
     local parts = {
         string.format("Wrist Watch is %s.", enabled and "on" or "off"),
-        string.format("%s the %s wrist.", enabled and "Worn on" or "It would be worn on", HAND_NAMES[1 - self:getToolHand()] or "left"),
+        string.format("%s the %s wrist.", enabled and "Worn on" or "It would be worn on", VRCompanion.Grab.HAND_NAMES[wristHand(self)] or "left"),
     }
     for index = 1, self.WRIST_WATCH_LINE_COUNT do
         local entry = state.lines[index]
         parts[#parts + 1] = string.format("Line %d: \"%s\".", index, entry ~= nil and entry.text or "")
     end
-    parts[#parts + 1] = "Usage: " .. USAGE .. " (saved)"
+    parts[#parts + 1] = "Usage: " .. ON_OFF_COMMAND.console .. " <on|off> (saved)"
     return table.concat(parts, " ")
 end
 
@@ -454,22 +464,8 @@ function VRCompanion:consoleCommandSetWristWatch(arg)
     if arg == nil or arg == "" or string.lower(tostring(arg)) == "status" then
         return self:describeWristWatch()
     end
-    local enabled = VRCompanion.parseOnOffArgument(arg)
-    if enabled == nil then
-        return "Usage: " .. USAGE
-    end
-    self:setWristWatchEnabled(enabled, true)
-    local mission = engine("g_currentMission")
-    if type(mission) == "table" and type(mission.showBlinkingWarning) == "function" then
-        pcall(function()
-            mission:showBlinkingWarning(
-                VRCompanion.formatLocalisedText("vrWristWatch_set", "VR Wrist Watch: %s (Saved)", VRCompanion.onOffText(enabled)), 2500)
-        end)
-    end
-    print(string.format("[FS25_VR] Wrist Watch set to: %s", enabled and "on" or "off"))
-    return string.format("Wrist Watch set to: %s (Saved)", enabled and "on" or "off")
+    return VRCompanion.Grab.consoleCommandOnOff(self, arg, ON_OFF_COMMAND, self.wristWatchEnabled ~= false)
 end
-
 VRCompanion:registerSubsystem("wristWatch", {
     mapLoad = function(self) self:loadWristWatch() end,
     mapUnload = function(self) self:resetWristWatch() end,
@@ -478,6 +474,6 @@ VRCompanion:registerSubsystem("wristWatch", {
     loadSettings = function(self, xmlFile, xml) self:loadWristWatchSetting(xmlFile, xml) end,
     resetSettings = function(self) self.wristWatchEnabled = self.DEFAULT_WRIST_WATCH_ENABLED end,
     consoleCommands = {
-        { name = "vrWristWatch", description = "Turn the Wrist Watch, a watch on the wrist of your Hand that does not hold the tools, on or off (saved); without an argument report whether it is on, its wrist and the text of each line: vrWristWatch [on|off]", method = "consoleCommandSetWristWatch" },
+        { name = "vrWristWatch", description = "Turn the Wrist Watch, a watch worn on the wrist of the Virtual Hand that is not the Tool Hand, on or off (saved); without an argument report whether it is on, its wrist and the text of each line: vrWristWatch [on|off]", method = "consoleCommandSetWristWatch" },
     },
 })

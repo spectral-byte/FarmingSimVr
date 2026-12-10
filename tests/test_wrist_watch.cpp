@@ -528,10 +528,59 @@ TEST_F(CompanionModTest, NoCurrencySymbolReachesTheWristWatchFaceBecauseNoFontTh
                 VRCompanion:updateWristWatch(16.6)
                 local text = StubWatchText.shown(2)
                 assert(text ~= "" and drawable(text), locale .. " " .. balance .. " shows " .. text)
-                assert(#text <= VRCompanion.WRIST_WATCH_LINE_CHARACTERS, locale .. " " .. balance .. " does not fit: " .. text)
+                assert(#text <= 10, locale .. " " .. balance .. " does not fit: " .. text)
             end
         end
     )luau", "=noSymbol"), 0);
+}
+
+TEST_F(CompanionModTest, TheMoneyLineKeepsTheGamesThousandsGroupingWhenItIsASpaceANoBreakSpaceOrANarrowNoBreakSpaceAndStillDropsTheSymbol) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge, "StubScene.onFoot({})", 14, 35, "StubFarm.set(0)"));
+    SetGameTime(10000);
+    PICK_UP_BOTH_HANDS();
+
+    const auto shown = [&](const char* locale, const char* balance) {
+        EXPECT_EQ(RunLuauChunk(L, std::string("StubFarm.setLocale('") + locale + "'); StubFarm.set(" + balance + ")", "=balance"), 0);
+        FRAMES(1);
+        return EvalLua(L, "StubWatchText.shown(2)");
+    };
+
+    EXPECT_EQ(shown("fr", "1234567"), "1 234 567") << "a narrow no-break space groups, a plain space is drawn";
+    EXPECT_EQ(shown("fr", "-1234567"), "-1 234 567");
+    EXPECT_EQ(shown("fr", "1234"), "1 234");
+    EXPECT_EQ(shown("fr", "5"), "5");
+    EXPECT_EQ(shown("pl", "1234567"), "1 234 567") << "a no-break space groups and a symbol the formatter adds anyway is dropped with the space before it";
+    EXPECT_EQ(shown("cs", "1234567"), "1 234 567") << "a plain space groups";
+    EXPECT_EQ(shown("fr", "123456789"), "123,46M") << "eleven characters do not fit: millions";
+    EXPECT_EQ(shown("cs", "12345678"), "12 345 678") << "ten characters fit";
+    EXPECT_EQ(EvalLua(L, "tostring(StubWatchText.shown(2):find('[\\128-\\255]') == nil)"), "true") << "only characters the font can draw";
+}
+
+TEST_F(CompanionModTest, ARaisingMoneyReadLeavesTheSecondLineAsItWasAndIsLoggedOnce) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge, "StubScene.onFoot({})", 14, 35, "StubFarm.set(50000)"));
+    SetGameTime(10000);
+    PICK_UP_BOTH_HANDS();
+    ASSERT_EQ(EvalLua(L, "StubWatchText.shown(2)"), "50,000");
+
+    ASSERT_EQ(RunLuauChunk(L, "StubFarm.raises.format = true; StubFarm.set(61000)", "=formatRaises"), 0);
+    FRAMES(10);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(2)"), "50,000") << "the line stays";
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "14:35") << "the time goes on";
+    EXPECT_EQ(CountLogLines("Wrist Watch: reading the money raised"), 1);
+
+    ASSERT_EQ(RunLuauChunk(L, "StubFarm.raises.format = nil; StubFarm.raises.balance = true; StubFarm.set(62000)", "=balanceRaises"), 0);
+    FRAMES(10);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(2)"), "50,000");
+    EXPECT_EQ(CountLogLines("Wrist Watch: reading the money raised"), 1) << "one log line for the line, not one for each cause";
+
+    ASSERT_EQ(RunLuauChunk(L, "StubFarm.raises.balance = nil", "=recovered"), 0);
+    FRAMES(1);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(2)"), "62,000") << "the line catches up when the read stops raising";
+    for (const auto& line : s_capturedLogs) EXPECT_EQ(line.find("[Error]"), std::string::npos) << line;
 }
 
 TEST_F(CompanionModTest, VrWristWatchOffHidesAndUnlinksTheWatchInTheSameUpdateAndOnShowsItAgainOnTheWristTheToolHandLeavesFree) {
@@ -609,7 +658,8 @@ TEST_F(CompanionModTest, VrWristWatchWithoutAnArgumentReportsOnOrOffTheWristAndT
     EXPECT_NE(off.find("is off"), std::string::npos) << off;
     EXPECT_NE(off.find("right wrist"), std::string::npos) << off;
     EXPECT_EQ(EvalLua(L, "#shownTexts"), "0") << "a report shows no notification";
-    EXPECT_EQ(EvalLua(L, "tostring(VRCompanion.wristWatchEnabled)"), "false") << "and changes nothing";
+    EXPECT_EQ(EvalLua(L, "tostring(watchIsShown())"), "false") << "and changes nothing";
+    EXPECT_NE(EvalLua(L, "runCommand('vrWristWatch', 'status')").find("is off"), std::string::npos) << "the watch is still off";
 }
 
 TEST_F(CompanionModTest, VrWristWatchWithoutAnArgumentReportsTheMoneyLineAndAWatchSwitchedOffWritesNoMoneyLine) {
@@ -647,7 +697,8 @@ TEST_F(CompanionModTest, VrWristWatchRefusesAnInvalidArgumentWithTheUsageAndChan
         EXPECT_EQ(EvalLua(L, std::string("runCommand('vrWristWatch', '") + argument + "')"), "Usage: vrWristWatch <on|off>");
     }
     EXPECT_EQ(EvalLua(L, "#shownTexts"), "0");
-    EXPECT_EQ(EvalLua(L, "tostring(VRCompanion.wristWatchEnabled) .. tostring(watchIsShown())"), "truetrue");
+    EXPECT_EQ(EvalLua(L, "tostring(watchIsShown())"), "true");
+    EXPECT_NE(EvalLua(L, "runCommand('vrWristWatch')").find("is on"), std::string::npos);
     EXPECT_EQ(EvalLua(L, "tostring(savedXml['vrSettings.wristWatch'])"), "nil");
 }
 

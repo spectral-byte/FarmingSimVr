@@ -343,6 +343,33 @@ TEST_F(CompanionModTest, ARaisingGameCallLeavesTheWristWatchLineAsItWasAndIsLogg
     EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "14:35");
 }
 
+TEST_F(CompanionModTest, LeavingAVehicleWhoseEveryReadRaisedStillClearsTheFaceAndBringsTheMoneyBack) {
+    WATCH_IN_A_VEHICLE("StubScene.onFoot({})");
+    ASSERT_EQ(RunLuauChunk(L, StubChunk("farm_money"), "=farmMoney"), 0);
+    ASSERT_EQ(RunLuauChunk(L, "StubFarm.set(50000)", "=balance"), 0);
+    FRAMES(1);
+    ASSERT_EQ(EvalLua(L, "StubWatchText.shown(2)"), "50,000");
+
+    const char* enterRaising = "StubScene.cab({}); StubFill.tractor(g_currentMission.controlledVehicle, { diesel = 78, units = { { fillType = 'WHEAT', level = 64, capacity = 100 } } }); StubFill.raises.fuel = true; StubFill.raises.fill = true";
+    ASSERT_EQ(RunLuauChunk(L, enterRaising, "=enterRaising"), 0);
+    FRAMES(3);
+    EXPECT_FACE("", "") << "nothing could be read, and the money is not a vehicle's line";
+
+    ASSERT_EQ(RunLuauChunk(L, "StubScene.onFoot({})", "=leave"), 0);
+    FRAMES(1);
+    EXPECT_FACE("50,000", "");
+
+    ASSERT_EQ(RunLuauChunk(L, "StubScene.cab({}); StubFill.tractor(g_currentMission.controlledVehicle, { diesel = 78, units = { { fillType = 'WHEAT', level = 64, capacity = 100 } } }); StubFill.raises.fuel = nil; StubFill.raises.fill = nil", "=enterReading"), 0);
+    FRAMES(1);
+    ASSERT_EQ(EvalLua(L, "StubWatchText.shown(2) .. '|' .. StubWatchText.shown(3)"), "Diesel 78%|Wheat 64%");
+    ASSERT_EQ(RunLuauChunk(L, "StubFill.raises.fuel = true; StubFill.raises.fill = true", "=everyReadRaises"), 0);
+    FRAMES(3);
+    EXPECT_FACE("Diesel 78%", "Wheat 64%") << "the face keeps what it showed";
+    ASSERT_EQ(RunLuauChunk(L, "StubScene.onFoot({})", "=leaveAgain"), 0);
+    FRAMES(1);
+    EXPECT_FACE("50,000", "") << "and is cleared on leaving all the same";
+}
+
 TEST_F(CompanionModTest, TheWristWatchRoundsHalvesUpKeepsTheEntriesOfTheThreeArgumentCallsAndNeverShowsMoreThanAHundredPercent) {
     WATCH_IN_A_VEHICLE(R"luau(
         _G.scene = StubScene.cab({})
