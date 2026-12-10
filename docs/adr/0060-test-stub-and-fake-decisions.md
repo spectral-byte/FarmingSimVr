@@ -30,6 +30,9 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
     model_loading          the engine's model loading and node functions the Virtual Hands use (StubModel), on top of
                            the scene graph: a loadable hand model with finger joints, clones, visibility, scale, world
                            transforms, joint rotations, shadow flags, and a model that is missing, failing or lacking joints
+    wrist_watch_text       the game's font material and CharacterLine, recording the text each line is given (StubWatchText;
+                           run after scene_graph and model_loading)
+    mission_environment    g_currentMission.environment with the game's hour and minute (StubEnvironment)
     interactive_control    a stand-in for the Interactive Control mod's Click Point class and manager (StubIC), with a
                            mismatched variant
     input_binding          a stand-in for g_inputBinding and Binding (StubInput), shaped after the finding of spike #99:
@@ -868,6 +871,33 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
 - **`STUB_METRES_PER_UNIT`**: The shipped LEFT model's geometry, in the glove's original units (about 2.1 units from the wrist to the middle fingertip) and in the file's own axes: fingers along -Z, the palm facing -Y (the back of the hand +Y), the thumb on the +X side. The numbers are the model's bone positions and mesh bounds as the Blender file gives them, in the exporter's Y-up axes. The shipped files are these times 0.0875 m per unit (a real hand is about 0.19 m long), so buildHand scales them; the right hand is mirrored across X = 0.
 - **`buildHand`, `local x, y, z = 0, 0, 0`**: the model's relaxed pose, like the shipped one's: each joint flexed a little relative to its parent (a NEGATIVE turn about X is toward the palm in this model; the shipped file has -3 to -9, -15 to -21 and -14 to -21 degrees for the three segments), with a small twist. The bones run along their local -Z, as the shipped ones do. The first joint sits at the finger's knuckle.
 - **`StubModel.curlOfNode`, `return -2 * math.atan2(x, w)`**: a negative turn about X flexes this model's fingers toward the palm, so that is a positive curl
+- **`buildWatch`, `StubModel.watchLoads`, `StubModel.watchClones`, `StubModel.watch()`**: the Wrist Watch's file (spectral-byte/FarmingSimVr-issues#340): a file name containing `WristWatch` loads a stand-in for `WristWatch.i3d` instead of a hand, a file root whose first child is the root `wristWatch` with the shapes `case`, `face` and `strap` (casting no shadows, like the shipped file) and the transform groups `textLine1..3` at the shipped file's positions. The file obeys `fileExists`, `missingFiles`, `failLoad` and `failFiles` like the hand files. Its loads and clones are kept in their own lists, not in `StubModel.loads` and `StubModel.clones`, so that the tests that count the hands' loads and clones, and `StubModel.hands()` and `StubModel.model()`, see no difference. `StubModel.watch()` is the newest clone that still exists, or nil.
+
+### `tests/stubs/wrist_watch_text.luau`
+
+- **the file**:
+
+  ```text
+  The game's text on a model for the Wrist Watch. Run after scene_graph.luau (and model_loading.luau, for the watch's nodes).
+
+    StubWatchText.fontAvailable (default true)   what g_materialManager:getFontMaterial(name) answers: a font material, or nil
+                                                 as the game's does until its fonts have loaded
+    StubWatchText.fontRequests                   the font names asked for, in order
+    StubWatchText.lines                          every CharacterLine made: { linkNode, rootNode, fontMaterial, numCharacters,
+                                                 texts (every setText call), setTextCalls, shown }
+    StubWatchText.line(n) -> line                the newest line that still exists below the watch's node textLine<n>
+    StubWatchText.shown(n) -> string             what that line shows
+    StubWatchText.setTextCalls() -> number       the setText calls of every line made, the first (empty) one of each included
+    StubWatchText.liveLines() -> number          how many lines' root nodes still exist (deleting the watch deletes them)
+  ```
+
+- **`CharacterLine.new`, `line:setText("")`**: the game's `CharacterLine.new` writes the empty text once itself, so each line starts with `setTextCalls` 1. A test that counts writes compares two readings of `StubWatchText.setTextCalls()` and never the absolute number.
+- **`Line:setText`, `shown`**: the game's `setText` fills the glyph shapes from the right end of the text and there are `numCharacters` of them, so a text longer than that shows only its last characters: `shown` is that tail, which is what a face with too short a line would show. It asserts it is given a string. The stub makes no glyph shapes, so it never calls `setScale` (the real one does, on its glyphs only).
+- **`RenderText`**: defined if the game's table is not there (the text_draw stub defines the same values).
+
+### `tests/stubs/mission_environment.luau`
+
+- **the file**: `StubEnvironment.set(hour, minute)` makes `g_currentMission.environment` with `currentHour` and `currentMinute`, the two fields the Wrist Watch reads from the game's mission environment; `StubEnvironment.remove()` takes the environment away, as it is while a map is loading. It keeps the rest of `g_currentMission` as it is: the scene graph stub builds the controlled vehicle there.
 
 ### `tests/stubs/object_grab_helpers.luau`
 
