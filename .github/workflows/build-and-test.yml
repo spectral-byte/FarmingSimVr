@@ -39,6 +39,12 @@ jobs:
         shell: pwsh
         run: scripts/check_virtual_hand_rig.ps1 -Quiet -Curl
 
+      - name: Check the Wrist Watch model
+        shell: pwsh
+        run: |
+          scripts/check_wrist_watch_model.ps1 -Quiet
+          scripts/test_check_wrist_watch_model.ps1
+
       - name: Test the release tag check
         shell: pwsh
         run: scripts/test_check_release_tag.ps1

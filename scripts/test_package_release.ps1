@@ -126,6 +126,29 @@ Test-ScratchCase "Packaging produces a symbols zip next to the zip bundle and th
     Assert-True ($stagingFolders.Count -eq 1) "build\release should hold exactly one FS25_VR_v* folder, it holds $($stagingFolders.Count)."
 }
 
+function Get-NestedZipEntryNames([string]$zipPath, [string]$entryName) {
+    $outer = [IO.Compression.ZipFile]::OpenRead($zipPath)
+    try {
+        $buffer = New-Object IO.MemoryStream
+        $stream = $outer.GetEntry($entryName).Open()
+        try { $stream.CopyTo($buffer) } finally { $stream.Dispose() }
+        $buffer.Position = 0
+        $inner = New-Object IO.Compression.ZipArchive($buffer, [IO.Compression.ZipArchiveMode]::Read)
+        try { @($inner.Entries | ForEach-Object { $_.FullName }) } finally { $inner.Dispose() }
+    } finally { $outer.Dispose() }
+}
+
+Test-ScratchCase "The Companion Mod in the zip bundle ships the Wrist Watch model and its shapes file" {
+    param($root)
+    $result = Invoke-Packaging $root
+    Assert-True ($result.ExitCode -eq 0) "Packaging exited with $($result.ExitCode):`n$($result.Output)"
+    $bundle = Join-Path $root "build\release\FS25_VR_v$(Get-ReleaseVersion $root).zip"
+    $entries = Get-NestedZipEntryNames $bundle "mods/FS25_VRCompanion.zip"
+    foreach ($file in "models/WristWatch.i3d", "models/WristWatch.i3d.shapes") {
+        Assert-True ($entries -contains $file) "The Companion Mod zip should hold $file, it holds: $($entries -join ', ')"
+    }
+}
+
 Test-ScratchCase "Packaging without the Injector's PDB fails, says what is missing and why, and produces no release files" {
     param($root)
     Remove-Item (Join-Path $root "build\version.pdb")
