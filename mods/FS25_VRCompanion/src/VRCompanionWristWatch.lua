@@ -178,17 +178,45 @@ local function wearOnWrist(self, hand, holder)
     state.hand = hand
 end
 
-local function writeTime()
+local function logOnce(key, err)
+    if state.logged[key] then return end
+    state.logged[key] = true
+    print("[FS25_VR] Wrist Watch: reading the " .. key .. " raised: " .. tostring(err))
+end
+
+local function readTimeScale(mission)
+    if type(mission.getEffectiveTimeScale) ~= "function" then return false end
+    local ok, scale = pcall(mission.getEffectiveTimeScale, mission)
+    if not ok then
+        logOnce("time scale", scale)
+        return false
+    end
+    if type(scale) ~= "number" or scale ~= scale or scale < 0 then return false end
+    return scale
+end
+
+local function timeText(self, hour, minute, scale)
+    local clock = string.format("%02d:%02d", hour, minute)
+    if not scale then return clock end
+    local multiplier = scale == math.floor(scale) and string.format("x%d", scale) or string.format("x%.1f", scale)
+    local room = self.WRIST_WATCH_LINE_CHARACTERS - #clock
+    if #multiplier < room then return clock .. " " .. multiplier end
+    if #multiplier == room then return clock .. multiplier end
+    return clock
+end
+
+local function writeTime(self)
     local mission = engine("g_currentMission")
     local environment = type(mission) == "table" and mission.environment or nil
     if type(environment) ~= "table" then return end
     local hour, minute = environment.currentHour, environment.currentMinute
     if type(hour) ~= "number" or type(minute) ~= "number" then return end
     hour, minute = math.floor(hour), math.floor(minute)
+    local scale = readTimeScale(mission)
     local reading = state.readings.time
-    if hour == reading.hour and minute == reading.minute then return end
-    reading.hour, reading.minute = hour, minute
-    writeLine(1, string.format("%02d:%02d", hour, minute))
+    if hour == reading.hour and minute == reading.minute and scale == reading.scale then return end
+    reading.hour, reading.minute, reading.scale = hour, minute, scale
+    writeLine(1, timeText(self, hour, minute, scale))
 end
 
 local function currentBalance()
@@ -203,12 +231,6 @@ local function currentBalance()
     local balance = farm:getBalance()
     if type(balance) ~= "number" or balance ~= balance then return nil end
     return balance
-end
-
-local function logOnce(key, err)
-    if state.logged[key] then return end
-    state.logged[key] = true
-    print("[FS25_VR] Wrist Watch: reading the " .. key .. " raised: " .. tostring(err))
 end
 
 local function formattedNumber(i18n, value, decimals)
@@ -338,9 +360,8 @@ end
 local function writeFuel(self, vehicle)
     local ok, typeIndex, level, capacity = pcall(readFuel, vehicle)
     if not ok then return logOnce("fuel", typeIndex) end
-    local percent = typeIndex and percentOf(level, capacity)
-    if not percent then typeIndex, percent = false, false end
-    writeFillLine(self, 2, state.readings.fuel, "fuel", typeIndex, percent)
+    local percent = typeIndex and percentOf(level, capacity) or false
+    writeFillLine(self, 2, state.readings.fuel, "fuel", false, percent)
 end
 
 local fillCollector = { vehicle = nil, found = false, fillType = false, fillLevel = 0, capacity = 0 }
@@ -406,7 +427,7 @@ function VRCompanion:updateWristWatch(dt)
     if holder == nil then return end
     if not nodeExists(state.root) and not buildWatch(self) then return end
     if hand ~= state.hand or engine("getParent")(state.root) ~= holder then wearOnWrist(self, hand, holder) end
-    writeTime()
+    writeTime(self)
     local vehicle = self:getControlledVehicle()
     if vehicle ~= nil then
         writeVehicle(self, vehicle)

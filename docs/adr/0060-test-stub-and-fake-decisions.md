@@ -32,7 +32,7 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
                            transforms, joint rotations, shadow flags, and a model that is missing, failing or lacking joints
     wrist_watch_text       the game's font material and CharacterLine, recording the text each line is given (StubWatchText;
                            run after scene_graph and model_loading)
-    mission_environment    g_currentMission.environment with the game's hour and minute (StubEnvironment)
+    mission_environment    g_currentMission.environment with the game's hour and minute, and its time scale (StubEnvironment)
     farm_money             the player's farm, its balance and g_i18n:formatMoney in an English and a German format (StubFarm)
     interactive_control    a stand-in for the Interactive Control mod's Click Point class and manager (StubIC), with a
                            mismatched variant
@@ -898,7 +898,7 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
 
 ### `tests/stubs/mission_environment.luau`
 
-- **the file**: `StubEnvironment.set(hour, minute)` makes `g_currentMission.environment` with `currentHour` and `currentMinute`, the two fields the Wrist Watch reads from the game's mission environment; `StubEnvironment.remove()` takes the environment away, as it is while a map is loading. It keeps the rest of `g_currentMission` as it is: the scene graph stub builds the controlled vehicle there.
+- **the file**: `StubEnvironment.set(hour, minute)` makes `g_currentMission.environment` with `currentHour` and `currentMinute`, the two fields the Wrist Watch reads from the game's mission environment; `StubEnvironment.remove()` takes the environment away, as it is while a map is loading. `StubEnvironment.setTimeScale(scale)` gives `g_currentMission` the game's `getEffectiveTimeScale()`, answering `scale`; `nil` takes it away (the default, so the other tests see the time alone) and `"raises"` makes it raise. It keeps the rest of `g_currentMission` as it is: the scene graph stub builds the controlled vehicle there.
 
 
 ### `tests/stubs/farm_money.luau`

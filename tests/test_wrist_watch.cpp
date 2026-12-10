@@ -260,6 +260,48 @@ TEST_F(CompanionModTest, TheWristWatchWritesTheTimeAgainOnlyWhenTheHourOrTheMinu
     EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "00:00") << "no environment yet: the face keeps what it showed";
 }
 
+TEST_F(CompanionModTest, TheWristWatchShowsTheGameTimeScaleBesideTheTimeAndWritesItAgainOnlyWhenItChanged) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge, "StubScene.cab({})", 9, 5));
+    SetGameTime(10000);
+    PICK_UP_BOTH_HANDS();
+    ASSERT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "09:05") << "a game that answers no time scale shows the time alone";
+
+    ASSERT_EQ(RunLuauChunk(L, "StubEnvironment.setTimeScale(5)", "=scale5"), 0);
+    FRAMES(1);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "09:05 x5");
+    const std::string writes = EvalLua(L, "StubWatchText.setTextCalls()");
+    FRAMES(30);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.setTextCalls()"), writes) << "nothing is written while the time and its scale stand";
+
+    ASSERT_EQ(RunLuauChunk(L, "StubEnvironment.setTimeScale(120)", "=scale120"), 0);
+    FRAMES(1);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "09:05 x120") << "a three-digit scale fills the line";
+    ASSERT_EQ(RunLuauChunk(L, "StubEnvironment.setTimeScale(0.5)", "=scaleHalf"), 0);
+    FRAMES(1);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "09:05 x0.5");
+    ASSERT_EQ(RunLuauChunk(L, "StubEnvironment.setTimeScale(1); StubEnvironment.set(9, 6)", "=scale1"), 0);
+    FRAMES(1);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "09:06 x1");
+    EXPECT_EQ(EvalLua(L, "StubWatchText.setTextCalls()"), std::to_string(std::stoi(writes) + 3)) << "one write for each change";
+
+    ASSERT_EQ(RunLuauChunk(L, "StubEnvironment.setTimeScale(6000)", "=sleeping"), 0);
+    FRAMES(1);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "09:06x6000") << "a scale too long for the space drops the space";
+    ASSERT_EQ(RunLuauChunk(L, "StubEnvironment.setTimeScale(60000)", "=tooLong"), 0);
+    FRAMES(1);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "09:06") << "a scale that does not fit at all leaves the time alone";
+
+    ASSERT_EQ(RunLuauChunk(L, "StubEnvironment.setTimeScale('raises')", "=raises"), 0);
+    FRAMES(3);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "09:06") << "a raising scale read shows the time alone";
+    EXPECT_EQ(CountLogLines("Wrist Watch: reading the time scale raised"), 1);
+    ASSERT_EQ(RunLuauChunk(L, "StubEnvironment.setTimeScale(2)", "=back"), 0);
+    FRAMES(1);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "09:06 x2");
+}
+
 TEST_F(CompanionModTest, TheWristWatchModelIsLoadedOncePerMapAndDeletedWhenTheMapUnloads) {
     FakeTrackedHeadset headset;
     fs25vr::VRBridge bridge(headset.manager, nullptr);

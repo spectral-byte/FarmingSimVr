@@ -1112,6 +1112,8 @@ local function withWristWatchScene(run)
     local holder = newNode("virtualHand_left", 0)
     local written = {}
     local environment = { currentHour = 14, currentMinute = 35 }
+    local mission = { environment = environment, timeScale = 5 }
+    function mission:getEffectiveTimeScale() return self.timeScale end
     local lineClass = {}
     lineClass.__index = lineClass
     function lineClass:setSizeAndScale() end
@@ -1138,12 +1140,12 @@ local function withWristWatchScene(run)
         RenderText = { ALIGN_CENTER = 1, VERTICAL_ALIGN_MIDDLE = 2 },
         CharacterLine = { new = function() return setmetatable({}, lineClass) end },
         g_materialManager = { getFontMaterial = function() return {} end },
-        g_currentMission = { environment = environment },
+        g_currentMission = mission,
     }, function()
         local originalHolder = VRCompanion.getVirtualHandHolder
         VRCompanion.getVirtualHandHolder = function() return holder end
         VRCompanion:runSubsystemMapLoad()
-        local ok, err = pcall(run, { written = written, environment = environment, parents = parents, holder = holder })
+        local ok, err = pcall(run, { written = written, environment = environment, mission = mission, parents = parents, holder = holder })
         VRCompanion.getVirtualHandHolder = originalHolder
         VRCompanion:runSubsystemMapUnload()
         VRCompanion.wristWatchEnabled = true
@@ -1151,18 +1153,21 @@ local function withWristWatchScene(run)
     end)
 end
 
-test("TheWristWatchAllocatesNothingWhileTheTimeStandsStillAndOnTheMinuteItWritesTheNewTime", function()
+test("TheWristWatchAllocatesNothingWhileTheTimeAndItsScaleStandStillAndOnAChangeItWritesTheNewTime", function()
     withWristWatchScene(function(scene)
         local written, environment = scene.written, scene.environment
         VRCompanion:updateWristWatch(16.6)
-        assert(written[#written] == "14:35", "the face shows the time: " .. tostring(written[#written]))
+        assert(written[#written] == "14:35 x5", "the face shows the time and its scale: " .. tostring(written[#written]))
         local writes = #written
         local bytes = bytesAllocatedOver(UPDATES, function() VRCompanion:updateWristWatch(16.6) end)
         assert(#written == writes, "nothing is written while the time stands")
         assert(bytes <= SLACK_BYTES, string.format("the Wrist Watch allocated %d bytes over %d updates with the time standing still", bytes, UPDATES))
         environment.currentMinute = 36
         VRCompanion:updateWristWatch(16.6)
-        assert(written[#written] == "14:36", "and the new minute is written: " .. tostring(written[#written]))
+        assert(written[#written] == "14:36 x5", "and the new minute is written: " .. tostring(written[#written]))
+        scene.mission.timeScale = 15
+        VRCompanion:updateWristWatch(16.6)
+        assert(written[#written] == "14:36 x15", "and the new scale is written: " .. tostring(written[#written]))
     end)
 end)
 
@@ -1367,7 +1372,7 @@ test("TheWristWatchInAVehicleAllocatesNothingWhileTheFuelAndTheFillLevelStandSti
         local ok, err = pcall(function()
             VRCompanion:updateWristWatch(16.6)
             local text = table.concat(written, "|")
-            assert(text:find("line2:Diesel 78%%", 1, false) ~= nil, "the fuel is on the second line: " .. text)
+            assert(text:find("line2:78%%", 1, false) ~= nil, "the fuel is on the second line: " .. text)
             assert(text:find("line3:Wheat 64%%", 1, false) ~= nil, "the fill level is on the third line: " .. text)
             local writes = #written
             local bytes = bytesAllocatedOver(UPDATES, function() VRCompanion:updateWristWatch(16.6) end)
