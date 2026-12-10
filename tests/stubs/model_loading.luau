@@ -1,5 +1,5 @@
     StubModel = { fileExists = true, failLoad = false, missingFiles = {}, failFiles = {}, setScaleCalls = 0,
-                  missingJoints = {}, loads = {}, clones = {}, deleted = {} }
+                  missingJoints = {}, loads = {}, clones = {}, deleted = {}, watchLoads = {}, watchClones = {} }
     local function baseName(filename) return (tostring(filename):gsub("^.*[/\\]", "")) end
     local nodes = StubScene.nodes
     local function qmul(ax, ay, az, aw, bx, by, bz, bw)
@@ -113,8 +113,26 @@
         end
         return fileRoot
     end
+    local function buildWatch()
+        local fileRoot = StubScene.newNode("wristWatchFile", 0)
+        local root = StubScene.newNode("wristWatch", fileRoot)
+        for _, name in ipairs({ "case", "face", "strap" }) do
+            local shape = StubScene.newNode(name, root)
+            nodes[shape].isShape = true
+            nodes[shape].castShadow = false
+        end
+        StubScene.newNode("textLine1", root, 0, 0.010, 0.0418)
+        StubScene.newNode("textLine2", root, 0, 0, 0.0418)
+        StubScene.newNode("textLine3", root, 0, -0.010, 0.0418)
+        return fileRoot
+    end
     _G.loadI3DFile = function(filename, addPhysics, callOnCreate)
         if not StubModel.fileExists or StubModel.failLoad or StubModel.failFiles[baseName(filename)] then return 0, 1 end
+        if tostring(filename):find("WristWatch", 1, true) then
+            local watchRoot = buildWatch()
+            table.insert(StubModel.watchLoads, { filename = filename, root = watchRoot, addPhysics = addPhysics, callOnCreate = callOnCreate })
+            return watchRoot, 0
+        end
         local root = buildHand(tostring(filename):find("VirtualHandRight", 1, true) and -1 or 1)
         table.insert(StubModel.loads, { filename = filename, root = root, addPhysics = addPhysics, callOnCreate = callOnCreate })
         return root, 0
@@ -133,7 +151,7 @@
     _G.clone = function(id, groupUnderParent, callOnCreate)
         if nodes[id] == nil then return 0 end
         local copy = copyTree(id, groupUnderParent and nodes[id].parent or 0)
-        table.insert(StubModel.clones, copy)
+        table.insert(nodes[id].name == "wristWatch" and StubModel.watchClones or StubModel.clones, copy)
         return copy
     end
     _G.delete = function(id)
@@ -226,6 +244,13 @@
             end
         end
         return found
+    end
+    function StubModel.watch()
+        for index = #StubModel.watchClones, 1, -1 do
+            local id = StubModel.watchClones[index]
+            if nodes[id] ~= nil then return id end
+        end
+        return nil
     end
     function StubModel.model(hand)
         for _, id in ipairs(StubModel.clones) do

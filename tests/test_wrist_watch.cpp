@@ -1,0 +1,408 @@
+#include "companion_mod_fixture.h"
+#include "companion_mod_stubs.h"
+#include "wrist_watch_test_support.h"
+#include <string>
+
+namespace {
+
+using fs25vr::FakeOpenXrControllers;
+using fs25vr::FakeTrackedHeadset;
+using fs25vr::HeadPose;
+using fs25vr::Vector3;
+
+constexpr uint32_t kLeft = 0;
+constexpr uint32_t kRight = 1;
+
+HeadPose HandAt(float x, float y, float z) {
+    HeadPose pose;
+    pose.position = Vector3(x, y, z);
+    pose.isValid = true;
+    pose.positionTracked = true;
+    pose.orientationTracked = true;
+    return pose;
+}
+
+constexpr const char* kConsoleStubs = R"luau(
+    _G.registeredCommands = {}
+    _G.addConsoleCommand = function(name, desc, method, target)
+        _G.registeredCommands[name] = { desc = desc, method = method, target = target }
+    end
+    _G.removeConsoleCommand = function(name) _G.registeredCommands[name] = nil end
+    _G.runCommand = function(name, ...)
+        local command = _G.registeredCommands[name]
+        assert(command ~= nil, name .. " is not registered")
+        return command.target[command.method](command.target, ...)
+    end
+    _G.Input = { MOUSE_BUTTON_NONE = 0, MOUSE_BUTTON_LEFT = 1 }
+    _G.g_gui = {
+        visible = false,
+        getIsGuiVisible = function(self) return self.visible end,
+        mouseEvent = function() end,
+    }
+)luau";
+
+void StartMod(lua_State* L, fs25vr::VRBridge& bridge, const char* scene = "StubScene.cab({})", int hour = 14, int minute = 35,
+              const char* beforeLoad = "") {
+    ASSERT_TRUE(bridge.Inject(L));
+    ASSERT_EQ(LoadCompanionModChecked(L), 0);
+    ASSERT_EQ(RunLuauChunk(L, StubChunk("scene_graph"), "=sceneGraph"), 0);
+    ASSERT_EQ(RunLuauChunk(L, StubChunk("model_loading"), "=modelLoading"), 0);
+    ASSERT_EQ(RunLuauChunk(L, StubChunk("wrist_watch_text"), "=wristWatchText"), 0);
+    ASSERT_EQ(RunLuauChunk(L, StubChunk("mission_environment"), "=missionEnvironment"), 0);
+    ASSERT_EQ(RunLuauChunk(L, StubChunk("xml_settings"), "=xmlSettings"), 0);
+    ASSERT_EQ(RunLuauChunk(L, StubChunk("interactive_control"), "=interactiveControl"), 0);
+    ASSERT_EQ(RunLuauChunk(L, kConsoleStubs, "=consoleStubs"), 0);
+    ASSERT_EQ(RunLuauChunk(L, wrist_watch_test::kWatchHelpers, "=watchHelpers"), 0);
+    ASSERT_EQ(RunLuauChunk(L, "StubIC.install('ok')", "=installIc"), 0);
+    ASSERT_EQ(RunLuauChunk(L, scene, "=scene"), 0);
+    ASSERT_EQ(RunLuauChunk(L, "StubEnvironment.set(" + std::to_string(hour) + ", " + std::to_string(minute) + ")", "=clock"), 0);
+    ASSERT_EQ(RunLuauChunk(L, beforeLoad, "=beforeLoad"), 0);
+    ASSERT_EQ(RunLuauChunk(L, "VRCompanion:loadMap('x')", "=loadMap"), 0);
+}
+
+void PreFrame(lua_State* L) {
+    ASSERT_EQ(RunLuauChunk(L, R"luau(
+        if StubScene.updateCamera then StubScene.updateCamera() end
+        if StubIC.tick then StubIC.tick() end
+    )luau", "=preFrame"), 0);
+}
+
+int CountLogLines(const std::string& text) {
+    int count = 0;
+    for (const auto& line : s_capturedLogs) {
+        if (line.find(text) != std::string::npos) ++count;
+    }
+    return count;
+}
+
+}
+
+#define FRAMES(count) \
+    for (int frame_ = 0; frame_ < (count); ++frame_) { PreFrame(L); NextFrame(&headset); }
+
+#define PICK_UP(hand, aimX, aimY, aimZ, gripX, gripY, gripZ) \
+    do { \
+        headset.SetHandPose((hand), HandAt((aimX) - 0.1f, (aimY), (aimZ))); \
+        FRAMES(1); \
+        headset.SetHandPose((hand), HandAt((aimX), (aimY), (aimZ))); \
+        headset.SetHandGripPose((hand), HandAt((gripX), (gripY), (gripZ))); \
+        FRAMES(1); \
+    } while (0)
+
+#define PICK_UP_BOTH_HANDS() \
+    do { \
+        PICK_UP(kRight, 0.30f, -0.20f, -0.40f, 0.25f, -0.10f, -0.20f); \
+        PICK_UP(kLeft, -0.30f, -0.20f, -0.40f, -0.25f, -0.10f, -0.20f); \
+    } while (0)
+
+TEST_F(CompanionModTest, TheWristWatchIsOnTheLeftWristByDefaultAndShowsTheGameTimeAloneOnItsFirstLine) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge, "StubScene.cab({ x = 100, y = 2, z = 50, yaw = 0.7 })", 14, 35));
+    SetGameTime(10000);
+    PICK_UP_BOTH_HANDS();
+
+    EXPECT_EQ(EvalLua(L, "watchParent() == handNode('left')"), "true") << "worn below the left Virtual Hand";
+    EXPECT_EQ(EvalLua(L, "watchIsShown()"), "true");
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "14:35");
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(2)"), "");
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(3)"), "");
+}
+
+TEST_F(CompanionModTest, TheWristWatchMovesToTheOtherWristWithinOneUpdateWhenTheToolHandIsSwappedAndBack) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge));
+    SetGameTime(10000);
+    PICK_UP_BOTH_HANDS();
+    ASSERT_EQ(EvalLua(L, "watchParent() == handNode('left')"), "true");
+
+    ASSERT_EQ(RunLuauChunk(L, "runCommand('vrToolHand', 'left')", "=toolHandLeft"), 0);
+    FRAMES(1);
+    EXPECT_EQ(EvalLua(L, "watchParent() == handNode('right')"), "true") << "the left hand holds the tools now";
+    EXPECT_EQ(EvalLua(L, "watchIsShown()"), "true");
+
+    ASSERT_EQ(RunLuauChunk(L, "runCommand('vrToolHand', 'right')", "=toolHandRight"), 0);
+    FRAMES(1);
+    EXPECT_EQ(EvalLua(L, "watchParent() == handNode('left')"), "true");
+    EXPECT_EQ(EvalLua(L, "#StubModel.watchClones"), "1") << "the same watch moved, none was made";
+}
+
+TEST_F(CompanionModTest, TheWristWatchSitsOnTheBackOfEachWristFacingOutAndReadingAlongTheArmWithoutAnyScale) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge));
+    SetGameTime(10000);
+    PICK_UP_BOTH_HANDS();
+
+    ASSERT_EQ(RunLuauChunk(L, R"luau(
+        local function near(a, b) return math.abs(a - b) < 1e-4 end
+        local function sub(a, b) return { a[1] - b[1], a[2] - b[2], a[3] - b[3] } end
+        local function dot(a, b) return a[1] * b[1] + a[2] * b[2] + a[3] * b[3] end
+        local function cross(a, b) return { a[2] * b[3] - a[3] * b[2], a[3] * b[1] - a[1] * b[3], a[1] * b[2] - a[2] * b[1] } end
+        local function check(a, b, what)
+            for i = 1, 3 do assert(near(a[i], b[i]), string.format("%s: %.4f %.4f %.4f, expected %.4f %.4f %.4f", what, a[1], a[2], a[3], b[1], b[2], b[3])) end
+        end
+        local function placement(which, thumbSide, readSign, glovePoint)
+            local holder = handNode(which)
+            local model = StubModel.model(holder)
+            local function gripOfGlove(x, y, z) return { StubModel.pointInAncestor(model, holder, x, y, z) } end
+            local function gripOfWatch(x, y, z) return { StubModel.pointInAncestor(StubModel.watch(), holder, x, y, z) } end
+            local gloveOrigin = gripOfGlove(0, 0, 0)
+            local watchOrigin = gripOfWatch(0, 0, 0)
+            check(watchOrigin, gripOfGlove(glovePoint[1], glovePoint[2], glovePoint[3]), which .. " watch origin: on the back of the wrist, over the cuff")
+            local x, y, z = sub(gripOfWatch(1, 0, 0), watchOrigin), sub(gripOfWatch(0, 1, 0), watchOrigin), sub(gripOfWatch(0, 0, 1), watchOrigin)
+            check(z, sub(gripOfGlove(0, 1, 0), gloveOrigin), which .. " face looks out of the back of the hand")
+            check(x, sub(gripOfGlove(0, 0, readSign), gloveOrigin), which .. " text reads along the arm, left to right with the forearm across the chest")
+            check(y, sub(gripOfGlove(-thumbSide, 0, 0), gloveOrigin), which .. " top of the text is away from the thumb")
+            assert(near(dot(cross(x, y), z), 1), which .. " rotation is proper: the text is not mirrored")
+            return watchOrigin
+        end
+        local left = placement("left", 1, -1, { 0.006, 0.004, 0.064 })
+        runCommand("vrToolHand", "left")
+        VRCompanion:update(16)
+        local right = placement("right", -1, 1, { -0.006, 0.004, 0.064 })
+        assert(near(right[1], -left[1]) and near(right[2], left[2]) and near(right[3], left[3]), "the right placement is the left one mirrored across the grip frame's X plane")
+        assert(#StubModel.scaledNodes(StubModel.watch()) == 0, "no node at, above or below the watch has a scale")
+        assert(StubModel.setScaleCalls == 0, "nothing was scaled")
+    )luau", "=placement"), 0);
+}
+
+TEST_F(CompanionModTest, TheWristWatchIsShownAndHiddenExactlyWithItsVirtualHand) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge));
+    SetGameTime(10000);
+    PICK_UP_BOTH_HANDS();
+    auto handAndWatch = [&]() { return EvalLua(L, "tostring(handIsShown('left')) .. ' ' .. tostring(watchIsShown())"); };
+    ASSERT_EQ(handAndWatch(), "true true");
+
+    struct Case { const char* name; const char* enter; const char* leave; bool pickUpAgain; };
+    const Case cases[] = {
+        { "a menu", "g_gui.visible = true", "g_gui.visible = false", false },
+        { "2D Floating Window Mode", "VRCompanion:set2DViewActive(true)", "VRCompanion:set2DViewActive(false)", false },
+        { "Pass-Through Mode", "VRCompanion:setPassThroughMode(true)", "VRCompanion:setPassThroughMode(false)", false },
+        { "vrMotionControllers off", "runCommand('vrMotionControllers', 'off')", "runCommand('vrMotionControllers', 'on')", true },
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        ASSERT_EQ(RunLuauChunk(L, c.enter, "=enter"), 0);
+        FRAMES(2);
+        EXPECT_EQ(handAndWatch(), "false false") << "no watch in " << c.name;
+        ASSERT_EQ(RunLuauChunk(L, c.leave, "=leave"), 0);
+        FRAMES(2);
+        if (c.pickUpAgain) PICK_UP_BOTH_HANDS();
+        EXPECT_EQ(handAndWatch(), "true true") << "the watch is back with the hand after " << c.name;
+    }
+
+    AdvanceGameTime(3100);
+    FRAMES(1);
+    EXPECT_EQ(handAndWatch(), "false false") << "set down";
+    PICK_UP_BOTH_HANDS();
+    EXPECT_EQ(handAndWatch(), "true true");
+
+    headset.SetHandGripPose(kLeft, HandAt(-0.25f, -0.10f, -0.20f), false);
+    FRAMES(1);
+    EXPECT_EQ(handAndWatch(), "false false") << "grip pose untracked";
+    headset.SetHandGripPose(kLeft, HandAt(-0.25f, -0.10f, -0.20f), true);
+    FRAMES(1);
+    EXPECT_EQ(handAndWatch(), "true true");
+}
+
+TEST_F(CompanionModTest, EveryHudStateAndTheHudToggleActionLeaveTheWristWatchAlone) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge));
+    SetGameTime(10000);
+    PICK_UP_BOTH_HANDS();
+    ASSERT_EQ(RunLuauChunk(L, "_G.watchBefore = watchNode(); _G.parentBefore = watchParent()", "=remember"), 0);
+
+    for (int state = 0; state <= 2; ++state) {
+        SCOPED_TRACE(state);
+        ASSERT_EQ(RunLuauChunk(L, "VRCompanion:setHudState(" + std::to_string(state) + ")", "=setHudState"), 0);
+        FRAMES(2);
+        EXPECT_EQ(EvalLua(L, "tostring(watchIsShown()) .. tostring(watchNode() == watchBefore) .. tostring(watchParent() == parentBefore)"), "truetruetrue");
+        EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "14:35");
+    }
+    for (int press = 0; press < 3; ++press) {
+        ASSERT_EQ(RunLuauChunk(L, "VRCompanion:onHudToggleAction()", "=toggle"), 0);
+        FRAMES(2);
+        EXPECT_EQ(EvalLua(L, "tostring(watchIsShown()) .. tostring(watchNode() == watchBefore) .. tostring(watchParent() == parentBefore)"), "truetruetrue");
+    }
+}
+
+TEST_F(CompanionModTest, TheWristWatchWritesTheTimeAgainOnlyWhenTheHourOrTheMinuteChanged) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge, "StubScene.cab({})", 9, 5));
+    SetGameTime(10000);
+    PICK_UP_BOTH_HANDS();
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "09:05") << "24 h, two digits each";
+    const std::string writes = EvalLua(L, "StubWatchText.setTextCalls()");
+    FRAMES(30);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.setTextCalls()"), writes) << "nothing is written while the time stands";
+
+    ASSERT_EQ(RunLuauChunk(L, "StubEnvironment.set(9, 6)", "=nextMinute"), 0);
+    FRAMES(1);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "09:06");
+    ASSERT_EQ(RunLuauChunk(L, "StubEnvironment.set(23, 59)", "=lateEvening"), 0);
+    FRAMES(1);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "23:59");
+    ASSERT_EQ(RunLuauChunk(L, "StubEnvironment.set(0, 0)", "=midnight"), 0);
+    FRAMES(1);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "00:00");
+    EXPECT_EQ(EvalLua(L, "StubWatchText.setTextCalls()"), std::to_string(std::stoi(writes) + 3)) << "one write for each change";
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(2) .. StubWatchText.shown(3)"), "") << "the other lines stay blank";
+
+    ASSERT_EQ(RunLuauChunk(L, "StubEnvironment.remove()", "=noEnvironment"), 0);
+    FRAMES(3);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "00:00") << "no environment yet: the face keeps what it showed";
+}
+
+TEST_F(CompanionModTest, TheWristWatchModelIsLoadedOncePerMapAndDeletedWhenTheMapUnloads) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge));
+    SetGameTime(10000);
+    PICK_UP_BOTH_HANDS();
+    ASSERT_EQ(RunLuauChunk(L, "g_gui.visible = true", "=menu"), 0);
+    FRAMES(3);
+    ASSERT_EQ(RunLuauChunk(L, "g_gui.visible = false", "=closeMenu"), 0);
+    FRAMES(3);
+    ASSERT_EQ(RunLuauChunk(L, "runCommand('vrToolHand', 'left')", "=toolHandLeft"), 0);
+    FRAMES(3);
+    EXPECT_EQ(EvalLua(L, "#StubModel.watchLoads"), "1");
+    EXPECT_EQ(EvalLua(L, "#StubModel.watchClones"), "1");
+    EXPECT_EQ(EvalLua(L, "StubModel.watchLoads[1].filename:find('models/WristWatch.i3d', 1, true) ~= nil"), "true");
+    EXPECT_EQ(EvalLua(L, "tostring(StubModel.watchLoads[1].addPhysics)"), "false") << "no physics";
+    EXPECT_EQ(EvalLua(L, "StubWatchText.fontRequests[1]"), "DIGIT");
+    EXPECT_EQ(EvalLua(L, "StubWatchText.liveLines()"), "3");
+
+    ASSERT_EQ(RunLuauChunk(L, R"luau(
+        _G.fileBefore, _G.watchBefore, _G.linesBefore = StubModel.watchLoads[1].root, StubModel.watch(), StubWatchText.liveLines()
+        VRCompanion:deleteMap()
+    )luau", "=unloadMap"), 0);
+    EXPECT_EQ(EvalLua(L, "tostring(StubModel.deleted[fileBefore]) .. tostring(StubModel.deleted[watchBefore])"), "truetrue") << "the file and the clone are gone";
+    EXPECT_EQ(EvalLua(L, "StubWatchText.liveLines()"), "0");
+    EXPECT_EQ(EvalLua(L, "StubModel.watch() == nil"), "true");
+
+    ASSERT_EQ(RunLuauChunk(L, "VRCompanion:loadMap('y')", "=loadAnotherMap"), 0);
+    SetGameTime(20000);
+    PICK_UP_BOTH_HANDS();
+    EXPECT_EQ(EvalLua(L, "#StubModel.watchLoads"), "2");
+    EXPECT_EQ(EvalLua(L, "tostring(watchIsShown()) .. StubWatchText.shown(1)"), "true14:35");
+}
+
+TEST_F(CompanionModTest, AMissingWristWatchModelLogsOnceAndLeavesNoWatchWhileTheVirtualHandsWork) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge, "StubScene.cab({})", 14, 35, "StubModel.missingFiles = { ['WristWatch.i3d'] = true }"));
+    SetGameTime(10000);
+    PICK_UP_BOTH_HANDS();
+    FRAMES(30);
+    EXPECT_EQ(EvalLua(L, "watchNode() == nil"), "true");
+    EXPECT_EQ(EvalLua(L, "#StubModel.watchLoads"), "0") << "the engine is not asked to load a file that is not there";
+    EXPECT_EQ(EvalLua(L, "handIsShown('left') and handIsShown('right')"), "true") << "the Virtual Hands are unaffected";
+    EXPECT_EQ(CountLogLines("[FS25_VR] Wrist Watch:"), 1);
+    EXPECT_EQ(CountLogLines("WristWatch.i3d"), 1) << "naming the file";
+}
+
+TEST_F(CompanionModTest, AWristWatchModelThatFailsToLoadLogsOnceAndLeavesNoWatchWhileTheVirtualHandsWork) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge, "StubScene.cab({})", 14, 35, "StubModel.failFiles = { ['WristWatch.i3d'] = true }"));
+    SetGameTime(10000);
+    PICK_UP_BOTH_HANDS();
+    FRAMES(30);
+    EXPECT_EQ(EvalLua(L, "watchNode() == nil"), "true");
+    EXPECT_EQ(EvalLua(L, "handIsShown('left') and handIsShown('right')"), "true");
+    EXPECT_EQ(CountLogLines("[FS25_VR] Wrist Watch:"), 1);
+    EXPECT_EQ(CountLogLines("failed to load"), 1);
+}
+
+TEST_F(CompanionModTest, AMissingFontLogsOnceLeavesNoWristWatchAndTheWristWatchAppearsWhenTheFontsHaveLoaded) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge, "StubScene.cab({})", 14, 35, "StubWatchText.fontAvailable = false"));
+    SetGameTime(10000);
+    PICK_UP_BOTH_HANDS();
+    FRAMES(30);
+    EXPECT_EQ(EvalLua(L, "watchNode() == nil"), "true") << "no watch without a font";
+    EXPECT_EQ(EvalLua(L, "handIsShown('left') and handIsShown('right')"), "true");
+    EXPECT_EQ(CountLogLines("[FS25_VR] Wrist Watch:"), 1);
+    EXPECT_EQ(CountLogLines("DIGIT"), 1) << "naming the font";
+
+    ASSERT_EQ(RunLuauChunk(L, "StubWatchText.fontAvailable = true", "=fontsLoaded"), 0);
+    FRAMES(1);
+    EXPECT_EQ(EvalLua(L, "tostring(watchIsShown()) .. StubWatchText.shown(1)"), "true14:35");
+    EXPECT_EQ(CountLogLines("[FS25_VR] Wrist Watch:"), 1) << "nothing more in the log";
+}
+
+TEST_F(CompanionModTest, TheWristWatchComesBackOnTheNewHandWhenTheVirtualHandsAreDeletedAndRebuilt) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge));
+    SetGameTime(10000);
+    PICK_UP_BOTH_HANDS();
+    ASSERT_EQ(RunLuauChunk(L, "_G.oldHolder = handNode('left'); delete(oldHolder)", "=deleteHands"), 0);
+    FRAMES(1);
+    PICK_UP_BOTH_HANDS();
+    FRAMES(2);
+    EXPECT_EQ(EvalLua(L, "tostring(handNode('left') ~= oldHolder) .. tostring(watchParent() == handNode('left')) .. tostring(watchIsShown())"), "truetruetrue");
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "14:35") << "the face is written again";
+    EXPECT_EQ(EvalLua(L, "#StubModel.watchLoads"), "1") << "from the model already loaded";
+    EXPECT_EQ(EvalLua(L, "StubWatchText.liveLines()"), "3");
+}
+
+TEST_F(CompanionModTest, TheWristWatchIsAtTheSamePlaceInBothEyesUnderAlternateFrameRendering) {
+    FakeTrackedHeadset headset;
+    headset.manager->SetIpd(0.064f);
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge, "StubScene.cab({ x = 10, z = 20, yaw = 0.3 })"));
+    RegisterTestSetFrameParity(bridge);
+    ASSERT_EQ(RunLuauChunk(L, "VRCompanion:setRenderingMode('AFR'); VRBridge.latchPendingRenderingMode()", "=afr"), 0);
+    SetGameTime(10000);
+    PICK_UP(kLeft, -0.30f, -0.10f, -0.40f, -0.25f, -0.10f, -0.20f);
+
+    ASSERT_EQ(RunLuauChunk(L, "VRBridge.setFrameParity(0)", "=leftEye"), 0);
+    FRAMES(2);
+    ASSERT_EQ(RunLuauChunk(L, "_G.leftEye = { StubScene.worldPosition(watchNode()) }; _G.leftEyeCamera = { StubScene.worldPosition(getCamera()) }", "=readLeft"), 0);
+    ASSERT_EQ(RunLuauChunk(L, "VRBridge.setFrameParity(1)", "=rightEye"), 0);
+    FRAMES(2);
+    ASSERT_EQ(RunLuauChunk(L, R"luau(
+        local right = { StubScene.worldPosition(watchNode()) }
+        local camera = { StubScene.worldPosition(getCamera()) }
+        assert(watchIsShown() and #leftEye == 3, "shown in both eyes")
+        assert(math.abs(camera[1] - leftEyeCamera[1]) + math.abs(camera[3] - leftEyeCamera[3]) > 0.03, "the camera is at the other eye")
+        for i = 1, 3 do assert(math.abs(leftEye[i] - right[i]) < 1e-6, "component " .. i .. " differs between the eyes") end
+    )luau", "=sameInBothEyes"), 0);
+}
+
+TEST_F(CompanionModTest, TheWristWatchIsOnePlacementForBothPassesUnderSequentialDualPassAndRidesWithAFrameRenderedWithoutAnUpdate) {
+    FakeTrackedHeadset headset;
+    headset.manager->SetIpd(0.064f);
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge, "_G.cabScene = StubScene.cab({ x = 10, z = 20, yaw = 0.3 })"));
+    RegisterTestSetFrameParity(bridge);
+    ASSERT_EQ(RunLuauChunk(L, "VRCompanion:setRenderingMode('DualPass'); VRBridge.latchPendingRenderingMode(); VRBridge.setSubPassIndex(0)", "=sdp"), 0);
+    SetGameTime(10000);
+    PICK_UP(kLeft, -0.30f, -0.10f, -0.40f, -0.25f, -0.10f, -0.20f);
+    FRAMES(2);
+
+    ASSERT_EQ(RunLuauChunk(L, R"luau(
+        local seen = {}
+        for pass = 0, 1 do
+            VRBridge.setSubPassIndex(pass)
+            StubScene.updateCamera()
+            assert(watchIsShown(), "shown in pass " .. pass)
+            seen[pass] = { StubScene.worldPosition(watchNode()) }
+        end
+        for i = 1, 3 do assert(math.abs(seen[0][i] - seen[1][i]) < 1e-6, "component " .. i .. " differs between the passes") end
+        local before = seen[1]
+        setTranslation(cabScene.parent, 10.12, 0, 20.05)
+        StubScene.updateCamera()
+        local after = { StubScene.worldPosition(watchNode()) }
+        assert(math.abs(after[1] - before[1] - 0.12) < 1e-3 and math.abs(after[3] - before[3] - 0.05) < 1e-3,
+            "the watch moved with the vehicle although no update ran")
+    )luau", "=sameInBothPasses"), 0);
+}

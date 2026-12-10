@@ -1083,6 +1083,80 @@ test("TheHoverLabelAllocatesNothingWhileShowingOnAClickPoint", function()
     end, true)
 end)
 
+test("TheWristWatchAllocatesNothingWhileTheTimeStandsStillAndOnTheMinuteItWritesTheNewTime", function()
+    local nextNode, parents, names = 100, {}, {}
+    local function newNode(name, parent)
+        nextNode = nextNode + 1
+        parents[nextNode], names[nextNode] = parent or 0, name
+        return nextNode
+    end
+    local function makeWatchTree()
+        local fileRoot = newNode("wristWatchFile", 0)
+        local root = newNode("wristWatch", fileRoot)
+        for index = 1, 3 do newNode("textLine" .. index, root) end
+        return fileRoot
+    end
+    local function childrenOf(node)
+        local list = {}
+        for child, parent in pairs(parents) do
+            if parent == node then table.insert(list, child) end
+        end
+        table.sort(list)
+        return list
+    end
+    local function copyTree(node, parent)
+        local copy = newNode(names[node], parent)
+        for _, child in ipairs(childrenOf(node)) do copyTree(child, copy) end
+        return copy
+    end
+    local holder = newNode("virtualHand_left", 0)
+    local written = {}
+    local environment = { currentHour = 14, currentMinute = 35 }
+    local lineClass = {}
+    lineClass.__index = lineClass
+    function lineClass:setSizeAndScale() end
+    function lineClass:setTextAlignment() end
+    function lineClass:setTextVerticalAlignment() end
+    function lineClass:setColor() end
+    function lineClass:setText(text) table.insert(written, text) end
+    withGlobals({
+        loadI3DFile = function() return makeWatchTree(), 0 end,
+        clone = function(node) return copyTree(node, 0) end,
+        createTransformGroup = function(name) return newNode(name, 0) end,
+        link = function(parent, child) parents[child] = parent end,
+        delete = function(node) parents[node] = nil end,
+        fileExists = function() return true end,
+        entityExists = function(node) return node ~= nil and parents[node] ~= nil end,
+        getParent = function(node) return parents[node] or 0 end,
+        getName = function(node) return names[node] or "" end,
+        getNumOfChildren = function(node) return #childrenOf(node) end,
+        getChildAt = function(node, index) return childrenOf(node)[index + 1] or 0 end,
+        setTranslation = function() end,
+        setQuaternion = function() end,
+        RenderText = { ALIGN_CENTER = 1, VERTICAL_ALIGN_MIDDLE = 2 },
+        CharacterLine = { new = function() return setmetatable({}, lineClass) end },
+        g_materialManager = { getFontMaterial = function() return {} end },
+        g_currentMission = { environment = environment },
+    }, function()
+        local originalHolder = VRCompanion.getVirtualHandHolder
+        VRCompanion.getVirtualHandHolder = function() return holder end
+        VRCompanion:runSubsystemMapLoad()
+        local ok, err = pcall(function()
+            VRCompanion:updateWristWatch(16.6)
+            assert(written[#written] == "14:35", "the face shows the time: " .. tostring(written[#written]))
+            local writes = #written
+            local bytes = bytesAllocatedOver(UPDATES, function() VRCompanion:updateWristWatch(16.6) end)
+            assert(#written == writes, "nothing is written while the time stands")
+            assert(bytes <= SLACK_BYTES, string.format("the Wrist Watch allocated %d bytes over %d updates with the time standing still", bytes, UPDATES))
+            environment.currentMinute = 36
+            VRCompanion:updateWristWatch(16.6)
+            assert(written[#written] == "14:36", "and the new minute is written: " .. tostring(written[#written]))
+        end)
+        VRCompanion.getVirtualHandHolder = originalHolder
+        VRCompanion:runSubsystemMapUnload()
+        assert(ok, tostring(err))
+    end)
+end)
 
 print(string.format("Summary: %d passed, %d failed", passed, failed))
 assert(failed == 0, string.format("%d tests failed in test_per_update_allocations.luau", failed))
