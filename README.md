@@ -1,217 +1,325 @@
 # Farming Simulator 25 VR (FS25 VR)
 
 [![CI](https://github.com/spectral-byte/FarmingSimVr/actions/workflows/ci.yml/badge.svg)](https://github.com/spectral-byte/FarmingSimVr/actions/workflows/ci.yml)
-[![OpenXR](https://img.shields.io/badge/OpenXR-1.0-blue.svg)]()
-[![DirectX](https://img.shields.io/badge/Direct3D-12-orange.svg)]()
-[![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey.svg)]()
 [![Release](https://img.shields.io/github/v/release/spectral-byte/FarmingSimVr?color=success)](https://github.com/spectral-byte/FarmingSimVr/releases)
+![OpenXR 1.0](https://img.shields.io/badge/OpenXR-1.0-blue.svg)
+![Direct3D 12](https://img.shields.io/badge/Direct3D-12-orange.svg)
+![Platform Windows x64](https://img.shields.io/badge/platform-Windows%20x64-lightgrey.svg)
 
-A VR mod for **Farming Simulator 25** (Direct3D 12). It works with any OpenXR runtime: Meta Quest Link/AirLink, Virtual Desktop, SteamVR, Pimax and Bigscreen Beyond.
+A virtual reality mod for **Farming Simulator 25** (Direct3D 12). Works with any OpenXR PC VR runtime, including Meta Quest Link/AirLink, Virtual Desktop, SteamVR, Pimax, Valve Index, and Bigscreen Beyond.
 
-## How it works
+[Features](#features) · [Installation](#installation) · [Controls](#controls) · [Console Commands](#console-commands) · [Troubleshooting](#troubleshooting) · [Building from Source](#building-from-source)
 
-Two parts work together:
-
-- **`version.dll`** is the Injector, placed in the game folder. The game loads it at startup. It hooks the swapchain through the system's `dxgi.dll`, runs the OpenXR session, and shares head poses with the game through the `VRBridge` table.
-- **`FS25_VRCompanion.zip`** is a Luau mod that runs inside the game. It reads `VRBridge` and drives the cameras, HUD, Snap Turn and view toggles.
+---
 
 ## Features
 
-- **6DOF head tracking** on foot and in vehicle cabs.
-- **Two stereo modes**:
-  - **Sequential Dual-Pass (SDP)**, the default. Renders both eyes each frame and suits high-end GPUs.
-  - **Alternate Frame Rendering (AFR)** alternates eyes per frame and is lighter on midrange GPUs. Enable it with `vrRenderingMode afr`.
-- **Upscaling**: DLSS/DLAA and FSR3 work in both modes with per-eye history. The in-engine TAA ghosts in VR, so don't use it.
-- **VR HUD** split into four groups (Map, Speedometer, Info, Controls) that you can place, scale and show or hide. It cycles Full, Streamlined and Hidden.
-- **Floating menu layer** for 2D menus, with a mouse cursor.
-- **2D view toggle** between full VR and a floating virtual screen.
-- **Snap Turn** by any angle above 0 up to 360 degrees (90 by default) on foot and in vehicles.
-- **Desktop Mirror Window** that stays unscaled whatever the headset resolution.
-- **Seat Offset**: lean to where you want your eyes in a cab and press *Set VR seat position*, or type the offset in metres with `vrSeatOffset`. Bind *Reset VR seat position* in the Controls screen to clear it again from the headset. Each in-cab camera of each vehicle model keeps its own.
-- **Virtual Hands**: a gloved hand drawn where each Motion Controller is held. The trigger curls the index finger and the grip the other three. The Pointer Ray starts at the index fingertip and runs along the finger.
-- **Hand Tools** (on foot): the pressure washer lance, the flashlight, the chainsaw, the spray can, the horse brush and the fishing rod (Highlands Fishing DLC) sit in your Tool Hand, the right Motion Controller unless you choose the left with `vrToolHand left`. Switch it off with `vrHandTools off`.
-- **Wheel Grab** (in the in-cab camera): squeeze the grip with a Virtual Hand at the Steering Wheel's rim and turn it to steer, with one hand or both. Switch it off on its own with `vrWheelGrab off`, and scale how far the Steering Wheel turns for each turn of your hands with `vrWheelGrabGain` (1.0 by default, from 0.5 to 3.0).
-- **Object Grab** (on foot, empty hands): point the Pointer Ray at an object the game lets you pick up and squeeze the grip to pick it up, hold the grip to carry it, let go to drop it, or swing and let go to throw it. Switch it off with `vrObjectGrab off`.
-- **Virtual Gamepad**: the Motion Controllers' triggers, grips, thumbsticks and buttons as an Xbox-style pad in the game, bound in the game's Controls screen. Switch it off with `vrVirtualGamepad off`.
-- **Interactive Control Click Points** (with the Interactive Control mod): the icons it places in a cab or on a vehicle's exterior are selected with the Pointer Ray and pressed with the trigger.
-- **Animated Objects** (on foot): standing in the zone around a building's door or gate, or a barrier placed on the map, point the Pointer Ray at one of its moving parts (or touch it up close) and pull the trigger: it opens, closes, or turns back while it moves.
-- **Manual Attach** (on foot, with the Manual Attach mod): standing within its reach of a tractor's hitch, point at the hitch and pull the trigger to attach or detach an Implement. Point at the PTO stub to connect or disconnect the PTO, or at a hose coupler to connect or disconnect all the hoses.
+### Rendering & Display
+
+- **6DOF Head Tracking**: Full positional and rotational tracking on foot, in vehicle cabs, and in Outside Cameras.
+- **Two Stereo Presentation Modes**:
+  - **Sequential Dual-Pass (SDP)** *(default)*: Renders both eyes every frame; suited for high-end GPUs.
+  - **Alternate Frame Rendering (AFR)**: Alternates left and right eyes across frames for midrange GPUs (`vrRenderingMode afr`).
+- **Temporal Upscaling**: **DLSS/DLAA** and **FSR3** work in both modes with isolated per-eye history and Per-Eye Motion Vector Correction. Do not use the in-engine TAA—it ghosts in VR.
+- **FOV Overscan**: Widen the rendered field of view (`vrFovOverscan`) to keep black edges from appearing at the display borders during head movement.
+- **Desktop Mirror Window & Mouse Confinement**: An unscaled desktop mirror that can be disabled during VR play to save GPU time (`vrDesktopMirror`), paired with Mouse Confinement (`vrMouseConfinement`) to keep the Desk Mouse inside the game window.
+
+### HUD, Menus & Comfort
+
+- **VR HUD Groups**: Four independently placed and scaled groups (**Map**, **Speedometer**, **Info**, **Controls**) with adjustable depth (`vrHudDepth`) and a separate **HUD Safe Area** for warnings, notifications, and other mods. Cycles between **Full**, **Streamlined**, and **Hidden**.
+- **Floating Menus & 2D Floating Window Mode**: 2D menus float in front of you at your chosen distance (`vrMenuDistance`) with both Pointer Ray and Desk Mouse input. Switch between stereoscopic 3D VR and **2D Floating Window Mode** at any time.
+- **Seat Offset**: Lean to where you want your eyes in a cab and press **Set VR Seat Position**, or enter exact offsets in metres with `vrSeatOffset`. Saved independently per vehicle model and in-cab camera.
+- **Snap Turn**: Turn in fixed steps of any angle above 0° up to 360° (90° default) on foot and in vehicles.
+- **Stereo Dialogs** *(Highlands Fishing DLC)*: Keeps the fish catch dialog in stereoscopic 3D at its own depth (`vrDialogDepth`), or answers it automatically (`vrFishCatch`).
+
+### Motion Controllers, Hands & World Interaction
+
+- **Virtual Hands & Wrist Watch**: Gloved hands follow each Motion Controller with finger curl on trigger and grip. A lit **Wrist Watch** (`vrWristWatch`) shows game time, time scale, vehicle fuel/fill levels, or farm money on foot—useful when playing with the HUD Hidden.
+- **Virtual Gamepad**: Exposes Motion Controller triggers, grips, thumbsticks, and buttons as an Xbox-style pad bindable in the in-game Controls screen (`vrVirtualGamepad`), with adjustable rumble, a configurable D-pad chord, and optional Valve Index trackpad bindings.
+- **Wheel Grab**: In-cab, squeeze the grip with a Virtual Hand at the Steering Wheel rim to steer with one or both hands (`vrWheelGrab`), with adjustable turn scaling (`vrWheelGrabGain`).
+- **Cab Controls** *(experimental)*: Enable with `vrCabControls on` to grip and tilt loader/crane **Cab Joysticks** and **Drive Joysticks** (skid steers, track loaders, feller bunchers, skidders) directly in the cab.
+- **Hand Tools**: Hold and aim the pressure washer lance, flashlight, chainsaw, spray can, horse brush, and fishing rod *(Highlands Fishing DLC)* in your **Tool Hand** (`vrHandTools`, `vrToolHand`), with per-tool pose adjustment (`vrHandToolOffset`).
+- **Object Grab**: On foot with empty hands, aim the Pointer Ray at a liftable object and squeeze the grip to pick it up, carry it, drop it, or swing to throw it (`vrObjectGrab`).
+- **World & Mod Interactions**: Point the **Pointer Ray** (with optional **Hover Labels** via `vrPointerLabels`) and pull the trigger to operate:
+  - **Animated Objects**: Open, close, or reverse building doors, roller doors, gates, and barriers while standing in their trigger zone.
+  - **Interactive Control**: Select and trigger **Click Points** inside cabs and on vehicle exteriors.
+  - **Manual Attach**: Attach/detach Implements at the hitch, connect/disconnect PTO stubs, and connect/disconnect hose couplers at **Coupling Points**.
+
+---
 
 ## Installation
 
-**Requirements**: Windows 10/11 (64-bit), Farming Simulator 25 (Steam, Epic or GIANTS standalone), and an OpenXR-capable PC VR headset.
+**Requirements**: Windows 10/11 (64-bit), Farming Simulator 25 (Steam, Epic Games, or GIANTS standalone), and an OpenXR-capable PC VR headset.
+
+> [!NOTE]
+> Make sure Farming Simulator 25 is closed before installing, upgrading, or uninstalling.
 
 ### Installer (recommended)
 
-1. Download `FS25_VR_v<version>_Setup.exe` from the [latest release](https://github.com/spectral-byte/FarmingSimVr/releases) and run it. It needs administrator rights.
-2. Pick your game installation. If it isn't found, use **Browse...** to select the folder that contains `x64\FarmingSimulator2025Game.exe`.
-3. Optional: tick **Render Resolution** to set the game to your headset's per-eye resolution (windowed, 640 to 8192). Your `game.xml` is backed up first. If you've never launched the game, launch it once and run the Installer again.
-4. Finish the wizard. The game must be closed.
-
-The Installer copies `version.dll` to the game's `x64` folder and `FS25_VRCompanion.zip` (not extracted) to your `mods` folder.
-
-- **ReShade stays where it is.** ReShade and other tools that install a `dxgi.dll` keep working alongside FS25 VR, in the headset too.
-- **Another `version.dll`** that isn't part of FS25 VR is moved to `version.dll.fs25vr-backup`.
-- **Upgrading from 1.1.9 or earlier**, when FS25 VR was `dxgi.dll`: the Installer deletes that old `dxgi.dll` and puts back the `dxgi.dll` it had moved aside, such as ReShade.
-- **Crash dumps for the game.** The Installer turns on Windows' own crash dumps for `FarmingSimulator2025Game.exe`, a registry setting, so a crash leaves a file to attach to a bug report (see [The game crashed](#the-game-crashed)). A setting you already had for the game is left alone. The wizard has a *Crash Dumps* page with a ticked box that says what Windows will keep; untick it to leave the setting alone. For a silent install, `/FS25VR_NOCRASHDUMPS` leaves the setting alone (and unticks the box in a wizard run).
+1. Download `FS25_VR_v<version>_Setup.exe` from the [latest release](https://github.com/spectral-byte/FarmingSimVr/releases) and run it (requires administrator rights).
+2. Select your game installation. If it is not detected automatically, click **Browse...** and choose the folder containing `x64\FarmingSimulator2025Game.exe`.
+3. *(Optional)* Tick **Render Resolution** to set the game to your headset's per-eye resolution (windowed, 640 to 8192). Your `game.xml` is backed up first. Launch the game once before using this option on a brand-new install.
+4. Complete the wizard.
 
 > [!NOTE]
-> The Installer isn't code-signed, so Windows SmartScreen will warn you. Click **More info**, then **Run anyway**.
+> The Installer is not code-signed, so Windows SmartScreen will show a warning. Click **More info**, then **Run anyway**.
 
-**Uninstall**: run the Setup exe again and choose **Uninstall**, or use *Settings > Apps > Installed apps*. For scripts, use `/FS25VR_UNINSTALL`. This removes `version.dll`, the mod zip, `fs25_vr.log` and the Injector's crash dump, restores your backed-up `version.dll` and Render Resolution, removes the crash dump setting the Installer made (unless you changed it since), leaves a `dxgi.dll` such as ReShade's alone, and keeps your VR settings.
+The Installer places `version.dll` (the **Injector**) into the game's `x64` folder and `FS25_VRCompanion.zip` (the **Companion Mod**, kept zipped) into your `mods` folder.
+
+<details>
+<summary>Installer details: ReShade, upgrading from 1.1.9, crash dumps, silent install, and uninstall</summary>
+
+- **ReShade compatibility**: ReShade and other tools that provide a `dxgi.dll` remain untouched and continue working alongside FS25 VR, including in the headset.
+- **Existing `version.dll`**: Any non-FS25 VR `version.dll` is backed up to `version.dll.fs25vr-backup` and restored on uninstall.
+- **Upgrading from 1.1.9 or earlier**: Earlier releases installed as `dxgi.dll`. The Installer removes that old `dxgi.dll` and restores any `dxgi.dll` it had moved aside (such as ReShade).
+- **Windows crash dumps**: The Installer configures Windows Error Reporting `LocalDumps` for `FarmingSimulator2025Game.exe` so crashes produce a dump file for bug reports (see [The game crashed](#the-game-crashed)). Existing settings for the game are left untouched. Untick the box on the **Crash Dumps** wizard page—or pass `/FS25VR_NOCRASHDUMPS`—to skip this.
+- **Silent install**:
+  ```powershell
+  FS25_VR_v<version>_Setup.exe /VERYSILENT /DIR="<game folder>"
+  ```
+  Optional flags: `/FS25VR_RESOLUTION=WxH` (e.g. `4000x2500`), `/FS25VR_NOCRASHDUMPS`.
+- **Uninstall**: Run the Setup exe again and choose **Uninstall**, remove **FS25 VR** from *Settings > Apps > Installed apps*, or run `FS25_VR_v<version>_Setup.exe /FS25VR_UNINSTALL`. Uninstall removes `version.dll`, `FS25_VRCompanion.zip`, `fs25_vr.log`, and `fs25_vr_crash.dmp`; restores backed-up `version.dll` and Render Resolution; removes any Windows crash dump setting the Installer created (unless you changed it); leaves `dxgi.dll` (such as ReShade) alone; and keeps your saved VR settings.
+
+</details>
 
 ### Manual install
 
-1. Copy `version.dll` from the release zip into the game's `x64` folder (next to `FarmingSimulator2025Game.exe`).
-2. If that folder has a `dxgi.dll` from FS25 VR 1.1.9 or earlier, delete it. FS25 VR stays inactive while it is there. Keep a `dxgi.dll` that belongs to something else, such as ReShade.
+1. Copy `version.dll` from the release zip into the game's `x64` folder (next to `FarmingSimulator2025Game.exe`):
+   - **Steam**: `C:\Program Files (x86)\Steam\steamapps\common\Farming Simulator 25\x64\`
+   - **GIANTS Standalone**: `C:\Program Files\Farming Simulator 2025\x64\`
+   - **Epic Games**: `C:\Program Files\Epic Games\FarmingSimulator25\x64\`
+2. If that folder contains a `dxgi.dll` from FS25 VR 1.1.9 or earlier, delete it (FS25 VR stays inactive while it is present). Keep any `dxgi.dll` belonging to another tool such as ReShade.
 3. Copy `FS25_VRCompanion.zip` into `Documents\My Games\FarmingSimulator2025\mods\`. **Do not unzip it.**
 
-To disable VR, rename or delete `version.dll`.
+To temporarily disable VR, rename or remove `version.dll`.
 
 ### Launch
 
-1. Start your OpenXR runtime (Quest Link, SteamVR, Virtual Desktop, etc.) and connect your headset.
-2. Launch Farming Simulator 25.
-3. When you start a savegame, make sure **FS25 VR Companion Mod** is enabled in the mod list.
+1. Start your OpenXR runtime (Quest Link/AirLink, Virtual Desktop, SteamVR, etc.) and connect your headset.
+2. Launch **Farming Simulator 25**.
+3. When loading or creating a savegame, enable **FS25 VR Companion Mod** in the mod list.
+
+---
 
 ## Controls
 
+All actions below can be rebound in the in-game Controls screen under **FS25 VR**.
+
 | Action | Keyboard | Gamepad |
 | :--- | :--- | :--- |
-| Recenter view | `NumPad 5` | L3 (left stick click, Button 11) |
-| Set VR seat position | `Right Ctrl + NumPad 5` | none; bind a pad input in the Controls screen |
-| Reset VR seat position (in a cab) | none; bind it in the Controls screen | none; bind it in the Controls screen |
-| Toggle 3D VR / 2D window | `Right Ctrl + V` or `NumPad 0` | Back (Button 9); on the Virtual Gamepad L3 + Start |
-| Cycle HUD (Full, Streamlined, Hidden) | `Right Ctrl + H` | Start (Button 10) |
-| Snap Turn left | `NumPad 4` | LB |
-| Snap Turn right | `NumPad 6` | RB |
+| **Recenter VR View** | `NumPad 5` | `L3` (Left Stick Click, Button 11) |
+| **Set VR Seat Position** | `Right Ctrl + NumPad 5` | *(unbound; bind in Controls screen)* |
+| **Reset VR Seat Position** *(in-cab)* | *(unbound; bind in Controls screen)* | *(unbound; bind in Controls screen)* |
+| **Toggle VR View Mode** *(3D VR / 2D Floating Window Mode)* | `Right Ctrl + V` or `NumPad 0` | `Back` (Button 9) · *Virtual Gamepad: `L3 + Start`* |
+| **Toggle VR HUD Mode** *(Full / Streamlined / Hidden)* | `Right Ctrl + H` | `Start` (Button 10) |
+| **VR Snap Turn Left** | `NumPad 4` | `LB` (Button 5) |
+| **VR Snap Turn Right** | `NumPad 6` | `RB` (Button 6) |
 
-You can rebind these in the in-game Controls menu under **FS25 VR**.
+### Motion Controllers & Virtual Gamepad
 
-## Settings and console commands
+Motion Controller triggers, grips, thumbsticks, and buttons reach the game through the **Virtual Gamepad** (`vrVirtualGamepad`, on by default), which appears as an Xbox-style pad in the highest free XInput slot. Each control on each hand is an independent input you can bind in the Controls screen for both game and VR actions.
 
-Settings are saved to `Documents\My Games\FarmingSimulator2025\modSettings\FS25_VRCompanion\settings.xml`.
+- **D-pad chord**: Hold the click of the chord thumbstick (right stick by default; change with `vrVirtualGamepadDpad`) and push that stick to press D-pad directions. Clicking and releasing without pushing acts as the stick's normal click.
+- **Valve Index trackpads**: Enable `vrVirtualGamepadTrackpad on` to map left trackpad press to `Start` and right trackpad press to `Back`.
+- **Coexistence with wheels/gamepads**: You can set Motion Controllers down at any time and drive with a Wheel Peripheral, physical gamepad, or keyboard.
 
-Open the console with `` ` `` / `~`. Commands that take arguments print their usage and current values when run without any.
+---
 
-| Command | Purpose |
-| :--- | :--- |
-| `vrStatus` | Print a summary of the VR state, one field per line, to the console and `log.txt`, ready to paste into a bug report: the Companion Mod and Injector versions, the Stereo Presentation Mode, whether Pass-Through Mode and 2D Floating Window Mode are on, the camera (in-cab, Outside Camera or on foot) with its Seat Offset in a cab, the HUD Depth, Menu Distance and dialog depth, the active upscaler with its Per-Eye Motion Vector Correction state and auto-near estimate, and the OpenXR interaction profile of each hand. A field an older Injector cannot report reads `unavailable` |
-| `vrRenderingMode <afr\|dualpass\|toggle>` | Switch stereo mode |
-| `vrDesktopMirror [on\|off]` | Turn the Desktop Mirror Window on or off while the headset is in use, to save on a small amount of performance. Nothing changes in the headset. It shows by itself while the headset is asleep or on the dashboard and before a savegame has loaded. Saved, on by default. No arguments reports the current state |
-| `vrMouseConfinement [on\|off]` | Keep the Desk Mouse on the game picture while the headset is in use and the game window has focus. Takes effect at once. It always holds in the main menu until a savegame has loaded, and again after you leave to the main menu. Saved, on by default. No arguments reports the current state |
-| `vrFovOverscan [0-20]` | Render the picture this many percent wider than the headset needs, so the black edges that can show at the borders during head movement stay covered. Takes effect at once. Saved, 0 by default. A higher value makes the picture slightly softer. No arguments reports the current value and the field of view being rendered |
-| `vrMenuDistance [1.0-5.0]` | How far in front of you, in metres, menus and 2D Floating Window Mode are shown. The panel keeps its size, so further away it fills less of the view. A menu that is showing moves at once, and the main menu uses it too, from the moment the game starts. Saved, 1.5 by default. No arguments reports the current value |
-| `vrHudDepth [1.0-5.0]` | How far away, in metres, the HUD is in the headset. The whole HUD moves back or forward like a panel in front of you: further away it looks smaller and sits nearer the middle of the view, nearer it grows toward the corners. Raise it if the HUD feels too close or too far out at the edges. Takes effect at once. Saved, 2.5 by default. No arguments reports the current value |
-| `vrSnapTurnAngle <degrees>` | Snap Turn step, any angle above 0 up to 360 degrees (default `90`). Saved |
-| `vrHudGroup <map\|speedometer\|info\|controls> <horizontal> <vertical> [scale]` | Place and scale a HUD group |
-| `vrHudGroupShow <group> <streamlined\|full> <on\|off>` | Choose which groups show in each HUD state |
-| `vrHudSafeArea <horizontal> <vertical>` | Keep other HUD elements (warnings, notifications, other mods) inside the lens |
-| `vrHudState <0\|1\|2>` | Set the HUD state: 0 Hidden, 1 Streamlined, 2 Full. Saved |
-| `vrHudLoadNotification <true\|false>` | Show the HUD state in a notice when a savegame loads. Saved, off by default |
-| `vrHudReset` | Put the HUD back to its defaults at once: the HUD Safe Area, every HUD Group's margins, scale and visibility in the Streamlined and Full HUD, the HUD depth and the load notification. Saved. Seat Offsets, Menu Distance, Motion Controllers and every other setting stay as they were |
-| `vrDialogDepth [0.5-5.0]` | How far back, in metres, the fish catch dialog (Highlands Fishing DLC) reads in the headset. Saved, 2.5 by default. No arguments reports the current value |
-| `vrRecenterMode [Both\|VehicleOnly\|toggle]` | What *Recenter view* resets: `Both` the vehicle camera and the VR tracking space, `VehicleOnly` the vehicle camera alone. Saved. No arguments reports the current mode |
-| `vrChainsawReach [<metres> \| default \| game]` | How far past the tip of its bar the chainsaw in your Tool Hand still finds a tree: 0 to 3 metres (`0.15` for contact-only cutting), or `default` / `game` for the game's own reach and end of cut, the default. Saved. No arguments reports the current value |
-| `vrPointerCone [degrees]` | How wide, in degrees (0.5 to 45), the cone around the Pointer Ray is inside which the nearest Interactive Control Click Point or Manual Attach Coupling Point is selected. Saved, 5 by default. No arguments reports the current value |
-| `vrPointerLabels <on\|off>` | Hover Labels: a short text drawn above the end of the Pointer Ray, on a Click Point, Coupling Point, Animated Object or object Object Grab can pick up, naming what a pull would do there (an Animated Object's open or close text, for instance). `off` leaves the bare beam: the Pointer Ray, its colours, haptics and targets are unchanged (default `off`, saved). No arguments reports the current value |
-| `vrSeatOffset [<forward> <up> <right> \| reset]` | Move where your head rests in the cab you are in, in metres from the vehicle's own eye point (each axis up to 0.5 either way; saved, for that vehicle model and camera). Without arguments it prints the current offset |
-| `vrMotionControllers <on\|off>` | Use Motion Controllers (default `on`, saved). `off` makes the mod ignore Motion Controller input |
-| `vrVirtualGamepad <on\|off>` | The Motion Controllers' triggers, grips, thumbsticks and buttons as an Xbox pad in the game, bound in the game's Controls screen (default `on`, saved). Appears in the highest XInput slot no real pad occupies, `off` removes it from the game, either way without a restart, and it reads neutral while `vrMotionControllers` is `off`. |
-| `vrWheelGrab <on\|off>` | Wheel Grab: steer by squeezing the grip with a hand at the Steering Wheel's rim and turning it, in the in-cab camera (default `on`, saved). `off` switches only Wheel Grab off, e.g. to rest your hands near the wheel while driving with a Wheel Peripheral |
-| `vrWheelGrabGain [<gain>\|reset]` | Wheel Grab: how far the Steering Wheel turns for each turn of your hands, from `0.5` to `3.0` (default `1.0`, saved). At `1.0` it turns exactly as far as your hands do; a higher gain reaches full lock with less hand-over-hand turning, e.g. when seated at a desk. `reset` goes back to `1.0`; with no argument it reports the current gain |
-| `vrWristWatch [off\|left\|right]` | Wrist Watch: a watch on the wrist you choose, showing the game time and the speed it runs at, and below it the fuel and fill levels of the vehicle you control (its first fill level by name, such as a seeder's seed, and any others as percentages beside the fuel), or the farm's money on foot (default `left`, saved). `off` hides it at once, `left` or `right` shows it on that wrist; your Tool Hand does not move it. With no argument it reports its wrist, or that it is off, and the text of each line |
-| `vrCabControls <on\|off>` | Cab Controls (experimental): in the in-cab camera, squeeze the grip with a hand at a loader or crane joystick and tilt it forward or back and to either side to move the loader or crane (a joystick with two tilt directions drives both axes, and so do crane joysticks); letting go of the grip returns it to neutral (with Cab Controls on, the loader stick the game draws moves with the arm even when an attachment holds no arm of its own). A vehicle whose left drive stick is its steering (the skid steer and track loader, the feller buncher and skidder) has a Drive Joystick: squeeze the grip with a hand at its handle and tilt it to either side to steer; on the skid steer and track loader, whose stick also shows the drive direction, tilt it forward to drive forward and back to drive in reverse, whichever direction change setting you play with (the machine brakes to a stop before it changes direction, and the stick selects the direction the way the game's direction-change button does); gamepad and keyboard steering and pedals lose while you hold it, a tilt beyond the deadzone turns cruise control off as the pedals do, a short pulse marks taking hold and a firmer one steering reaching full lock, and letting go gives the steering back to the game. One hand can hold the Drive Joystick while the other works the loader's joystick, and Wheel Grab steps aside on such a vehicle (default `off`, saved). Independent of `vrWheelGrab` |
-| `vrCabControlsDeadzone [degrees\|default]` | Cab Controls: how far, in degrees (0 to 15), a hand must tilt a joystick before it moves the loader or crane; inside it nothing is sent. Saved, 2 by default. No arguments reports the current value |
-| `vrCabControlsFullDeflection [degrees\|default]` | Cab Controls: how far, in degrees (5 to 60), a hand tilts a joystick for full movement of the loader or crane; between the deadzone and this the movement grows evenly. A stick the game draws moving over a smaller range (15 degrees for a loader stick, 8 for a Drive Joystick's drive axis) reaches full movement at that range instead. Saved, 20 by default. No arguments reports the current value |
-| `vrHandTools <on\|off>` | Hand Tools: the pressure washer lance, the flashlight, the chainsaw, the spray can, the horse brush and the fishing rod go into your Tool Hand (the right Motion Controller, or the left with `vrToolHand left`) and follow it, so the lance washes, the flashlight shines, the chainsaw cuts, the spray can marks, the horse brush cleans and the rod casts where the hand points it (default `on`, saved). `off` leaves every Hand Tool as the game has it, and so does `vrMotionControllers off` |
-| `vrToolHand <left\|right>` | Hand Tools: which Motion Controller is your Tool Hand, the one that holds the Hand Tool (default `right`, saved). With `left`, the tool sits in the left Virtual Hand, the left trigger uses it (and reads as released on the pad), and the right hand is the one that points at Click Points |
-| `vrHandToolOffset [<tool> <nudge dx dy dz \| turn rx ry rz \| reset> \| reset]` | Hand Tools: move or turn where a tool sits in your Tool Hand while you look at it. `<tool>` is `lance`, `flashlight`, `chainsaw`, `spraycan`, `horsebrush` or `fishingrod`; `nudge` moves it by metres, `turn` rolls it by degrees about the hand's X, Y and Z axes, and `<tool> reset` puts that tool back where the mod has it. `vrHandToolOffset reset` does that for every tool. Each change is saved, per tool, so you tune a tool once and it stays that way after a restart. No arguments lists every tool's offset |
-| `vrObjectGrab <on\|off>` | Object Grab: on foot with empty hands, the Pointer Hand aims what the game targets by looking (the Pointer Ray lands on an object the hands can pick up, squeezing its grip there picks the object up, and the hand carries it as you hold the grip, with the angle it had when you grabbed it (the game's rotate and level actions still turn it); letting go of the grip drops it, or throws it along the way the hand is moving if the hand is moving fast enough) (default `on`, saved). The game's own mass limit, pickup distance and super strength apply and `off` leaves picking up as the game has it, and so does `vrMotionControllers off` |
-| `vrFishCatch [ask\|sell\|release]` | What happens when you catch a fish with the fishing rod (Highlands Fishing DLC). `ask` (the default) lets the game's sell-or-release dialog show. `sell` or `release` answers it for you the moment it opens and shows a short message instead: "Sold trout for 100 $" or "Released trout" (just "Fish sold" or "Fish released" if the dialog's text is not the English one). No arguments reports the current choice. Saved |
-| `vrDlssObjMotion <on\|off>` | Compare the picture with and without the recovery of moving objects in the second eye of Sequential Dual-Pass under DLSS/DLAA or FSR3, so fast vehicles and traffic stay as sharp in the right eye as in the left. It needs `vrDlssMvFix` on and switches itself off for the session if the graphics card cannot make the extra textures. Takes effect at once. On by default, not saved |
+## Console Commands
 
-### Motion Controller buttons
+Open the in-game console with `` ` `` / `~`. Running any command that takes arguments without arguments prints its usage and current value.
 
-The Motion Controllers' buttons, triggers, grips and thumbsticks reach the game as the Virtual Gamepad, an Xbox-style pad (`vrVirtualGamepad`, on by default). Bind it in the game's Controls screen like any gamepad, for any game action and for the VR actions (Snap Turn, Recenter view, Cycle HUD, Toggle 3D VR / 2D window). Each control on each hand is its own pad input, so each one can be bound to any action you like.
+Settings are saved automatically to:
+`Documents\My Games\FarmingSimulator2025\modSettings\FS25_VRCompanion\settings.xml`
+
+*(Every setting command below is saved unless noted otherwise.)*
+
+### Display, Performance & Mouse
+
+| Command | Default | Description |
+| :--- | :--- | :--- |
+| `vrRenderingMode <afr\|dualpass\|toggle>` | `dualpass` | Switch Stereo Presentation Mode between Sequential Dual-Pass and Alternate Frame Rendering. |
+| `vrFovOverscan [0-20]` | `0` | Render the view this many percent wider than the headset FOV to hide black borders during head movement. Takes effect immediately; higher values slightly soften the image. |
+| `vrDesktopMirror [on\|off]` | `on` | Toggle the Desktop Mirror Window while the headset is in use to save a small amount of GPU time. Always shows when the headset is asleep/on the dashboard or before a savegame loads. |
+| `vrMouseConfinement [on\|off]` | `on` | Keep the Desk Mouse inside the game picture while the headset is active and the window has focus. Always holds in the main menu until a savegame loads (and again after returning to the main menu). |
+| `vrDlssObjMotion <on\|off>` | `on` *(not saved)* | Toggle moving-object recovery in the second eye of Sequential Dual-Pass under DLSS/DLAA or FSR3 so fast vehicles and traffic stay sharp in both eyes. Requires `vrDlssMvFix` on; disables itself for the session if the GPU cannot allocate the extra textures. |
+
+### HUD, Menus & Dialogs
+
+| Command | Default | Description |
+| :--- | :--- | :--- |
+| `vrHudState <0\|1\|2>` | `0` | Set HUD visibility state: `0` Hidden, `1` Streamlined, `2` Full. |
+| `vrHudDepth [1.0-5.0]` | `2.5` | Distance in metres to the HUD Groups panel. Further looks smaller and nearer the centre; nearer grows toward the corners. Takes effect immediately. |
+| `vrHudGroup <map\|speedometer\|info\|controls> <h> <v> [scale]` | *(see note)* | Set horizontal/vertical corner margins and optional scale for a HUD Group. Defaults: `speedometer 0.30 0.20 0.82`, `map 0.30 0.22 0.82`, `info 0.30 0.30 0.82`, `controls 0.30 0.30 0.82`. |
+| `vrHudGroupShow <group> <streamlined\|full> <on\|off>` | — | Choose which HUD Groups appear in Streamlined and Full HUD states. |
+| `vrHudSafeArea <horizontal> <vertical>` | `0.30 0.22` | Viewport margin keeping non-group HUD elements (warnings, notifications, other mods) inside the headset sweet spot. |
+| `vrHudLoadNotification <true\|false>` | `false` | Show a notice with the active HUD state when a savegame loads. |
+| `vrHudReset` | — | Reset all HUD settings (Safe Area, HUD Groups, HUD Depth, load notification) to defaults and save. Leaves Seat Offsets, Menu Distance, and Motion Controller settings unchanged. |
+| `vrMenuDistance [1.0-5.0]` | `1.5` | Distance in metres for 2D menus (including the main menu from startup) and 2D Floating Window Mode. Takes effect immediately. |
+| `vrDialogDepth [0.5-5.0]` | `2.5` | Depth in metres for Stereo Dialogs (such as the Highlands Fishing DLC fish catch dialog). |
+
+### Camera, Seating & Locomotion
+
+| Command | Default | Description |
+| :--- | :--- | :--- |
+| `vrSnapTurnAngle <degrees>` | `90` | Snap Turn step in degrees (any value above `0` up to `360`). |
+| `vrRecenterMode [Both\|VehicleOnly\|toggle]` | `Both` | What **Recenter VR View** resets: `Both` the vehicle camera and VR tracking space, or `VehicleOnly`. |
+| `vrSeatOffset [<forward> <up> <right> \| reset]` | `0 0 0` | Move your in-cab head rest position in metres from the vehicle's eye point (`±0.5` per axis). Saved per vehicle model and in-cab camera. |
+
+### Motion Controllers & Virtual Gamepad
+
+| Command | Default | Description |
+| :--- | :--- | :--- |
+| `vrMotionControllers <on\|off>` | `on` | Master switch for Motion Controller input. |
+| `vrVirtualGamepad <on\|off>` | `on` | Expose Motion Controllers as an Xbox-style pad in the highest free XInput slot without restarting. Reads neutral while `vrMotionControllers` is `off`. |
+| `vrVirtualGamepadRumble [0.0-1.0]` | `0.5` | Intensity of game rumble sent to Motion Controllers through the Virtual Gamepad (`0.0` disables rumble). |
+| `vrVirtualGamepadDpad [right\|left\|off]` | `right` | Choose which thumbstick click activates the Virtual Gamepad's D-pad chord (hold click and push stick). |
+| `vrVirtualGamepadTrackpad <on\|off>` | `off` | *(Valve Index)* Map left trackpad press to Start and right trackpad press to Back on the Virtual Gamepad. |
+
+### Hands, Wheel Grab, Cab Controls & Wrist Watch
+
+| Command | Default | Description |
+| :--- | :--- | :--- |
+| `vrWheelGrab <on\|off>` | `on` | Steer in-cab by squeezing grip with a Virtual Hand on the Steering Wheel rim. Turn `off` if resting hands near the wheel while driving with a Wheel Peripheral. |
+| `vrWheelGrabGain [<gain>\|reset]` | `1.0` | Steering Wheel rotation multiplier (`0.5` to `3.0`). `1.0` matches your hands 1:1; higher values reach full lock with less hand-over-hand turning. |
+| `vrCabControls <on\|off>` | `off` | *(Experimental)* Grip and tilt loader/crane Cab Joysticks and Drive Joysticks in-cab. Independent of `vrWheelGrab`; see details below. |
+| `vrCabControlsDeadzone [degrees\|default]` | `2` | Tilt deadzone in degrees (`0` to `15`) before a held Cab Joystick sends movement. |
+| `vrCabControlsFullDeflection [degrees\|default]` | `20` | Tilt angle in degrees (`5` to `60`) for full movement. Sticks with smaller engine travel ranges (15° loader stick, 8° Drive Joystick drive axis) reach full movement at their own range. |
+| `vrWristWatch [off\|left\|right]` | `left` | Show the Wrist Watch on the left or right Virtual Hand, or hide it. Independent of `vrToolHand`. Displays game time, time scale, vehicle fuel and fill levels (first by name, additional ones as percentages beside fuel), or farm money on foot. |
+
+<details>
+<summary>More about Cab Controls & Drive Joysticks</summary>
+
+- **Loader & crane Cab Joysticks**: Squeeze the grip with a Virtual Hand at a cab joystick and tilt forward/back and left/right to drive its axes. Releasing returns it to neutral. With `vrCabControls on`, the in-cab loader stick also animates with the arm even when an attachment has no arm of its own.
+- **Drive Joysticks** *(skid steers, track loaders, feller bunchers, skidders)*: Grip the left drive stick and tilt left/right to steer. On skid steers and track loaders, tilt forward to drive forward and back to drive in reverse regardless of direction-change mode (the machine brakes to a stop before reversing). Tilting past the deadzone disengages cruise control; haptics pulse on grab and at full steering lock; releasing returns steering and pedals to the game.
+- **Two-handed operation**: One hand can hold the Drive Joystick (or Steering Wheel) while the other operates a loader or crane Cab Joystick. Wheel Grab steps aside automatically on vehicles with a Drive Joystick.
+
+</details>
+
+### Hand Tools, Object Grab, Pointer & DLC
+
+| Command | Default | Description |
+| :--- | :--- | :--- |
+| `vrHandTools <on\|off>` | `on` | Place supported Hand Tools (pressure washer lance, flashlight, chainsaw, spray can, horse brush, fishing rod) in your Tool Hand so they aim and act where you point them. |
+| `vrToolHand <left\|right>` | `right` | Choose which Motion Controller is your Tool Hand. The opposite hand acts as the Pointer Hand for Click Points. |
+| `vrChainsawReach [<metres> \| default \| game]` | `default` | Distance past the bar tip (`0` to `3` m; `0.15` for contact-only) at which the chainsaw detects a tree, or `default`/`game` for the game's own reach. |
+| `vrHandToolOffset [<tool> <nudge dx dy dz \| turn rx ry rz \| reset> \| reset]` | `0` | Move (`nudge`, in metres) or rotate (`turn`, in degrees about hand X/Y/Z) a tool in your Tool Hand. `<tool>`: `lance`, `flashlight`, `chainsaw`, `spraycan`, `horsebrush`, or `fishingrod`. Saved per tool. |
+| `vrObjectGrab <on\|off>` | `on` | On foot with empty hands, aim with the Pointer Ray and squeeze grip to pick up, carry (keeping grab orientation; game rotate/level actions still apply), drop, or swing-throw liftable objects. Respects game mass limits, pickup reach, and super strength. |
+| `vrPointerCone [degrees]` | `5` | Cone width (`0.5` to `45` degrees) around the Pointer Ray used to select the nearest Interactive Control Click Point or Manual Attach Coupling Point. |
+| `vrPointerLabels <on\|off>` | `off` | Show **Hover Labels** above the Pointer Ray endpoint naming the target or trigger action for Click Points, Coupling Points, Animated Objects, and Object Grab targets. |
+| `vrFishCatch [ask\|sell\|release]` | `ask` | *(Highlands Fishing DLC)* Choose whether catching a fish opens the sell-or-release dialog (`ask`) or answers it immediately (`sell` / `release`) with a brief confirmation message. |
+
+### Diagnostics
+
+| Command | Saved | Description |
+| :--- | :--- | :--- |
+| `vrStatus` | Read-only | Print a one-field-per-line summary of the VR state to the console and `log.txt`, ready to paste into a bug report: Companion Mod and Injector versions, Stereo Presentation Mode, Pass-Through Mode, 2D Floating Window Mode, active camera and Seat Offset, HUD/Menu/Dialog depths, active upscaler with Per-Eye Motion Vector Correction state and auto-near estimate, and each hand's OpenXR interaction profile. Fields an older Injector cannot report read `unavailable`. |
+
+---
 
 ## Troubleshooting
 
 ### Black edges at the borders of the view during head movement
 
-Most often seen on Virtual Desktop. For an instant after you move your head, a thin black strip shows at the top, bottom, left or right of the picture. Open the console and try `vrFovOverscan 5`, then `vrFovOverscan 10` if the edges are still there. It takes effect at once and is saved, so you set it once. The picture gets slightly softer, because the same Render Resolution is spread over a wider view. Raise the Render Resolution by the same percentage to win the sharpness back.
+Most commonly seen on Virtual Desktop, where a thin black strip appears briefly at the edges when turning your head. Open the console and try `vrFovOverscan 5`, increasing to `vrFovOverscan 10` if edges still appear. It takes effect immediately and is saved. Because the same Render Resolution covers a wider view, the image softens slightly; increase Render Resolution by the same percentage to restore sharpness.
+
+### Ghosting or double vision with anti-aliasing
+
+Do not use the in-engine TAA in VR—it causes temporal ghosting between eyes. Switch to **DLSS/DLAA** or **FSR3** in the game's graphics settings instead; both maintain separate per-eye history buffers in SDP and AFR.
 
 ### The Injector and the Companion Mod are from different versions
 
-When a savegame loads, a blinking warning says the Companion Mod is one version and the Injector another, and ends with "Install both files from the same release." FS25 VR is two files that belong together: `version.dll` (the Injector) and `FS25_VRCompanion.zip` (the Companion Mod). If you updated one and not the other, features can be missing or behave oddly, with no other message. VR keeps running as well as it can.
+When a savegame loads, a blinking warning says the Companion Mod is one version and the Injector another, and ends with `"Install both files from the same release."` FS25 VR consists of two paired files: `version.dll` (the Injector) and `FS25_VRCompanion.zip` (the Companion Mod). If only one was updated, features may be missing or behave unexpectedly while VR keeps running as well as it can.
 
-1. Download the release you want from the GitHub releases page and take both files from it.
-2. Copy `version.dll` into the game's `x64` folder and `FS25_VRCompanion.zip` into `Documents\My Games\FarmingSimulator2025\mods\` (see Manual install), replacing the old ones. Do not unzip the mod. The Installer always places both.
+1. Download the release you want from the [GitHub Releases](https://github.com/spectral-byte/FarmingSimVr/releases) page and take both files from it.
+2. Replace `version.dll` in the game's `x64` folder and `FS25_VRCompanion.zip` in `Documents\My Games\FarmingSimulator2025\mods\` (do not unzip it)—or run the Installer, which always installs both.
 
-If the warning says the Injector is **an older version**, it is from FS25 VR 1.2.0-pre.1 or an earlier release, which did not report which release it was. FS25 VR 1.2.0 and later do, and the warning then names the version. Install `version.dll` from the same release as the mod.
+If the warning says the Injector is **an older version**, it is from FS25 VR 1.2.0-pre.1 or an earlier release, which did not report its version number. FS25 VR 1.2.0 and later report their version directly. Install `version.dll` from the same release as the mod.
 
-Both logs name the two versions every time a savegame loads, matching or not: the game's `log.txt` (in `Documents\My Games\FarmingSimulator2025`) and `fs25_vr.log`. Include them in a bug report.
+Both `log.txt` (in `Documents\My Games\FarmingSimulator2025`) and `fs25_vr.log` record both versions every time a savegame loads. Include them in bug reports.
 
 ### The game crashed
 
-The log and the crash dumps show where the game crashed, so attach them to your bug report. Zip the dumps first: a dump can contain file paths and your Windows user name.
+When filing a bug report, run `vrStatus` if possible and attach the log and crash dumps. **Zip crash dumps first**—they can contain local file paths and your Windows user name.
 
-- **`fs25_vr.log`**: the Injector's log, in the game's `x64` folder (next to `FarmingSimulator2025Game.exe`). A crash finishes it, and its last line says what crashed.
-- **`fs25_vr_crash.dmp`**: the Injector's own crash dump, in the same folder, written by the crash. The next crash replaces it. If the last line of the log says `no dump written`, it also says why there is none.
-- **Windows' crash dump for the game**: the newest `FarmingSimulator2025Game.exe.<number>.dmp` in `%LOCALAPPDATA%\CrashDumps` (paste that into the Explorer address bar). Windows keeps the last three.
+- **`fs25_vr.log`**: The Injector's log in the game's `x64` folder (next to `FarmingSimulator2025Game.exe`). A crash writes a final Crash Line naming what faulted.
+- **`fs25_vr_crash.dmp`**: The Injector Crash Dump in the same folder, overwritten by the next crash. If the last line of `fs25_vr.log` says `no dump written`, it explains why.
+- **Windows crash dump**: The newest `FarmingSimulator2025Game.exe.<number>.dmp` in `%LOCALAPPDATA%\CrashDumps` (paste into the File Explorer address bar). Windows keeps the last three.
 
-The Installer turns on Windows' crash dump for `FarmingSimulator2025Game.exe`, unless you unticked the box on its *Crash Dumps* page, ran it with `/FS25VR_NOCRASHDUMPS`, or Windows already had a setting for the game, which the Installer leaves as it is. If you installed by hand, turn it on yourself: open a Command Prompt as administrator and run
+The Installer enables Windows crash dumps for `FarmingSimulator2025Game.exe` automatically (unless you unticked the **Crash Dumps** box, passed `/FS25VR_NOCRASHDUMPS`, or already had a setting for the game).
 
-```
+<details>
+<summary>Manual install: enable or disable Windows crash dumps</summary>
+
+To turn Windows crash dumps **on**, open an Administrator Command Prompt and run:
+
+```cmd
 powershell -NoProfile -Command "$k = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\FarmingSimulator2025Game.exe'; New-Item $k -Force | Out-Null; @{DumpType=0; CustomDumpFlags=0x1060; DumpCount=3}.GetEnumerator() | ForEach-Object { New-ItemProperty $k -Name $_.Key -Value $_.Value -PropertyType DWord -Force | Out-Null }"
 ```
 
-To turn it off again, open a Command Prompt as administrator and run
+To turn them **off** again, open an Administrator Command Prompt and run:
 
-```
+```cmd
 powershell -NoProfile -Command "$p = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps'; Remove-Item ($p + '\FarmingSimulator2025Game.exe') -Recurse -ErrorAction SilentlyContinue; if ((Test-Path $p) -and -not (Get-Item $p).ValueCount -and -not (Get-ChildItem $p)) { Remove-Item $p }"
 ```
 
-That removes the game's key, and the `LocalDumps` key above it too when nothing else is left in it. The Installer's uninstall does the same, except that it removes `LocalDumps` only when the Installer created it.
+This removes the game's key, and removes the parent `LocalDumps` key if nothing else remains in it. (The Installer's uninstaller only removes `LocalDumps` if the Installer originally created it.) Note that Windows will not write a dump if automatic application crash debugging (a JIT debugger) is configured on your machine.
 
-Windows writes no dump if automatic debugging for application crashes is set up on your machine, that is, a debugger that Windows starts when an application crashes.
+</details>
 
-## Building from source
+---
 
-A local build runs the same commands as CI. Run them in PowerShell from the repository root.
+## How It Works
 
-**Prerequisites**
+FS25 VR consists of two parts:
 
-- Visual Studio 2022 or later, or the Build Tools for Visual Studio, with the *Desktop development with C++* workload (the MSVC x64 compiler and a Windows SDK).
-- CMake 3.20 or later and Ninja, on `PATH`. The copies Visual Studio installs with its *C++ CMake tools for Windows* component work once you've entered its environment (below).
-- Git, and internet access the first time you configure: CMake fetches OpenXR-SDK, GoogleTest, Luau and MinHook at pinned commits into `.deps`.
-- Inno Setup 6, only to build the Installer (`scripts\package_release.ps1`).
+- **Injector (`version.dll`)**: Loaded by the game from its `x64` folder. Hooks Direct3D 12 swapchain presentation via the system `dxgi.dll`, manages the OpenXR session and per-eye upscaler contexts, and shares poses and frame state with the game through the global `VRBridge` Luau table.
+- **Companion Mod (`FS25_VRCompanion.zip`)**: A Luau mod running inside GIANTS Engine 10. Reads `VRBridge` to drive stereo cameras, HUD Groups, Seat Offsets, Snap Turn, Virtual Hands, Hand Tools, Wheel Grab, Cab Controls, and world/mod interactions.
 
-**Configure, build and test**
+For architecture decisions and domain terminology, see [`CONTEXT.md`](CONTEXT.md) and [`docs/adr/`](docs/adr/).
+
+---
+
+## Building from Source
+
+Local builds run the same steps as CI. Execute commands in PowerShell from the repository root.
+
+### Prerequisites
+
+- **Visual Studio 2022+** (or Build Tools for Visual Studio) with the *Desktop development with C++* workload (MSVC x64 compiler and Windows SDK).
+- **CMake 3.20+** and **Ninja** on `PATH` (Visual Studio's *C++ CMake tools for Windows* component provides both after running `enter_msvc_env.ps1`).
+- **Git** and internet access on the first configure: CMake fetches OpenXR-SDK, GoogleTest, Luau, and MinHook at pinned commits into `.deps`.
+- **Inno Setup 6** *(optional)*: Only needed to build the Installer via `scripts\package_release.ps1`.
+
+### Configure, build, and test
 
 ```powershell
-scripts\enter_msvc_env.ps1      # puts the MSVC x64 compiler on PATH for this PowerShell
+scripts\enter_msvc_env.ps1      # adds MSVC x64 compiler to PATH for this shell
 cmake --preset local
 cmake --build build --target injector fs25_vr_tests
 ctest --test-dir build --output-on-failure --timeout 120
 ```
 
-This writes the Injector to `build\version.dll`. Run `ctest` without `-j`: some tests share files. To run the suite in one process instead, run `build\fs25_vr_tests.exe --gtest_brief=1`.
+This outputs the Injector to `build\version.dll`. Run `ctest` without `-j` because some tests share files, or run the entire suite in one process with `build\fs25_vr_tests.exe --gtest_brief=1`.
 
-The `local` preset is the shipped configuration (Ninja, RelWithDebInfo, the build tree in `build`, fetched dependencies in `.deps`). The `ci` preset is the same with compiler warnings treated as errors; use it to check a change the way CI will.
+- `local` preset: Shipped configuration (`Ninja`, `RelWithDebInfo`, build tree in `build`, dependencies in `.deps`).
+- `ci` preset: Same as `local` with warnings treated as errors—use this to verify changes match CI.
+- **No headset required for tests**: Tests point the OpenXR loader at a nonexistent runtime manifest so no installed VR runtime is launched, and VR session tests use an in-process fake runtime.
 
-The tests never talk to a real OpenXR runtime. The test executable points the OpenXR loader at a runtime manifest that does not exist, so a headset, SteamVR or any other installed runtime is never started, and the tests that need a running VR session use a fake runtime built into the tests.
-
-**Deploy to the game**
+### Deploy to the game
 
 ```powershell
 scripts\deploy.ps1 -GameDir "D:\Games\Farming Simulator 25"
 ```
 
-It copies `build\version.dll` into the game's `x64` folder and packs the Companion Mod into `Documents\My Games\FarmingSimulator2025\mods\FS25_VRCompanion.zip`. Without `-GameDir` it uses the default Steam folder. Close the game first.
+Copies `build\version.dll` into the game's `x64` folder and packs `FS25_VRCompanion.zip` into `Documents\My Games\FarmingSimulator2025\mods\`. Omit `-GameDir` to use the default Steam location. Close the game before deploying.
 
-## License
+---
 
-Copyright (C) 2026 spectral-byte. Licensed under the [GNU General Public License v3.0](LICENSE). Built with Khronos OpenXR, Luau, MinHook and GoogleTest; release bundles include `THIRD_PARTY_NOTICES.txt`.
-The Virtual Hand glove model is "Gloved Hand" by J-Toastie ([source](https://poly.pizza/m/MTB4egc4Vh)), licensed under [Creative Commons Attribution 3.0](https://creativecommons.org/licenses/by/3.0/) (CC BY 3.0) and modified here (scaled, rigged for the game engine, mirrored for the right hand); see `mods/FS25_VRCompanion/models/VirtualHand_ATTRIBUTION.txt`.
-Farming Simulator 25 is a trademark of GIANTS Software GmbH.
+## License & Credits
+
+Copyright © 2026 spectral-byte. Licensed under the [GNU General Public License v3.0](LICENSE).
+
+- Built with Khronos OpenXR, Luau, MinHook, and GoogleTest (release bundles include `THIRD_PARTY_NOTICES.txt`).
+- Virtual Hand glove model: *"Gloved Hand"* by J-Toastie ([source](https://poly.pizza/m/MTB4egc4Vh)), licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), modified for FS25 VR (scaled, rigged for GIANTS Engine 10, mirrored for the right hand); see [`mods/FS25_VRCompanion/models/VirtualHand_ATTRIBUTION.txt`](mods/FS25_VRCompanion/models/VirtualHand_ATTRIBUTION.txt).
+- Farming Simulator 25 is a trademark of GIANTS Software GmbH.
