@@ -190,7 +190,7 @@ TEST_F(SubsystemSettingsTest, ASavedFileHoldsTheSameKeysAndValuesAsBeforeTheRegi
         "vrSettings.virtualGamepadTrackpad=false\n"
         "vrSettings.wheelGrab=false\n"
         "vrSettings.wheelGrabGain=2\n"
-        "vrSettings.wristWatch=false");
+        "vrSettings.wristWatch=off");
 }
 
 TEST_F(SubsystemSettingsTest, AnOldFileLoadsToTheSameSettingsAndTheSameVRBridgeCallsAtMapLoad) {
@@ -201,7 +201,7 @@ TEST_F(SubsystemSettingsTest, AnOldFileLoadsToTheSameSettingsAndTheSameVRBridgeC
             ["vrSettings.pointerLabels"] = false,
             ["vrSettings.wheelGrab"] = false,
             ["vrSettings.wheelGrabGain"] = 1.5,
-            ["vrSettings.wristWatch"] = false,
+            ["vrSettings.wristWatch"] = "right",
             ["vrSettings.handTools"] = false,
             ["vrSettings.toolHand"] = "left",
             ["vrSettings.chainsawReach"] = "0.15",
@@ -388,41 +388,45 @@ TEST_F(SubsystemSettingsTest, PointerLabelsAreOffWhenTheKeyIsAbsentOrUnreadableA
     EXPECT_EQ(EvalLua(L, "tostring(afterSaveAndReload)"), "true");
 }
 
-TEST_F(SubsystemSettingsTest, TheWristWatchIsOnWhenTheKeyIsAbsentOrUnreadableAndOffOnlyWhenSavedOffAndAResetOfTheSettingsPutsItBackOn) {
+TEST_F(SubsystemSettingsTest, TheWristWatchIsOnTheLeftWristWhenTheKeyIsAbsentUnreadableOrAnOldOnAndAResetOfTheSettingsPutsItBackThere) {
     ASSERT_EQ(RunLuauChunk(L, R"luau(
         local commands = {}
         _G.addConsoleCommand = function(name, _, method, target) commands[name] = { method = method, target = target } end
         local function loaded(file)
             xmlFiles[SETTINGS_PATH] = file
             VRCompanion:loadMap("testMap")
-            local value = VRCompanion.wristWatchEnabled
+            local value = VRCompanion.wristWatchWrist
             VRCompanion:deleteMap()
             return value
         end
         _G.absent = loaded({})
         _G.unreadable = loaded({ ["vrSettings.wristWatch"] = "perhaps" })
-        _G.savedOff = loaded({ ["vrSettings.wristWatch"] = false })
-        _G.savedOffAsText = loaded({ ["vrSettings.wristWatch"] = "off" })
-        _G.savedOn = loaded({ ["vrSettings.wristWatch"] = true })
+        _G.savedOff = loaded({ ["vrSettings.wristWatch"] = "off" })
+        _G.savedRight = loaded({ ["vrSettings.wristWatch"] = "Right" })
+        _G.savedLeft = loaded({ ["vrSettings.wristWatch"] = "left" })
+        _G.oldOff = loaded({ ["vrSettings.wristWatch"] = false })
+        _G.oldOn = loaded({ ["vrSettings.wristWatch"] = true })
 
         xmlFiles[SETTINGS_PATH] = {}
         VRCompanion:loadMap("testMap")
         local command = commands["vrWristWatch"]
-        command.target[command.method](command.target, "off")
+        command.target[command.method](command.target, "right")
         _G.savedByTheCommand = xmlFiles[SETTINGS_PATH]["vrSettings.wristWatch"]
         VRCompanion:deleteMap()
-        VRCompanion.wristWatchEnabled = true
+        VRCompanion.wristWatchWrist = "left"
         VRCompanion:loadMap("testMap")
-        _G.afterSaveAndReload = VRCompanion.wristWatchEnabled
+        _G.afterSaveAndReload = VRCompanion.wristWatchWrist
         VRCompanion:runSubsystemResetSettings()
-        _G.afterReset = VRCompanion.wristWatchEnabled
+        _G.afterReset = VRCompanion.wristWatchWrist
     )luau", "=wristWatchPersistence"), 0);
-    EXPECT_EQ(EvalLua(L, "tostring(absent)"), "true");
-    EXPECT_EQ(EvalLua(L, "tostring(unreadable)"), "true");
-    EXPECT_EQ(EvalLua(L, "tostring(savedOff)"), "false");
-    EXPECT_EQ(EvalLua(L, "tostring(savedOffAsText)"), "false");
-    EXPECT_EQ(EvalLua(L, "tostring(savedOn)"), "true");
-    EXPECT_EQ(EvalLua(L, "tostring(savedByTheCommand)"), "false");
-    EXPECT_EQ(EvalLua(L, "tostring(afterSaveAndReload)"), "false");
-    EXPECT_EQ(EvalLua(L, "tostring(afterReset)"), "true");
+    EXPECT_EQ(EvalLua(L, "tostring(absent)"), "left");
+    EXPECT_EQ(EvalLua(L, "tostring(unreadable)"), "left");
+    EXPECT_EQ(EvalLua(L, "tostring(savedOff)"), "off");
+    EXPECT_EQ(EvalLua(L, "tostring(savedRight)"), "right");
+    EXPECT_EQ(EvalLua(L, "tostring(savedLeft)"), "left");
+    EXPECT_EQ(EvalLua(L, "tostring(oldOff)"), "off") << "an off saved by the on/off switch stays off";
+    EXPECT_EQ(EvalLua(L, "tostring(oldOn)"), "left") << "an on saved by the on/off switch is the default wrist";
+    EXPECT_EQ(EvalLua(L, "tostring(savedByTheCommand)"), "right");
+    EXPECT_EQ(EvalLua(L, "tostring(afterSaveAndReload)"), "right");
+    EXPECT_EQ(EvalLua(L, "tostring(afterReset)"), "left");
 }

@@ -251,10 +251,10 @@ PERFORMANCE & SETTINGS
   * vrWheelGrab <on|off>                (steer by gripping the Steering Wheel with a Virtual Hand; on by default)
   * vrWheelGrabGain [<gain>|reset]       (how far the Steering Wheel turns for each turn of your hands in Wheel Grab,
                                           0.5 to 3.0; 1.0 turns it exactly as far as your hands, the default)
-  * vrWristWatch [on|off]              (the Wrist Watch on the wrist of the hand that is not your Tool Hand: the game time and its speed, and
-                                         below it the fuel and fill levels of the vehicle you control (the first by name), or the money
-                                         on foot; on by default. With no argument it reports whether it is on, its wrist and
-                                         the text of each line)
+  * vrWristWatch [off|left|right]       (the Wrist Watch on your left or right wrist, or off; left by default: the game time and
+                                          its speed, and below it the fuel and fill levels of the vehicle you control (the first
+                                          by name), or the money on foot. With no argument it reports its wrist and the text of
+                                          each line)
   * vrCabControls <on|off>              (move a loader or crane with a joystick in the cab by gripping it with a Virtual Hand; off by default.
                                          A vehicle whose left drive stick is its steering, such as a skid steer, has a Drive Joystick
                                          under the same switch: grip its handle and tilt it to either side to steer, and on a skid steer tilt it

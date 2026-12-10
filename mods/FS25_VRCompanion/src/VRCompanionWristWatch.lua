@@ -25,14 +25,14 @@ VRCompanion.WRIST_WATCH_PLACEMENT = {
     right = mirroredAcrossX(LEFT_WRIST_PLACEMENT),
 }
 
-VRCompanion.DEFAULT_WRIST_WATCH_ENABLED = true
-VRCompanion.wristWatchEnabled = VRCompanion.DEFAULT_WRIST_WATCH_ENABLED
+VRCompanion.DEFAULT_WRIST_WATCH_WRIST = "left"
+VRCompanion.wristWatchWrist = VRCompanion.DEFAULT_WRIST_WATCH_WRIST
 
-local SETTING_KEY_ENABLED = "vrSettings.wristWatch"
-local ON_OFF_COMMAND = {
-    name = "Wrist Watch", console = "vrWristWatch", setter = "setWristWatchEnabled",
-    textKey = "vrWristWatch_set", textFallback = "VR Wrist Watch: %s (Saved)",
-}
+local SETTING_KEY_WRIST = "vrSettings.wristWatch"
+local CONSOLE_USAGE = "vrWristWatch <off|left|right>"
+local WRIST_HANDS = { left = 0, right = 1 }
+local WRISTS = { off = "off", left = "left", right = "right" }
+local SAVED_WRISTS = { off = "off", left = "left", right = "right", ["false"] = "off", ["true"] = VRCompanion.DEFAULT_WRIST_WATCH_WRIST }
 
 local function newReadings()
     return { inVehicle = false, time = {}, money = {}, fuel = {}, fill = { percents = {} } }
@@ -161,7 +161,7 @@ local function writeLine(index, text)
 end
 
 local function wristHand(self)
-    return 1 - self:getToolHand()
+    return WRIST_HANDS[self.wristWatchWrist]
 end
 
 local function wearOnWrist(self, hand, holder)
@@ -463,8 +463,8 @@ end
 
 function VRCompanion:updateWristWatch(dt)
     if state.template == nil or state.failure ~= nil then return end
-    if self.wristWatchEnabled == false then return hideWatch() end
     local hand = wristHand(self)
+    if hand == nil then return hideWatch() end
     local holder = self:getVirtualHandHolder(hand)
     if holder == nil then return end
     if not nodeExists(state.root) and not buildWatch(self) then return end
@@ -490,8 +490,9 @@ function VRCompanion:resetWristWatch()
     state = newState()
 end
 
-function VRCompanion:setWristWatchEnabled(enabled, save)
-    self.wristWatchEnabled = (enabled ~= false)
+function VRCompanion:setWristWatchWrist(wrist, save)
+    if WRISTS[wrist] == nil then return end
+    self.wristWatchWrist = wrist
     self:updateWristWatch(0)
     if save then
         self:saveConfiguration()
@@ -499,35 +500,59 @@ function VRCompanion:setWristWatchEnabled(enabled, save)
 end
 
 function VRCompanion:saveWristWatchSetting(xmlFile, xml)
-    VRCompanion.Grab.writeOnOffSetting(xmlFile, xml, SETTING_KEY_ENABLED, self.wristWatchEnabled ~= false)
+    if type(xml.setString) == "function" then
+        xml.setString(xmlFile, SETTING_KEY_WRIST, WRISTS[self.wristWatchWrist] or self.DEFAULT_WRIST_WATCH_WRIST)
+    end
 end
 
 function VRCompanion:loadWristWatchSetting(xmlFile, xml)
-    local loaded = VRCompanion.Grab.readOnOffSetting(xmlFile, xml, SETTING_KEY_ENABLED)
-    if loaded ~= nil then
-        self.wristWatchEnabled = loaded
+    if type(xml.getString) ~= "function" then return end
+    local saved = xml.getString(xmlFile, SETTING_KEY_WRIST)
+    local wrist = type(saved) == "string" and SAVED_WRISTS[string.lower(saved)] or nil
+    if wrist ~= nil then
+        self.wristWatchWrist = wrist
     end
 end
 
 function VRCompanion:describeWristWatch()
-    local enabled = self.wristWatchEnabled ~= false
+    local hand = wristHand(self)
     local parts = {
-        string.format("Wrist Watch is %s.", enabled and "on" or "off"),
-        string.format("%s the %s wrist.", enabled and "Worn on" or "It would be worn on", VRCompanion.Grab.HAND_NAMES[wristHand(self)] or "left"),
+        hand ~= nil and string.format("Wrist Watch is on the %s wrist.", VRCompanion.Grab.HAND_NAMES[hand]) or "Wrist Watch is off.",
     }
     for index = 1, self.WRIST_WATCH_LINE_COUNT do
         local entry = state.lines[index]
         parts[#parts + 1] = string.format("Line %d: \"%s\".", index, entry ~= nil and entry.text or "")
     end
-    parts[#parts + 1] = "Usage: " .. ON_OFF_COMMAND.console .. " <on|off> (saved)"
+    parts[#parts + 1] = "Usage: " .. CONSOLE_USAGE .. " (saved)"
     return table.concat(parts, " ")
 end
 
+local function wristText(wrist)
+    if wrist == "left" then return VRCompanion.getLocalisedText("vrHandTools_left", "left") end
+    if wrist == "right" then return VRCompanion.getLocalisedText("vrHandTools_right", "right") end
+    return VRCompanion.onOffText(false)
+end
+
+local function showSetBanner(mission, wrist)
+    mission:showBlinkingWarning(VRCompanion.formatLocalisedText("vrWristWatch_set", "VR Wrist Watch: %s (Saved)", wristText(wrist)), 2500)
+end
+
 function VRCompanion:consoleCommandSetWristWatch(arg)
-    if arg == nil or arg == "" or string.lower(tostring(arg)) == "status" then
+    local argument = string.lower(tostring(arg or ""))
+    if argument == "" or argument == "status" then
         return self:describeWristWatch()
     end
-    return VRCompanion.Grab.consoleCommandOnOff(self, arg, ON_OFF_COMMAND, self.wristWatchEnabled ~= false)
+    local wrist = WRISTS[argument]
+    if wrist == nil then
+        return "Usage: " .. CONSOLE_USAGE
+    end
+    self:setWristWatchWrist(wrist, true)
+    local mission = g_currentMission or _G.g_currentMission
+    if mission ~= nil and type(mission.showBlinkingWarning) == "function" then
+        pcall(showSetBanner, mission, wrist)
+    end
+    print(string.format("[FS25_VR] Wrist Watch set to: %s", wrist))
+    return string.format("Wrist Watch set to: %s (Saved)", wrist)
 end
 VRCompanion:registerSubsystem("wristWatch", {
     mapLoad = function(self) self:loadWristWatch() end,
@@ -535,8 +560,8 @@ VRCompanion:registerSubsystem("wristWatch", {
     update = function(self, dt) self:updateWristWatch(dt) end,
     saveSettings = function(self, xmlFile, xml) self:saveWristWatchSetting(xmlFile, xml) end,
     loadSettings = function(self, xmlFile, xml) self:loadWristWatchSetting(xmlFile, xml) end,
-    resetSettings = function(self) self.wristWatchEnabled = self.DEFAULT_WRIST_WATCH_ENABLED end,
+    resetSettings = function(self) self.wristWatchWrist = self.DEFAULT_WRIST_WATCH_WRIST end,
     consoleCommands = {
-        { name = "vrWristWatch", description = "Turn the Wrist Watch, a watch worn on the wrist of the Virtual Hand that is not the Tool Hand, on or off (saved); without an argument report whether it is on, its wrist and the text of each line: vrWristWatch [on|off]", method = "consoleCommandSetWristWatch" },
+        { name = "vrWristWatch", description = "Choose the wrist the Wrist Watch is worn on, left or right, or turn it off (saved; left by default); without an argument report its wrist or that it is off and the text of each line: vrWristWatch [off|left|right]", method = "consoleCommandSetWristWatch" },
     },
 })

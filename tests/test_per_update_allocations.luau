@@ -1148,7 +1148,7 @@ local function withWristWatchScene(run)
         local ok, err = pcall(run, { written = written, environment = environment, mission = mission, parents = parents, holder = holder })
         VRCompanion.getVirtualHandHolder = originalHolder
         VRCompanion:runSubsystemMapUnload()
-        VRCompanion.wristWatchEnabled = true
+        VRCompanion.wristWatchWrist = VRCompanion.DEFAULT_WRIST_WATCH_WRIST
         assert(ok, tostring(err))
     end)
 end
@@ -1176,7 +1176,7 @@ test("TheWristWatchSwitchedOffAllocatesNothingAndIsUnlinkedAndWritesNothingEvenW
         local written, environment = scene.written, scene.environment
         VRCompanion:updateWristWatch(16.6)
         local writes = #written
-        VRCompanion:setWristWatchEnabled(false, false)
+        VRCompanion:setWristWatchWrist("off", false)
         local bytes = bytesAllocatedOver(UPDATES, function()
             environment.currentMinute = (environment.currentMinute + 1) % 60
             VRCompanion:updateWristWatch(16.6)
