@@ -3,11 +3,12 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
+. (Join-Path $PSScriptRoot "test_harness.ps1")
+Initialize-TestSuite -Filter $Filter
+
 $script = Join-Path $PSScriptRoot "write_release_checksums.ps1"
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ("fs25vr-checksums-test-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $scratch -Force | Out-Null
-
-$failures = New-Object System.Collections.Generic.List[string]
 
 $abcSha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 
@@ -24,20 +25,11 @@ function New-AssetFolder([string]$releaseVersion, [string[]]$extraFiles = @()) {
 }
 
 function Invoke-Checksums([string]$dir, [string]$releaseVersion) {
-    $stdout = Join-Path $scratch ([Guid]::NewGuid().ToString("N") + ".stdout")
-    $stderr = "$stdout.err"
-    $shell = (Get-Process -Id $PID).Path
-    $process = Start-Process -FilePath $shell -PassThru -Wait -NoNewWindow `
-        -ArgumentList @("-NoProfile", "-NonInteractive", "-File", "`"$script`"", "-Directory", "`"$dir`"", "-ReleaseVersion", "`"$releaseVersion`"") `
-        -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-    [pscustomobject]@{
-        ExitCode = $process.ExitCode
-        Message  = ((Get-Content $stdout -Raw) + (Get-Content $stderr -Raw))
-    }
+    Invoke-ScriptInProcess -ScriptPath $script -Parameters @{ Directory = $dir; ReleaseVersion = $releaseVersion }
 }
 
 function Assert-Passed($result) {
-    if ($result.ExitCode -ne 0) { throw "expected the script to pass, it exited $($result.ExitCode): $($result.Message)" }
+    if ($result.ExitCode -ne 0) { throw "expected the script to pass, it exited $($result.ExitCode): $($result.Output)" }
 }
 
 function Read-SumsLines([string]$dir) {
@@ -68,17 +60,6 @@ function Assert-ListsTheAssets([string]$dir, [string]$releaseVersion) {
     }
     if ((($listed | Sort-Object) -join ',') -ne (($expectedNames | Sort-Object) -join ',')) {
         throw "listed $($listed -join ', '), expected $($expectedNames -join ', ')"
-    }
-}
-
-function Test-Case([string]$name, [scriptblock]$body) {
-    if ($Filter -and $name -notlike $Filter) { return }
-    try {
-        & $body
-        Write-Host "PASS  $name"
-    } catch {
-        Write-Host "FAIL  $name -- $($_.Exception.Message)"
-        $failures.Add($name)
     }
 }
 
@@ -135,7 +116,7 @@ try {
             Remove-Item (Join-Path $dir "FS25_VR_v1.2.0$missing")
             $r = Invoke-Checksums $dir "1.2.0"
             if ($r.ExitCode -eq 0) { throw "expected a failure" }
-            if ($r.Message -notlike "*FS25_VR_v1.2.0$missing*") { throw "expected the message to name the missing file, got: $($r.Message)" }
+            if ($r.Output -notlike "*FS25_VR_v1.2.0$missing*") { throw "expected the message to name the missing file, got: $($r.Output)" }
             if (Test-Path (Join-Path $dir "SHA256SUMS.txt")) { throw "SHA256SUMS.txt must not be written when an asset is missing" }
         }
     }
@@ -159,8 +140,4 @@ try {
     Remove-Item $scratch -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-if ($failures.Count -gt 0) {
-    Write-Host "$($failures.Count) test(s) failed."
-    exit 1
-}
-Write-Host "All tests passed."
+Complete-TestSuite

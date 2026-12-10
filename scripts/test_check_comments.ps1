@@ -3,13 +3,13 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
+. (Join-Path $PSScriptRoot "test_harness.ps1")
+Initialize-TestSuite $Filter
+
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $script = Join-Path $PSScriptRoot "check_comments.ps1"
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ("fs25vr-comments-test-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $scratch -Force | Out-Null
-
-$failures = New-Object System.Collections.Generic.List[string]
-$ran = 0
 
 function New-ScratchRepo([hashtable]$files, [string[]]$baseline = @()) {
     $root = Join-Path $scratch ([Guid]::NewGuid().ToString("N"))
@@ -33,27 +33,19 @@ function Read-Baseline([string]$root) {
 }
 
 function Invoke-CommentCheck([string]$root, [switch]$Update) {
-    $stdout = Join-Path $scratch ([Guid]::NewGuid().ToString("N") + ".stdout")
-    $stderr = "$stdout.stderr"
-    $shell = (Get-Process -Id $PID).Path
-    $arguments = @("-NoProfile", "-NonInteractive", "-File", "`"$script`"", "-Root", "`"$root`"")
-    if ($Update) { $arguments += "-Update" }
-    $process = Start-Process -FilePath $shell -PassThru -Wait -NoNewWindow -ArgumentList $arguments `
-        -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-    [pscustomobject]@{
-        ExitCode = $process.ExitCode
-        Message  = ((Get-Content $stdout -Raw) + (Get-Content $stderr -Raw))
-    }
+    $parameters = @{ Root = $root }
+    if ($Update) { $parameters["Update"] = $true }
+    Invoke-ScriptInProcess -ScriptPath $script -Parameters $parameters
 }
 
 function Assert-Passed($result) {
-    if ($result.ExitCode -ne 0) { throw "expected the check to pass, it exited $($result.ExitCode): $($result.Message)" }
+    if ($result.ExitCode -ne 0) { throw "expected the check to pass, it exited $($result.ExitCode): $($result.Output)" }
 }
 
 function Assert-Rejected($result, [string[]]$mentioning) {
-    if ($result.ExitCode -eq 0) { throw "expected the check to fail, it passed: $($result.Message)" }
+    if ($result.ExitCode -eq 0) { throw "expected the check to fail, it passed: $($result.Output)" }
     foreach ($text in $mentioning) {
-        if (-not $result.Message.Contains($text)) { throw "expected the message to mention '$text', got: $($result.Message)" }
+        if (-not $result.Output.Contains($text)) { throw "expected the message to mention '$text', got: $($result.Output)" }
     }
 }
 
@@ -66,18 +58,6 @@ function Assert-CountedAs([int]$count, [string]$name, [string]$text) {
     Assert-Passed (Invoke-CommentCheck $root -Update)
     $expected = if ($count -eq 0) { "" } else { "$count $name" }
     Assert-Equal ((Read-Baseline $root) -join ";") $expected
-}
-
-function Test-Case([string]$name, [scriptblock]$body) {
-    if ($Filter -and $name -notlike $Filter) { return }
-    $script:ran++
-    try {
-        & $body
-        Write-Host "PASS $name"
-    } catch {
-        $failures.Add($name)
-        Write-Host "FAIL $name`n     $($_.Exception.Message)"
-    }
 }
 
 $hash40 = "0123456789abcdef0123456789abcdef01234567"
@@ -181,8 +161,4 @@ try {
     Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-if ($failures.Count -gt 0) {
-    Write-Host "$($failures.Count) of $ran cases failed."
-    exit 1
-}
-Write-Host "All $ran comment check cases passed."
+Complete-TestSuite "comment check cases"

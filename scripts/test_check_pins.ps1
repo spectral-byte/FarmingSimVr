@@ -3,12 +3,13 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
+. (Join-Path $PSScriptRoot "test_harness.ps1")
+Initialize-TestSuite $Filter
+
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $script = Join-Path $PSScriptRoot "check_pins.ps1"
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ("fs25vr-pins-test-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $scratch -Force | Out-Null
-
-$failures = New-Object System.Collections.Generic.List[string]
 
 function New-ScratchRepo {
     $root = Join-Path $scratch ([Guid]::NewGuid().ToString("N"))
@@ -26,37 +27,17 @@ function Edit-File([string]$path, [string]$pattern, [string]$replacement) {
 }
 
 function Invoke-PinCheck([string]$root) {
-    $stdout = Join-Path $scratch ([Guid]::NewGuid().ToString("N") + ".stdout")
-    $stderr = "$stdout.stderr"
-    $shell = (Get-Process -Id $PID).Path
-    $process = Start-Process -FilePath $shell -PassThru -Wait -NoNewWindow `
-        -ArgumentList @("-NoProfile", "-NonInteractive", "-File", "`"$script`"", "-Root", "`"$root`"") `
-        -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-    [pscustomobject]@{
-        ExitCode = $process.ExitCode
-        Message  = ((Get-Content $stdout -Raw) + (Get-Content $stderr -Raw))
-    }
+    Invoke-ScriptInProcess -ScriptPath $script -Parameters @{ Root = $root }
 }
 
 function Assert-Passed($result) {
-    if ($result.ExitCode -ne 0) { throw "expected the check to pass, it exited $($result.ExitCode): $($result.Message)" }
+    if ($result.ExitCode -ne 0) { throw "expected the check to pass, it exited $($result.ExitCode): $($result.Output)" }
 }
 
 function Assert-Rejected($result, [string[]]$mentioning) {
-    if ($result.ExitCode -eq 0) { throw "expected the check to fail, it passed: $($result.Message)" }
+    if ($result.ExitCode -eq 0) { throw "expected the check to fail, it passed: $($result.Output)" }
     foreach ($text in $mentioning) {
-        if ($result.Message -notlike "*$text*") { throw "expected the message to mention '$text', got: $($result.Message)" }
-    }
-}
-
-function Test-Case([string]$name, [scriptblock]$body) {
-    if ($Filter -and $name -notlike $Filter) { return }
-    try {
-        & $body
-        Write-Host "PASS  $name"
-    } catch {
-        Write-Host "FAIL  $name -- $($_.Exception.Message)"
-        $failures.Add($name)
+        if ($result.Output -notlike "*$text*") { throw "expected the message to mention '$text', got: $($result.Output)" }
     }
 }
 
@@ -135,8 +116,4 @@ try {
     Remove-Item $scratch -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-if ($failures.Count -gt 0) {
-    Write-Host "$($failures.Count) test(s) failed."
-    exit 1
-}
-Write-Host "All tests passed."
+Complete-TestSuite

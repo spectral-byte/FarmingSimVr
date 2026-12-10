@@ -11,13 +11,7 @@ $releaseDir = Join-Path $repoRoot "build\release"
 $modDescPath = Join-Path $companionDir "modDesc.xml"
 $licensePath = Join-Path $repoRoot "LICENSE"
 
-function Assert-TarSucceeded([string]$zipPath) {
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $zipPath)) {
-        $exitCode = $LASTEXITCODE
-        Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
-        Write-Error "tar.exe failed to create $zipPath (exit code $exitCode)."
-    }
-}
+. (Join-Path $PSScriptRoot "tar_archive.ps1")
 
 Write-Host "Packaging FS25 VR Release..."
 
@@ -106,7 +100,7 @@ Write-Host "[Package] Staged LICENSE"
 
 Push-Location $companionDir
 try {
-    tar.exe -a -cf "$bundleDir\mods\FS25_VRCompanion.zip" modDesc.xml icon_vr.png src/*.lua models/* -C $repoRoot LICENSE
+    Invoke-NativeCommand { tar.exe -a -cf "$bundleDir\mods\FS25_VRCompanion.zip" modDesc.xml icon_vr.png src/*.lua models/* -C $repoRoot LICENSE }
     Assert-TarSucceeded "$bundleDir\mods\FS25_VRCompanion.zip"
     Copy-Item "$bundleDir\mods\FS25_VRCompanion.zip" "$releaseDir\FS25_VRCompanion.zip" -Force
     Write-Host "[Package] Packaged FS25_VRCompanion.zip"
@@ -386,7 +380,7 @@ Set-Content -Path "$bundleDir\README.txt" -Value $readmeContent -Encoding utf8
 $zipBundle = Join-Path $releaseDir "$bundleName.zip"
 Push-Location $bundleDir
 try {
-    tar.exe -a -cf $zipBundle x64/version.dll mods/FS25_VRCompanion.zip README.txt LICENSE THIRD_PARTY_NOTICES.txt
+    Invoke-NativeCommand { tar.exe -a -cf $zipBundle x64/version.dll mods/FS25_VRCompanion.zip README.txt LICENSE THIRD_PARTY_NOTICES.txt }
     Assert-TarSucceeded $zipBundle
     Write-Host "[Package] Created $zipBundle"
 } finally {
@@ -394,7 +388,7 @@ try {
 }
 
 $symbolsZip = Join-Path $releaseDir "${bundleName}_Symbols.zip"
-tar.exe -a -cf $symbolsZip -C $releaseDir version.pdb
+Invoke-NativeCommand { tar.exe -a -cf $symbolsZip -C $releaseDir version.pdb }
 Assert-TarSucceeded $symbolsZip
 Write-Host "[Package] Created $symbolsZip"
 
@@ -406,7 +400,9 @@ $iscc = @(
 if (-not $iscc) {
     Write-Error "Inno Setup compiler (ISCC.exe) not found. Install Inno Setup 6 (choco install innosetup)."
 }
-& $iscc "/DAppVersion=$version" "/DAssetVersion=$assetVersion" "/DStageDir=$bundleDir" "/DOutputDir=$releaseDir" (Join-Path $repoRoot "installer\fs25_vr.iss")
+Invoke-NativeCommand {
+    & $iscc "/DAppVersion=$version" "/DAssetVersion=$assetVersion" "/DStageDir=$bundleDir" "/DOutputDir=$releaseDir" (Join-Path $repoRoot "installer\fs25_vr.iss")
+}
 if ($LASTEXITCODE -ne 0) {
     Write-Error "Inno Setup failed to build the Installer (exit code $LASTEXITCODE)."
 }

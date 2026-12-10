@@ -12,13 +12,10 @@ permissions:
   contents: read
 
 jobs:
-  build-and-test:
-    name: Build and test
+  checks:
+    name: Checks
     runs-on: windows-latest
-    timeout-minutes: 30
-    env:
-      SCCACHE_DIR: ${{ github.workspace }}\.sccache
-      SCCACHE_CACHE_SIZE: 1G
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -41,6 +38,28 @@ jobs:
       - name: Check the Virtual Hand rigs
         shell: pwsh
         run: scripts/check_virtual_hand_rig.ps1 -Quiet -Curl
+
+      - name: Test the release tag check
+        shell: pwsh
+        run: scripts/test_check_release_tag.ps1
+
+      - name: Test the release checksums
+        shell: pwsh
+        run: scripts/test_write_release_checksums.ps1
+
+      - name: Test the release notes
+        shell: pwsh
+        run: scripts/test_write_release_notes.ps1
+
+  build-and-test:
+    name: Build and test
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      SCCACHE_DIR: ${{ github.workspace }}\.sccache
+      SCCACHE_CACHE_SIZE: 1G
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up MSVC developer environment
         shell: pwsh
@@ -85,11 +104,74 @@ jobs:
         shell: pwsh
         run: scripts/check_injector_imports.ps1 build\version.dll
 
+      - name: Stage packaging inputs
+        shell: pwsh
+        run: |
+          $root = "build/packaging-inputs"
+          New-Item -ItemType Directory -Path "$root/deps/minhook-src", "$root/deps/luau-src", "$root/deps/openxr-src" -Force | Out-Null
+          Copy-Item "build/CMakeCache.txt" "$root/CMakeCache.txt" -Force
+          Copy-Item ".deps/minhook-src/LICENSE.txt" "$root/deps/minhook-src/LICENSE.txt" -Force
+          Copy-Item ".deps/luau-src/LICENSE.txt" "$root/deps/luau-src/LICENSE.txt" -Force
+          Copy-Item ".deps/luau-src/lua_LICENSE.txt" "$root/deps/luau-src/lua_LICENSE.txt" -Force
+          Copy-Item ".deps/openxr-src/LICENSE" "$root/deps/openxr-src/LICENSE" -Force
+
+      - name: Upload version.dll
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: injector-dll
+          path: |
+            build/version.dll
+            build/version.pdb
+          if-no-files-found: error
+
+      - name: Upload packaging inputs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: packaging-inputs
+          path: build/packaging-inputs
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Test
         run: ctest --test-dir build --parallel --output-on-failure --timeout 120
 
       - name: Test (single process)
         run: build\fs25_vr_tests.exe --gtest_brief=1
+
+  package:
+    name: Package and verify Installer
+    needs: build-and-test
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Download Injector
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: injector-dll
+          path: build
+
+      - name: Download packaging inputs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: packaging-inputs
+          path: build/packaging-inputs
+
+      - name: Prepare packaging build metadata
+        shell: pwsh
+        run: |
+          Copy-Item "build/packaging-inputs/CMakeCache.txt" "build/CMakeCache.txt" -Force
+          $workspace = (Get-Location).Path
+          $depsDir = ($workspace -replace '\\', '/') + "/build/packaging-inputs/deps"
+          $cachePath = Join-Path $workspace "build/CMakeCache.txt"
+          $text = [IO.File]::ReadAllText($cachePath)
+          $regex = [regex]::new('(?m)^FETCHCONTENT_BASE_DIR:([A-Z]+)=[^\r\n]*(?=\r?$)')
+          if (-not $regex.IsMatch($text)) {
+            throw "FETCHCONTENT_BASE_DIR entry not found in $cachePath"
+          }
+          $updated = $regex.Replace($text, { param($m) "FETCHCONTENT_BASE_DIR:$($m.Groups[1].Value)=$depsDir" })
+          [IO.File]::WriteAllText($cachePath, $updated)
 
       - name: Install Inno Setup
         run: choco upgrade innosetup --version=6.7.1 --allow-downgrade -y --no-progress
@@ -108,30 +190,9 @@ jobs:
         shell: pwsh
         run: scripts/test_package_release.ps1
 
-      - name: Test the release tag check
-        shell: pwsh
-        run: scripts/test_check_release_tag.ps1
-
-      - name: Test the release checksums
-        shell: pwsh
-        run: scripts/test_write_release_checksums.ps1
-
-      - name: Test the release notes
-        shell: pwsh
-        run: scripts/test_write_release_notes.ps1
-
       - name: Test Installer (silent install and uninstall)
         shell: pwsh
         run: scripts/test_installer.ps1
-
-      - name: Upload version.dll
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: injector-dll
-          path: |
-            build/version.dll
-            build/version.pdb
-          if-no-files-found: error
 
       - name: Upload zip bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

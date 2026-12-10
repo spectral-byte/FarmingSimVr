@@ -30,13 +30,7 @@ function Get-ModsDirectory([string]$myGamesDir) {
     $directory
 }
 
-function Assert-TarSucceeded([string]$zipPath) {
-    if ($LASTEXITCODE -ne 0) {
-        $exitCode = $LASTEXITCODE
-        Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
-        Write-Error "tar.exe failed to create $zipPath (exit code $exitCode)."
-    }
-}
+. (Join-Path $PSScriptRoot "tar_archive.ps1")
 
 if (-not (Test-Path -LiteralPath $builtDll -PathType Leaf)) {
     Write-Error "build\version.dll not found. Build project first (cmake --build build --target injector)."
@@ -80,7 +74,7 @@ $destZip = Join-Path $modsDir "FS25_VRCompanion.zip"
 
 Push-Location $companionDir
 try {
-    tar.exe -a -cf $destZip modDesc.xml icon_vr.png src/*.lua models/*
+    Invoke-NativeCommand { tar.exe -a -cf $destZip modDesc.xml icon_vr.png src/*.lua models/* }
     Assert-TarSucceeded $destZip
     Write-Host "[Deploy] Packaged and deployed FS25_VRCompanion.zip to $modsDir"
 } finally {
