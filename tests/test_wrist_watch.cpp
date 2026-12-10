@@ -277,7 +277,7 @@ TEST_F(CompanionModTest, TheWristWatchShowsTheGameTimeScaleBesideTheTimeAndWrite
 
     ASSERT_EQ(RunLuauChunk(L, "StubEnvironment.setTimeScale(120)", "=scale120"), 0);
     FRAMES(1);
-    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "09:05 x120") << "a three-digit scale fills the line";
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "09:05 x120") << "a three-digit scale fits with room to spare";
     ASSERT_EQ(RunLuauChunk(L, "StubEnvironment.setTimeScale(0.5)", "=scaleHalf"), 0);
     FRAMES(1);
     EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "09:05 x0.5");
@@ -288,8 +288,11 @@ TEST_F(CompanionModTest, TheWristWatchShowsTheGameTimeScaleBesideTheTimeAndWrite
 
     ASSERT_EQ(RunLuauChunk(L, "StubEnvironment.setTimeScale(6000)", "=sleeping"), 0);
     FRAMES(1);
-    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "09:06x6000") << "a scale too long for the space drops the space";
-    ASSERT_EQ(RunLuauChunk(L, "StubEnvironment.setTimeScale(60000)", "=tooLong"), 0);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "09:06 x6000");
+    ASSERT_EQ(RunLuauChunk(L, "StubEnvironment.setTimeScale(600000)", "=noRoomForTheSpace"), 0);
+    FRAMES(1);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "09:06x600000") << "a scale too long for the space drops the space";
+    ASSERT_EQ(RunLuauChunk(L, "StubEnvironment.setTimeScale(6000000)", "=tooLong"), 0);
     FRAMES(1);
     EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "09:06") << "a scale that does not fit at all leaves the time alone";
 
@@ -481,12 +484,13 @@ TEST_F(CompanionModTest, AnAmountTooLongForTheLineIsShortenedToMillionsWithTwoDe
 
     EXPECT_EQ(shown("en", "0"), "0");
     EXPECT_EQ(shown("en", "9999999"), "9,999,999") << "nine characters fit";
-    EXPECT_EQ(shown("en", "-1234567"), "-1,234,567") << "ten characters fit, the minus included";
-    EXPECT_EQ(shown("en", "12345678"), "12,345,678") << "ten characters fit";
-    EXPECT_EQ(shown("en", "123456789"), "123.46M") << "eleven do not: millions, rounded to two decimals";
+    EXPECT_EQ(shown("en", "-1234567"), "-1,234,567");
+    EXPECT_EQ(shown("en", "123456789"), "123,456,789") << "eleven characters fit";
+    EXPECT_EQ(shown("en", "-123456789"), "-123,456,789") << "twelve characters fit, the minus included";
+    EXPECT_EQ(shown("en", "1234567890"), "1,234.57M") << "thirteen do not: millions, rounded to two decimals";
     EXPECT_EQ(shown("en", "1250000000"), "1,250.00M");
-    EXPECT_EQ(shown("de", "123456789"), "123,46M") << "the decimal separator is the game's";
-    EXPECT_EQ(shown("de", "-12345678"), "-12,35M") << "a negative balance keeps its sign when shortened";
+    EXPECT_EQ(shown("de", "1234567890"), "1.234,57M") << "the decimal separator is the game's";
+    EXPECT_EQ(shown("de", "-1234567890"), "-1.234,57M") << "a negative balance keeps its sign when shortened";
     EXPECT_EQ(shown("de", "-1234"), "-1.234");
     EXPECT_EQ(shown("de", "-0.4"), "0") << "a balance that rounds to nothing carries no sign";
     EXPECT_EQ(shown("en", "1234567.6"), "1,234,568") << "whole units";
@@ -565,12 +569,12 @@ TEST_F(CompanionModTest, NoCurrencySymbolReachesTheWristWatchFaceBecauseNoFontTh
         local function drawable(text) return text:find("^[%d%.,%-M]*$") ~= nil end
         for _, locale in ipairs({ "en", "de" }) do
             StubFarm.setLocale(locale)
-            for _, balance in ipairs({ 5, 48250, 1234567, 98765432, 987654321, -48250, -98765432, -987654321 }) do
+            for _, balance in ipairs({ 5, 48250, 1234567, 98765432, 987654321, 1234567890, -48250, -98765432, -987654321, -1234567890 }) do
                 StubFarm.set(balance)
                 VRCompanion:updateWristWatch(16.6)
                 local text = StubWatchText.shown(2)
                 assert(text ~= "" and drawable(text), locale .. " " .. balance .. " shows " .. text)
-                assert(#text <= 10, locale .. " " .. balance .. " does not fit: " .. text)
+                assert(#text <= 12, locale .. " " .. balance .. " does not fit: " .. text)
             end
         end
     )luau", "=noSymbol"), 0);
@@ -595,8 +599,8 @@ TEST_F(CompanionModTest, TheMoneyLineKeepsTheGamesThousandsGroupingWhenItIsASpac
     EXPECT_EQ(shown("fr", "5"), "5");
     EXPECT_EQ(shown("pl", "1234567"), "1 234 567") << "a no-break space groups and a symbol the formatter adds anyway is dropped with the space before it";
     EXPECT_EQ(shown("cs", "1234567"), "1 234 567") << "a plain space groups";
-    EXPECT_EQ(shown("fr", "123456789"), "123,46M") << "eleven characters do not fit: millions";
-    EXPECT_EQ(shown("cs", "12345678"), "12 345 678") << "ten characters fit";
+    EXPECT_EQ(shown("fr", "1234567890"), "1 234,57M") << "thirteen characters do not fit: millions, grouped the game's way";
+    EXPECT_EQ(shown("cs", "-123456789"), "-123 456 789") << "twelve characters fit";
     EXPECT_EQ(EvalLua(L, "tostring(StubWatchText.shown(2):find('[\\128-\\255]') == nil)"), "true") << "only characters the font can draw";
 }
 

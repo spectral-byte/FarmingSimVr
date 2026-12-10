@@ -220,21 +220,21 @@ TEST_F(CompanionModTest, TheWristWatchCutsALongNameToTheLineAndKeepsThePercentag
         StubFill.tractor(scene.vehicle, { diesel = 78, units = {
             { fillType = "LIQUIDMANURE", level = 64, capacity = 100 } } })
     )luau");
-    EXPECT_FACE("78%", "Liquid 64%");
+    EXPECT_FACE("78%", "Liquid m 64%");
 
     ASSERT_EQ(RunLuauChunk(L, "scene.vehicle.fill.units[2].level = 100; scene.vehicle.fill.units[1].level = 100", "=full"), 0);
     FRAMES(1);
-    EXPECT_FACE("100%", "Liqui 100%") << "three digits and the percent sign still fit";
+    EXPECT_FACE("100%", "Liquid 100%") << "three digits and the percent sign still fit, and a cut that ends on a space leaves no gap";
 
     ASSERT_EQ(RunLuauChunk(L, "scene.vehicle.fill.units[2].level = 5; scene.vehicle.fill.units[1].level = 5", "=low"), 0);
     FRAMES(1);
-    EXPECT_FACE("5%", "Liquid 5%") << "the name is cut to what the percentage leaves, nothing more";
+    EXPECT_FACE("5%", "Liquid ma 5%") << "the name is cut to what the percentage leaves, nothing more";
 
     ASSERT_EQ(RunLuauChunk(L, R"luau(
         StubFill.tractor(scene.vehicle, { diesel = 78, units = { { fillType = "SUGARBEET", level = 64, capacity = 100 } } })
     )luau", "=sugarBeet"), 0);
     FRAMES(1);
-    EXPECT_FACE("78%", "Sugar 64%") << "a cut that ends on a space leaves no gap";
+    EXPECT_FACE("78%", "Sugar be 64%") << "the cut is by characters, not by words";
 }
 
 TEST_F(CompanionModTest, TheWristWatchWritesGermanFillTypeTitlesWithTheirUmlautsAsLettersTheFontCanDraw) {
@@ -246,8 +246,8 @@ TEST_F(CompanionModTest, TheWristWatchWritesGermanFillTypeTitlesWithTheirUmlauts
     EXPECT_FACE("5%", "Duenger 5%");
 
     const struct { const char* fillType; const char* expected; } titles[] = {
-        { "OIL", "Oel 5%" }, { "CHAFF", "Haeckse 5%" }, { "LIQUIDMANURE", "Guelle 5%" }, { "CLOVER", "Weisskl 5%" },
-        { "SUGARBEET", "Zuckerr 5%" }, { "WHEAT", "Weizen 5%" },
+        { "OIL", "Oel 5%" }, { "CHAFF", "Haeckselg 5%" }, { "LIQUIDMANURE", "Guelle 5%" }, { "CLOVER", "Weissklee 5%" },
+        { "SUGARBEET", "Zuckerrue 5%" }, { "WHEAT", "Weizen 5%" },
     };
     for (const auto& title : titles) {
         const std::string chunk = std::string("StubFill.tractor(scene.vehicle, { diesel = 5, units = { { fillType = '") + title.fillType +

@@ -3,10 +3,10 @@ VRCompanion = VRCompanion or {}
 VRCompanion.modDirectory = VRCompanion.modDirectory or g_currentModDirectory or ""
 VRCompanion.WRIST_WATCH_MODEL = "models/WristWatch.i3d"
 VRCompanion.WRIST_WATCH_FONT = "DIGIT"
-VRCompanion.WRIST_WATCH_TEXT_SIZE = 0.006
+VRCompanion.WRIST_WATCH_TEXT_SIZE = 0.005
 VRCompanion.WRIST_WATCH_TEXT_COLOR = { 0.85, 0.95, 0.9 }
 VRCompanion.WRIST_WATCH_TEXT_EMISSIVE = 0.6
-VRCompanion.WRIST_WATCH_LINE_CHARACTERS = 10
+VRCompanion.WRIST_WATCH_LINE_CHARACTERS = 12
 VRCompanion.WRIST_WATCH_LINE_COUNT = 3
 
 local function mirroredAcrossX(left)
