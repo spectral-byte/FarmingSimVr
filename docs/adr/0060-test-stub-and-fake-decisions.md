@@ -33,6 +33,7 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
     wrist_watch_text       the game's font material and CharacterLine, recording the text each line is given (StubWatchText;
                            run after scene_graph and model_loading)
     mission_environment    g_currentMission.environment with the game's hour and minute (StubEnvironment)
+    farm_money             the player's farm, its balance and g_i18n:formatMoney in an English and a German format (StubFarm)
     interactive_control    a stand-in for the Interactive Control mod's Click Point class and manager (StubIC), with a
                            mismatched variant
     input_binding          a stand-in for g_inputBinding and Binding (StubInput), shaped after the finding of spike #99:
@@ -898,6 +899,11 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
 ### `tests/stubs/mission_environment.luau`
 
 - **the file**: `StubEnvironment.set(hour, minute)` makes `g_currentMission.environment` with `currentHour` and `currentMinute`, the two fields the Wrist Watch reads from the game's mission environment; `StubEnvironment.remove()` takes the environment away, as it is while a map is loading. It keeps the rest of `g_currentMission` as it is: the scene graph stub builds the controlled vehicle there.
+
+### `tests/stubs/farm_money.luau`
+
+- **the file**: the Wrist Watch's money line of spectral-byte/FarmingSimVr-issues#342 reads three things from the game and the stub makes all three: `g_currentMission:getFarmId()`, `g_farmManager:getFarmById(id):getBalance()` and `g_i18n:formatMoney(value, decimals, addCurrency, prefixCurrencySymbol)`, plus `FarmManager.SPECTATOR_FARM_ID` (0). `StubFarm.set(balance)` sets the balance of the current farm, `setLocale('en' | 'de')` switches the formatter, `spectate()` makes the player a spectator, `available = false` makes the farm manager answer nil for the farm, and `formatCalls` counts the formatter's calls so a test can show that no text is built while the money stands still. Run after scene_graph.luau; it adds `formatMoney` to an existing `g_i18n` table instead of replacing it.
+- **`formatMoney`**: modelled on the game's call signature and on how its callers use it (`TextElement.lua`, `ProductionPoint.lua`), not on a measured output: English groups thousands with `,`, writes the decimal with `.` and puts `$` in front; German groups with `.`, uses `,` for the decimal and puts a space and a euro sign behind (the symbols are there so that a test sees the mod throw them away). The game's real output, in every language, is unchecked off-device and belongs to the headset check of spectral-byte/FarmingSimVr-issues#344.
 
 ### `tests/stubs/object_grab_helpers.luau`
 

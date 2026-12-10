@@ -49,6 +49,7 @@ void StartMod(lua_State* L, fs25vr::VRBridge& bridge, const char* scene = "StubS
     ASSERT_EQ(RunLuauChunk(L, StubChunk("model_loading"), "=modelLoading"), 0);
     ASSERT_EQ(RunLuauChunk(L, StubChunk("wrist_watch_text"), "=wristWatchText"), 0);
     ASSERT_EQ(RunLuauChunk(L, StubChunk("mission_environment"), "=missionEnvironment"), 0);
+    ASSERT_EQ(RunLuauChunk(L, StubChunk("farm_money"), "=farmMoney"), 0);
     ASSERT_EQ(RunLuauChunk(L, StubChunk("xml_settings"), "=xmlSettings"), 0);
     ASSERT_EQ(RunLuauChunk(L, StubChunk("interactive_control"), "=interactiveControl"), 0);
     ASSERT_EQ(RunLuauChunk(L, kConsoleStubs, "=consoleStubs"), 0);
@@ -405,4 +406,130 @@ TEST_F(CompanionModTest, TheWristWatchIsOnePlacementForBothPassesUnderSequential
         assert(math.abs(after[1] - before[1] - 0.12) < 1e-3 and math.abs(after[3] - before[3] - 0.05) < 1e-3,
             "the watch moved with the vehicle although no update ran")
     )luau", "=sameInBothPasses"), 0);
+}
+
+TEST_F(CompanionModTest, OnFootTheWristWatchShowsTheFarmsMoneyOnItsSecondLineInTheGamesFormatWithoutTheCurrencySymbol) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge, "StubScene.onFoot({})", 14, 35, "StubFarm.set(1234567)"));
+    SetGameTime(10000);
+    PICK_UP_BOTH_HANDS();
+
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "14:35");
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(2)"), "1,234,567") << "no decimals, the game's thousands separator";
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(3)"), "") << "the third line stays blank on foot";
+
+    ASSERT_EQ(RunLuauChunk(L, "StubFarm.setLocale('de'); StubFarm.set(1234568)", "=german"), 0);
+    FRAMES(1);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(2)"), "1.234.568") << "a German game shows the German separators";
+}
+
+TEST_F(CompanionModTest, AnAmountTooLongForTheLineIsShortenedToMillionsWithTwoDecimalsAndAnMInTheGamesDecimalSeparatorAndANegativeBalanceKeepsItsSign) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge, "StubScene.onFoot({})", 14, 35, "StubFarm.set(0)"));
+    SetGameTime(10000);
+    PICK_UP_BOTH_HANDS();
+
+    const auto shown = [&](const char* locale, const char* balance) {
+        EXPECT_EQ(RunLuauChunk(L, std::string("StubFarm.setLocale('") + locale + "'); StubFarm.set(" + balance + ")", "=balance"), 0);
+        FRAMES(1);
+        return EvalLua(L, "StubWatchText.shown(2)");
+    };
+
+    EXPECT_EQ(shown("en", "0"), "0");
+    EXPECT_EQ(shown("en", "9999999"), "9,999,999") << "nine characters fit";
+    EXPECT_EQ(shown("en", "-1234567"), "-1,234,567") << "ten characters fit, the minus included";
+    EXPECT_EQ(shown("en", "12345678"), "12,345,678") << "ten characters fit";
+    EXPECT_EQ(shown("en", "123456789"), "123.46M") << "eleven do not: millions, rounded to two decimals";
+    EXPECT_EQ(shown("en", "1250000000"), "1,250.00M");
+    EXPECT_EQ(shown("de", "123456789"), "123,46M") << "the decimal separator is the game's";
+    EXPECT_EQ(shown("de", "-12345678"), "-12,35M") << "a negative balance keeps its sign when shortened";
+    EXPECT_EQ(shown("de", "-1234"), "-1.234");
+    EXPECT_EQ(shown("de", "-0.4"), "0") << "a balance that rounds to nothing carries no sign";
+    EXPECT_EQ(shown("en", "1234567.6"), "1,234,568") << "whole units";
+}
+
+TEST_F(CompanionModTest, TheMoneyLineFollowsTheFarmsMoneyAndIsWrittenOnlyWhenTheAmountChanged) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge, "StubScene.onFoot({})", 14, 35, "StubFarm.set(50000)"));
+    SetGameTime(10000);
+    PICK_UP_BOTH_HANDS();
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(2)"), "50,000");
+
+    const std::string writes = EvalLua(L, "StubWatchText.setTextCalls()");
+    const std::string formats = EvalLua(L, "StubFarm.formatCalls");
+    FRAMES(30);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.setTextCalls()"), writes) << "nothing is written while the money stands";
+    EXPECT_EQ(EvalLua(L, "StubFarm.formatCalls"), formats) << "and no text is built";
+
+    ASSERT_EQ(RunLuauChunk(L, "StubFarm.set(49250)", "=spent"), 0);
+    FRAMES(1);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(2)"), "49,250");
+    EXPECT_EQ(EvalLua(L, "StubWatchText.setTextCalls()"), std::to_string(std::stoi(writes) + 1)) << "one write for the change";
+}
+
+TEST_F(CompanionModTest, EnteringAVehicleTakesTheMoneyLineOffTheFaceAndLeavingBringsItBackWithTheCurrentAmount) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge, "StubScene.onFoot({})", 14, 35, "StubFarm.set(50000)"));
+    SetGameTime(10000);
+    PICK_UP_BOTH_HANDS();
+    ASSERT_EQ(EvalLua(L, "StubWatchText.shown(2)"), "50,000");
+
+    ASSERT_EQ(RunLuauChunk(L, "StubScene.cab({})", "=enter"), 0);
+    FRAMES(1);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "14:35") << "the time stays";
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(2)"), "") << "no money line in a vehicle";
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(3)"), "");
+
+    ASSERT_EQ(RunLuauChunk(L, "StubFarm.set(61000)", "=earned"), 0);
+    FRAMES(5);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(2)"), "") << "still none while driving";
+
+    ASSERT_EQ(RunLuauChunk(L, "StubScene.onFoot({})", "=leave"), 0);
+    FRAMES(1);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(2)"), "61,000") << "back on foot with what the farm has now";
+}
+
+TEST_F(CompanionModTest, AWatchWithoutAFarmToReadLeavesTheMoneyLineBlankAndRaisesNothing) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge, "StubScene.onFoot({})", 14, 35, "StubFarm.set(50000); StubFarm.spectate()"));
+    SetGameTime(10000);
+    PICK_UP_BOTH_HANDS();
+    FRAMES(3);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "14:35");
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(2)"), "") << "a spectator has no farm money";
+
+    ASSERT_EQ(RunLuauChunk(L, "StubFarm.farmId = 1; StubFarm.available = false", "=noFarm"), 0);
+    FRAMES(3);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(2)"), "") << "the farm manager does not know the farm yet";
+
+    ASSERT_EQ(RunLuauChunk(L, "StubFarm.available = true", "=farmKnown"), 0);
+    FRAMES(1);
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(2)"), "50,000");
+}
+
+TEST_F(CompanionModTest, NoCurrencySymbolReachesTheWristWatchFaceBecauseNoFontTheGameShipsCanDrawOne) {
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    ASSERT_NO_FATAL_FAILURE(StartMod(L, bridge, "StubScene.onFoot({})", 14, 35, "StubFarm.set(0)"));
+    SetGameTime(10000);
+    PICK_UP_BOTH_HANDS();
+
+    ASSERT_EQ(RunLuauChunk(L, R"luau(
+        local function drawable(text) return text:find("^[%d%.,%-M]*$") ~= nil end
+        for _, locale in ipairs({ "en", "de" }) do
+            StubFarm.setLocale(locale)
+            for _, balance in ipairs({ 5, 48250, 1234567, 98765432, 987654321, -48250, -98765432, -987654321 }) do
+                StubFarm.set(balance)
+                VRCompanion:updateWristWatch(16.6)
+                local text = StubWatchText.shown(2)
+                assert(text ~= "" and drawable(text), locale .. " " .. balance .. " shows " .. text)
+                assert(#text <= VRCompanion.WRIST_WATCH_LINE_CHARACTERS, locale .. " " .. balance .. " does not fit: " .. text)
+            end
+        end
+    )luau", "=noSymbol"), 0);
 }
