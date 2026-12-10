@@ -265,6 +265,59 @@ This record holds the non-obvious decisions behind the Virtual Hands: where they
 - **`CompanionModTest.AFullCurlOfEachShippedModelFoldsEveryFingerTowardThePalmAndRestsItsTipOnIt`, `tipFront`**: the tip rests on the palm: 0.05 to 0.45 units (0.004 to 0.039 m) in front of the knuckle line (the palm plane is at 0.17 units), not through the back of the hand (an earlier 80, 100, 65 degrees ended the index tip behind the line)
 - **`CompanionModTest.TheRaysFingertipAndDirectionAreTheIndexFingerOfTheGloveFromItsKnuckleInBothGripFrames`**: The Pointer Ray starts at the index fingertip of the glove and runs along its finger from the knuckle (VRCompanion.VIRTUAL_HAND_POINTER). The table is derived offline from the glove's mesh with the same model-to-grip offset the hand is drawn with, so it must still agree with the knuckle bone, as the hand puts it into the grip frame, and with the glove's mesh. Nudging VIRTUAL_HAND_MODEL_TO_GRIP without deriving the table again fails here.
 
+### `mods/FS25_VRCompanion/models/WristWatch.i3d`
+
+The Wrist Watch's model (spectral-byte/FarmingSimVr-issues#339 of spec spectral-byte/FarmingSimVr-issues#338): a case, a dark face and a strap, built from boxes and an elliptical band by `scripts/build_wrist_watch.py` and checked by `scripts/check_wrist_watch_model.ps1`. Our own work under the project's licence, so it has no attribution file. Every number below is provisional until the headset check.
+
+- **The frame.** In the file's own axes (the engine's, Y up as the exporter writes them):
+  - the scene's first node is the root `wristWatch`, with no translation, rotation or scale: the model's frame is the file's;
+  - the origin is the centre of the strap loop, the axis of the wrist, straight below the centre of the face;
+  - +X runs along the forearm (across the strap's width); the text lines read along +X;
+  - +Y runs across the wrist and up the face: the top of the text points to +Y;
+  - +Z points out of the face: the face looks along +Z, and its surface is at z 0.0415.
+- **One model for both wrists.** The case, the face and the strap are centred on the origin in X and Y, so the model is symmetric about its X = 0 and Y = 0 planes. Turned 180 degrees about Z it is the same shape, so the next ticket can make the text read either way along the arm by a rotation alone, with no scale and no mirror. Nothing in the file carries a scale, a mirror or a skin: the size is in the vertices (the engine ignores an ancestor's scale on skinned meshes, see THE MODELS above, and the same rule is kept here).
+- **The sizes** (metres, measured on the built mesh):
+  - face 0.040 along X by 0.034 along Y, a 0.0005 plate on the case top (z 0.041 to 0.0415);
+  - case 0.044 by 0.038 (a 0.002 bezel round the face), z 0.029 to 0.041;
+  - strap: an elliptical band round the X axis, inner semi-axes 0.039 across (Y) and 0.0305 deep (Z), 0.0025 thick and 0.020 wide along X;
+  - the whole watch 0.044 (X) by 0.083 (Y) by 0.0745 (Z).
+- **Why the strap is that size.** It fits over the Gloved Hand's cuff with about 2 mm to spare. Measured headless in Blender 5.2 on `Gloved Hand LP.blend` scaled by 0.0875 m per unit, in the left model file's axes (fingers along -Z, back of the hand +Y, thumb on +X): the cuff's flared rim, the widest part of the glove at z 0.068 to 0.077, spans x -0.031 to 0.043 (0.073 across) and y -0.025 to 0.032 (0.057 deep); just in front of it, z 0.059 to 0.068, it is 0.072 by 0.050; the wrist crease (the Hand bone) is at z 0.046. A starting point for the next ticket: the watch origin on the left glove model point (0.006, 0.004, 0.064), the watch's +Z along the glove's +Y (the back of the hand), its X along the glove's Z and its Y along the glove's X. The right glove is the left mirrored in X, so the point is (-0.006, 0.004, 0.064) there.
+- **The text-line nodes.** Three TransformGroups, direct children of the root, with no rotation and no scale. Each is the centre of its line's box, 0.0003 above the face surface so the glyphs do not fight it for depth:
+  - `textLine1` at (0, 0.010, 0.0418), the top line;
+  - `textLine2` at (0, 0, 0.0418), the middle line;
+  - `textLine3` at (0, -0.010, 0.0418), the bottom line.
+
+  Each line's box is 0.036 along X (about 10 characters at 3.6 mm) and up to 0.0085 along Y (the lines are 0.010 apart). The game's `CharacterLine.setText` lays the characters of a string out at increasing x below its root, sized in x and y and at z 0, so a character line linked below one of these nodes lies in the face's plane, reads along +X with its top toward +Y, and reads unmirrored from +Z, the side the face looks to. Its default alignment is `RenderText.ALIGN_RIGHT` and `VERTICAL_ALIGN_BOTTOM`: text centred on the node needs `ALIGN_CENTER` and `VERTICAL_ALIGN_MIDDLE`; `ALIGN_LEFT` starts the text at the node, so a left-aligned line starts 0.018 to the -X side of it.
+- **The materials.** `watchCase` (grey 0.06), `watchFace` (0.01, near black) and `watchStrap` (0.02), none of them emissive: only the text is lit. No shape casts shadows.
+- **The measured size as user attributes.** The `.i3d.shapes` file is GIANTS' binary shapes format, which a script cannot read, and the `.i3d` holds no vertices. So the build script measures the mesh it built (the face, and the whole watch, in the file's axes) and writes those numbers as float user attributes on the root: `faceWidth`, `faceHeight`, `faceSurface` (z of the face's surface), `sizeX`, `sizeY`, `sizeZ`. The check reads them.
+
+### `scripts/build_wrist_watch.py`
+
+- **the file**: builds the Wrist Watch in an empty scene and exports it with the GIANTS exporter, headless. Run it with Blender 4.4 or newer (5.2 is what built the shipped files) with the GIANTS exporter add-on (`io_export_i3d_10_0_2`) installed and enabled:
+
+  ```text
+  blender -b --python scripts/build_wrist_watch.py -- <output folder>
+  ```
+
+  It deletes every object, mesh and material of the startup scene, builds the watch, prints the sizes it measured and writes `<output folder>/WristWatch.i3d` and `WristWatch.i3d.shapes` (the converter, `i3dConverter.exe` from the add-on's folder, packs the shapes). Check the output with `powershell -File scripts\check_wrist_watch_model.ps1 -ModelsDirectory <output folder>`, then copy both files to `mods/FS25_VRCompanion/models`. A rebuild writes the same `.i3d` byte for byte; the `.shapes` bytes differ from run to run though the shapes do not.
+- **`to_blender`, `to_file`**: the geometry is written in the file's axes and turned into Blender's (Z up) for the build: file (x, y, z) is Blender (x, -z, y), and the exporter turns it back.
+- **`make_material`, `principled.inputs["Emission Color"]`**: Blender's Principled BSDF has a white emission colour with a strength of 0, and the exporter writes the colour without the strength (`emissiveColor="1 1 1 1"`), which would light the whole watch. Black writes no emissive colour.
+- **`make_object`, `bmesh.ops.recalc_face_normals`**: every part is a closed solid, so recalculating the normals turns every face outward whatever order its corners were listed in.
+- **`export`, `castsShadows`**: the exporter writes `castsShadows="true"` on every shape; the watch casts none, so the text is changed before the converter runs (the same change the Virtual Hand export makes).
+
+### `scripts/check_wrist_watch_model.ps1`
+
+- **the file**: the offline check of the shipped Wrist Watch, run like the Virtual Hand rig check (`powershell -File scripts\check_wrist_watch_model.ps1 [-ModelsDirectory <folder>] [-Quiet]`, and in CI). It reads `WristWatch.i3d` and fails, naming the node, the material or the number, when:
+  - the shapes file it names is missing or empty;
+  - the scene's first node is not the TransformGroup `wristWatch`, or that root is moved or turned;
+  - the root lacks a direct child Shape `case`, `face` or `strap`, or TransformGroup `textLine1`, `textLine2` or `textLine3`;
+  - any node carries a scale other than 1;
+  - any shape casts shadows, or any material is emissive;
+  - a measured size is missing, the face is not 0.040 by 0.034 within 0.002 (`-FaceWidth`, `-FaceHeight`, `-Tolerance`), or the whole watch is smaller than its face or larger than 0.12 in any axis (a model in the wrong units);
+  - a text line is turned, does not fit a 0.006 high line on the face, is not just above the face surface (by more than 0 and at most 0.001), or is not above the next one by at least a line.
+
+  `scripts/test_check_wrist_watch_model.ps1` runs it on the shipped files and on altered copies.
+
 ## Status
 Accepted.
 
