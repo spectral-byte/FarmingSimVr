@@ -899,6 +899,34 @@ This record holds the non-obvious decisions behind the Lua stubs of the game, th
 
 - **the file**: `StubEnvironment.set(hour, minute)` makes `g_currentMission.environment` with `currentHour` and `currentMinute`, the two fields the Wrist Watch reads from the game's mission environment; `StubEnvironment.remove()` takes the environment away, as it is while a map is loading. It keeps the rest of `g_currentMission` as it is: the scene graph stub builds the controlled vehicle there.
 
+### `tests/stubs/wrist_watch_vehicle.luau`
+
+- **the file**:
+
+  ```text
+  The game's fill types and a controlled vehicle's fill units for the Wrist Watch's vehicle lines (spectral-byte/FarmingSimVr-issues#341).
+  Run after scene_graph.luau, which makes the controlled vehicle.
+
+    FillType                                      the game's table: UNKNOWN = 0 and the names DIESEL, ELECTRICCHARGE, METHANE, DEF, AIR,
+                                                  WHEAT, BARLEY, SILAGE, CHAFF, SUGARBEET, CLOVER, OIL, FERTILIZER, STRAW, WATER, LIQUIDMANURE
+    g_fillTypeManager:getFillTypeTitleByIndex(i)  the title in StubFill.language ("en" or "de"), or nil
+    StubFill.titles[NAME][language]               the title table, a test adds a language to it
+    StubFill.equip(vehicle, { units, consumers, implements }) -> vehicle
+                                                  gives the vehicle getFillLevelInformation, getFillUnitFillLevel/Capacity and, when consumers
+                                                  is given, getConsumerFillUnitIndex; vehicle.fill holds the three lists, and a test changes them
+    StubFill.tractor(vehicle, { diesel, def, air, units, implements }) -> vehicle
+                                                  a motorized vehicle: unit 1 diesel at 100 capacity, DEF and air units when asked for, each of
+                                                  them a consumer, then the extra units
+    StubFill.trailer({ units, implements }) -> vehicle
+                                                  an Implement: fill units but no consumers
+    StubFill.raises.fuel / .fill / .title         a call that raises: the fuel level, the fill level information, the title lookup
+    StubFill.informationCalls, StubFill.titleCalls   how often the game was asked
+  ```
+
+- **`getFillLevelInformation`**: the game's `FillUnit:getFillLevelInformation` followed by `AttacherJoints:getFillLevelInformation`: the vehicle's own units in order, each as `display:addFillLevel(fillType, level, capacity, precision, maxReached, nil, nil, nil)` (three arguments for a unit with `threeArguments`, as the callers other than FillUnit pass), then each Implement of `fill.implements` in list order. A unit with no capacity or `showOnHud = false` is not listed; an empty unit with no fill type that supports exactly one type reports that type, and one that supports several reports `FillType.UNKNOWN`, as the game's does.
+- **`StubFill.equip`, `vehicle.getConsumerFillUnitIndex = nil`**: a vehicle equipped again without consumers loses the function, as a trailer has none, so a test can turn a tractor into one.
+- **`StubFill.titles`, the German titles**: written with the UTF-8 bytes of the game's own German texts (umlauts and the sharp s) because the mod has to handle what the game's `getFillTypeTitleByIndex` answers; the fill types other than the vehicle's fuel are a few real ones chosen for their umlauts and for their length.
+
 ### `tests/stubs/object_grab_helpers.luau`
 
 - **the file**:

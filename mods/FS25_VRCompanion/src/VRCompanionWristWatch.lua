@@ -39,6 +39,11 @@ local function newState()
         fontLogged = false,
         hour = nil,
         minute = nil,
+        fuelType = nil,
+        fuelPercent = nil,
+        fillType = nil,
+        fillPercent = nil,
+        logged = {},
     }
 end
 
@@ -130,6 +135,8 @@ local function buildWatch(self)
     state.lines = {}
     state.hand = nil
     state.hour, state.minute = nil, nil
+    state.fuelType, state.fuelPercent = nil, nil
+    state.fillType, state.fillPercent = nil, nil
     local ok, err = pcall(buildLines, self, root, font)
     if not ok then
         deleteNode(root)
@@ -169,6 +176,154 @@ local function writeTime()
     writeLine(1, string.format("%02d:%02d", hour, minute))
 end
 
+local FUEL_FILL_TYPE_NAMES = { "DIESEL", "ELECTRICCHARGE", "METHANE" }
+
+local function logOnce(key, err)
+    if state.logged[key] then return end
+    state.logged[key] = true
+    print("[FS25_VR] Wrist Watch: reading the " .. key .. " raised: " .. tostring(err))
+end
+
+local function percentOf(level, capacity)
+    if type(level) ~= "number" or type(capacity) ~= "number" or capacity <= 0 then return nil end
+    local percent = math.floor(level * 100 / capacity + 0.5)
+    if percent < 0 then return 0 end
+    if percent > 100 then return 100 end
+    return percent
+end
+
+local TRANSLITERATION = {
+    ["\195\164"] = "ae", ["\195\132"] = "Ae", ["\195\182"] = "oe", ["\195\150"] = "Oe",
+    ["\195\188"] = "ue", ["\195\156"] = "Ue", ["\195\159"] = "ss", ["\225\186\158"] = "SS",
+    ["\195\166"] = "ae", ["\195\134"] = "AE", ["\197\147"] = "oe", ["\197\146"] = "OE",
+}
+
+local function transliterateAs(plain, leadByte, codes)
+    for _, code in ipairs(codes) do TRANSLITERATION[string.char(leadByte, code)] = plain end
+end
+
+transliterateAs("a", 195, { 160, 161, 162, 163, 165 })
+transliterateAs("A", 195, { 128, 129, 130, 131, 133 })
+transliterateAs("c", 195, { 167 })
+transliterateAs("C", 195, { 135 })
+transliterateAs("e", 195, { 168, 169, 170, 171 })
+transliterateAs("E", 195, { 136, 137, 138, 139 })
+transliterateAs("i", 195, { 172, 173, 174, 175 })
+transliterateAs("I", 195, { 140, 141, 142, 143 })
+transliterateAs("n", 195, { 177 })
+transliterateAs("N", 195, { 145 })
+transliterateAs("o", 195, { 178, 179, 180, 181, 184 })
+transliterateAs("O", 195, { 146, 147, 148, 149, 152 })
+transliterateAs("u", 195, { 185, 186, 187 })
+transliterateAs("U", 195, { 153, 154, 155 })
+transliterateAs("y", 195, { 189, 191 })
+transliterateAs("Y", 195, { 157 })
+
+local function transliteratedSequence(sequence)
+    return TRANSLITERATION[sequence] or ""
+end
+
+local function drawable(title)
+    return (title:gsub("[\128-\255][\128-\191]*", transliteratedSequence))
+end
+
+local function lineText(self, typeIndex, percent)
+    local suffix = string.format("%d%%", percent)
+    local manager = engine("g_fillTypeManager")
+    local title = typeIndex and type(manager) == "table" and manager:getFillTypeTitleByIndex(typeIndex) or nil
+    if type(title) ~= "string" then return suffix end
+    local room = self.WRIST_WATCH_LINE_CHARACTERS - #suffix - 1
+    title = drawable(title):sub(1, room):gsub("%s+$", "")
+    if title == "" then return suffix end
+    return title .. " " .. suffix
+end
+
+local function readFuel(vehicle)
+    local fillType = engine("FillType")
+    if type(fillType) ~= "table" or type(vehicle.getConsumerFillUnitIndex) ~= "function" then return nil end
+    for index = 1, #FUEL_FILL_TYPE_NAMES do
+        local typeIndex = fillType[FUEL_FILL_TYPE_NAMES[index]]
+        if typeIndex ~= nil then
+            local unit = vehicle:getConsumerFillUnitIndex(typeIndex)
+            if unit ~= nil then
+                return typeIndex, vehicle:getFillUnitFillLevel(unit), vehicle:getFillUnitCapacity(unit)
+            end
+        end
+    end
+    return nil
+end
+
+local function writeFuel(self, vehicle)
+    local ok, typeIndex, level, capacity = pcall(readFuel, vehicle)
+    if not ok then return logOnce("fuel", typeIndex) end
+    local percent = typeIndex and percentOf(level, capacity)
+    if not percent then typeIndex, percent = false, false end
+    if typeIndex == state.fuelType and percent == state.fuelPercent then return end
+    local text = ""
+    if percent then
+        local built, result = pcall(lineText, self, typeIndex, percent)
+        if not built then return logOnce("fuel", result) end
+        text = result
+    end
+    state.fuelType, state.fuelPercent = typeIndex, percent
+    writeLine(2, text)
+end
+
+local fillCollector = { vehicle = nil, found = false, fillType = false, fillLevel = 0, capacity = 0 }
+
+local function isConsumedBy(vehicle, fillType)
+    return type(vehicle.getConsumerFillUnitIndex) == "function" and vehicle:getConsumerFillUnitIndex(fillType) ~= nil
+end
+
+function fillCollector:addFillLevel(fillType, fillLevel, capacity)
+    if self.found or type(fillLevel) ~= "number" or type(capacity) ~= "number" or capacity <= 0 then return end
+    local unknown = fillType == nil or fillType == engine("FillType").UNKNOWN
+    if not unknown and isConsumedBy(self.vehicle, fillType) then return end
+    self.found = true
+    self.fillType = not unknown and fillType
+    self.fillLevel, self.capacity = fillLevel, capacity
+end
+
+local function readFillLevels(vehicle)
+    fillCollector.vehicle, fillCollector.found, fillCollector.fillType = vehicle, false, false
+    if type(vehicle.getFillLevelInformation) == "function" and type(engine("FillType")) == "table" then
+        vehicle:getFillLevelInformation(fillCollector)
+    end
+end
+
+local function writeMainFillLevel(self, vehicle)
+    local ok, err = pcall(readFillLevels, vehicle)
+    fillCollector.vehicle = nil
+    if not ok then return logOnce("fill level", err) end
+    local typeIndex, percent = false, false
+    if fillCollector.found then
+        percent = percentOf(fillCollector.fillLevel, fillCollector.capacity) or false
+        if percent then typeIndex = fillCollector.fillType end
+    end
+    if typeIndex == state.fillType and percent == state.fillPercent then return end
+    local text = ""
+    if percent then
+        local built, result = pcall(lineText, self, typeIndex, percent)
+        if not built then return logOnce("fill level", result) end
+        text = result
+    end
+    state.fillType, state.fillPercent = typeIndex, percent
+    writeLine(3, text)
+end
+
+local function writeVehicle(self, vehicle)
+    writeFuel(self, vehicle)
+    writeMainFillLevel(self, vehicle)
+end
+
+local function leaveVehicle()
+    if state.fuelType == nil and state.fillType == nil then return end
+    state.fuelType, state.fuelPercent = nil, nil
+    state.fillType, state.fillPercent = nil, nil
+    writeLine(2, "")
+    writeLine(3, "")
+end
+
 function VRCompanion:updateWristWatch(dt)
     if state.template == nil or state.failure ~= nil then return end
     local hand = 1 - self:getToolHand()
@@ -177,6 +332,8 @@ function VRCompanion:updateWristWatch(dt)
     if not nodeExists(state.root) and not buildWatch(self) then return end
     if hand ~= state.hand or engine("getParent")(state.root) ~= holder then wear(self, hand, holder) end
     writeTime()
+    local vehicle = self:getControlledVehicle()
+    if vehicle ~= nil then writeVehicle(self, vehicle) else leaveVehicle() end
 end
 
 function VRCompanion:loadWristWatch()

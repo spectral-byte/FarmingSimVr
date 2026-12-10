@@ -260,6 +260,7 @@ add_executable(fs25_vr_tests
     tests/test_virtual_hands.cpp
     tests/test_wrist_watch.cpp
     tests/test_wrist_watch_controls.cpp
+    tests/test_wrist_watch_vehicle.cpp
     tests/test_pointer_handover.cpp
     tests/test_haptics.cpp
     tests/test_virtual_gamepad.cpp
