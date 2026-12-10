@@ -1282,5 +1282,106 @@ test("TheWristWatchAllocatesNothingOnFootOrInAVehicleWhileTheMoneyStandsStillAnd
     end)
 end)
 
+test("TheWristWatchInAVehicleAllocatesNothingWhileTheFuelAndTheFillLevelStandStillAndWritesTheNewFillLevelWhenItChanges", function()
+    local nextNode, parents, names = 100, {}, {}
+    local function newNode(name, parent)
+        nextNode = nextNode + 1
+        parents[nextNode], names[nextNode] = parent or 0, name
+        return nextNode
+    end
+    local function makeWatchTree()
+        local fileRoot = newNode("wristWatchFile", 0)
+        local root = newNode("wristWatch", fileRoot)
+        for index = 1, 3 do newNode("textLine" .. index, root) end
+        return fileRoot
+    end
+    local function childrenOf(node)
+        local list = {}
+        for child, parent in pairs(parents) do
+            if parent == node then table.insert(list, child) end
+        end
+        table.sort(list)
+        return list
+    end
+    local function copyTree(node, parent)
+        local copy = newNode(names[node], parent)
+        for _, child in ipairs(childrenOf(node)) do copyTree(child, copy) end
+        return copy
+    end
+    local holder = newNode("virtualHand_left", 0)
+    local written = {}
+    local lineClass = {}
+    lineClass.__index = lineClass
+    function lineClass:setSizeAndScale() end
+    function lineClass:setTextAlignment() end
+    function lineClass:setTextVerticalAlignment() end
+    function lineClass:setColor() end
+    function lineClass:setText(text) table.insert(written, self.name .. text) end
+    local lineCount = 0
+    local fillType = { UNKNOWN = 0, DIESEL = 1, DEF = 2, WHEAT = 3 }
+    local fuel = { level = 78, capacity = 100 }
+    local grain = { level = 640, capacity = 1000 }
+    local trailer = {
+        getFillLevelInformation = function(self, display)
+            display:addFillLevel(fillType.WHEAT, grain.level, grain.capacity, 1, false, nil, nil, nil)
+        end,
+    }
+    local vehicle = {
+        getConsumerFillUnitIndex = function(self, type) return (type == fillType.DIESEL and 1) or (type == fillType.DEF and 2) or nil end,
+        getFillUnitFillLevel = function(self, unit) return fuel.level end,
+        getFillUnitCapacity = function(self, unit) return fuel.capacity end,
+        getFillLevelInformation = function(self, display)
+            display:addFillLevel(fillType.DIESEL, fuel.level, fuel.capacity, 1, false, nil, nil, nil)
+            display:addFillLevel(fillType.DEF, 5, 20, 1, false, nil, nil, nil)
+            trailer:getFillLevelInformation(display)
+        end,
+    }
+    local titles = { [1] = "Diesel", [2] = "DEF", [3] = "Wheat" }
+    withGlobals({
+        loadI3DFile = function() return makeWatchTree(), 0 end,
+        clone = function(node) return copyTree(node, 0) end,
+        createTransformGroup = function(name) return newNode(name, 0) end,
+        link = function(parent, child) parents[child] = parent end,
+        delete = function(node) parents[node] = nil end,
+        fileExists = function() return true end,
+        entityExists = function(node) return node ~= nil and parents[node] ~= nil end,
+        getParent = function(node) return parents[node] or 0 end,
+        getName = function(node) return names[node] or "" end,
+        getNumOfChildren = function(node) return #childrenOf(node) end,
+        getChildAt = function(node, index) return childrenOf(node)[index + 1] or 0 end,
+        setTranslation = function() end,
+        setQuaternion = function() end,
+        RenderText = { ALIGN_CENTER = 1, VERTICAL_ALIGN_MIDDLE = 2 },
+        CharacterLine = { new = function()
+            lineCount = lineCount + 1
+            return setmetatable({ name = "line" .. lineCount .. ":" }, lineClass)
+        end },
+        g_materialManager = { getFontMaterial = function() return {} end },
+        g_currentMission = { environment = { currentHour = 14, currentMinute = 35 }, controlledVehicle = vehicle },
+        FillType = fillType,
+        g_fillTypeManager = { getFillTypeTitleByIndex = function(self, index) return titles[index] end },
+    }, function()
+        local originalHolder = VRCompanion.getVirtualHandHolder
+        VRCompanion.getVirtualHandHolder = function() return holder end
+        VRCompanion:runSubsystemMapLoad()
+        local ok, err = pcall(function()
+            VRCompanion:updateWristWatch(16.6)
+            local text = table.concat(written, "|")
+            assert(text:find("line2:Diesel 78%%", 1, false) ~= nil, "the fuel is on the second line: " .. text)
+            assert(text:find("line3:Wheat 64%%", 1, false) ~= nil, "the fill level is on the third line: " .. text)
+            local writes = #written
+            local bytes = bytesAllocatedOver(UPDATES, function() VRCompanion:updateWristWatch(16.6) end)
+            assert(#written == writes, "nothing is written while the levels stand")
+            assert(bytes <= SLACK_BYTES, string.format("the Wrist Watch in a vehicle allocated %d bytes over %d updates with the levels standing still", bytes, UPDATES))
+            grain.level = 650
+            VRCompanion:updateWristWatch(16.6)
+            assert(written[#written] == "line3:Wheat 65%", "and the new fill level is written: " .. tostring(written[#written]))
+        end)
+        VRCompanion.getVirtualHandHolder = originalHolder
+        VRCompanion:runSubsystemMapUnload()
+        assert(ok, tostring(err))
+    end)
+end)
+
 print(string.format("Summary: %d passed, %d failed", passed, failed))
 assert(failed == 0, string.format("%d tests failed in test_per_update_allocations.luau", failed))
