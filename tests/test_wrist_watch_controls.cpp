@@ -1,3 +1,5 @@
+#define CAB_JOYSTICK_PRE_FRAME_EXTRA_LUA "if StubSteer then StubSteer.tick(16.667) end if StubDrive and StubDrive.tick then StubDrive.tick() end"
+
 #include "cab_joystick_test_support.h"
 #include "wrist_watch_test_support.h"
 #include <string>
@@ -140,4 +142,39 @@ TEST_F(CompanionModTest, TheWristWatchStaysOnTheWristWhileItsHandHoldsACabJoysti
     CAB_FRAMES(5);
     EXPECT_EQ(EvalLua(L, "tostring(watchIsShown()) .. tostring(watchParent() == handNode('left'))"), "truetrue");
     ExpectWatchPlacementIs(L, free, "while the joystick tilts");
+}
+
+TEST_F(CompanionModTest, TheWristWatchStaysOnTheWristWhileItsHandHoldsTheDriveJoystick) {
+    using namespace cab_joystick_test;
+    FakeTrackedHeadset headset;
+    fs25vr::VRBridge bridge(headset.manager, nullptr);
+    const std::string stubs = StubChunk("steering_vehicle") + "\n" + StubChunk("cylindered_skid_steer") + "\n" +
+                              StubChunk("drive_joystick_vehicle") + "\n" + wrist_watch_test::WatchStubs();
+    cab_joystick_test::StartOptions options;
+    options.modelLoading = true;
+    options.extraStubs = stubs.c_str();
+    ASSERT_NO_FATAL_FAILURE(StartCabControlsMod(L, bridge, "StubDrive.cab({})\n", options));
+    SetGameTime(10000);
+    const auto driveHandAt = [&](double degrees) {
+        const std::string call = "StubDrive.handAt(" + std::to_string(degrees) + ", 0)";
+        return Point{ Number(L, "select(1, " + call + ")"), Number(L, "select(2, " + call + ")"), Number(L, "select(3, " + call + ")") };
+    };
+
+    CAB_BRING_HAND(kLeft, driveHandAt(0.0));
+    ASSERT_EQ(EvalLua(L, "tostring(watchIsShown())"), "true");
+    double free[6];
+    Remember(L, free);
+
+    headset.SetHandInputs(kLeft, Grip(1.0f));
+    CAB_FRAMES(1);
+    ASSERT_TRUE(Holds(L, kLeft)) << "the watch hand holds the Drive Joystick";
+    EXPECT_EQ(EvalLua(L, "tostring(watchIsShown()) .. tostring(watchParent() == handNode('left'))"), "truetrue");
+    ExpectWatchPlacementIs(L, free, "on the Drive Joystick");
+
+    CAB_MOVE_HAND_TO(kLeft, driveHandAt(20.0));
+    CAB_FRAMES(10);
+    ASSERT_TRUE(Holds(L, kLeft));
+    EXPECT_EQ(EvalLua(L, "tostring(watchIsShown()) .. tostring(watchParent() == handNode('left'))"), "truetrue");
+    ExpectWatchPlacementIs(L, free, "while the Drive Joystick tilts");
+    EXPECT_EQ(EvalLua(L, "StubWatchText.shown(1)"), "14:35");
 }
