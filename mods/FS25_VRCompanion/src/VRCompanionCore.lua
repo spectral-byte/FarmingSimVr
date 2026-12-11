@@ -2,7 +2,7 @@ VRCompanion = VRCompanion or {}
 
 VRCompanion.name = VRCompanion.name or g_currentModName or "FS25_VRCompanion"
 
-VRCompanion.VERSION = "1.2.0.0"
+VRCompanion.VERSION = "1.3.0.0"
 
 VRCompanion.LEGACY_INJECTOR_VERSION = "1.0.0"
 
