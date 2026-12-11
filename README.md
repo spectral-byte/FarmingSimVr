@@ -142,7 +142,6 @@ Settings are saved automatically to:
 | `vrFovOverscan [0-20]` | `0` | Render the view this many percent wider than the headset FOV to hide black borders during head movement. Takes effect immediately; higher values slightly soften the image. |
 | `vrDesktopMirror [on\|off]` | `on` | Toggle the Desktop Mirror Window while the headset is in use to save a small amount of GPU time. Always shows when the headset is asleep/on the dashboard or before a savegame loads. |
 | `vrMouseConfinement [on\|off]` | `on` | Keep the Desk Mouse inside the game picture while the headset is active and the window has focus. Always holds in the main menu until a savegame loads (and again after returning to the main menu). |
-| `vrDlssObjMotion <on\|off>` | `on` *(not saved)* | Toggle moving-object recovery in the second eye of Sequential Dual-Pass under DLSS/DLAA or FSR3 so fast vehicles and traffic stay sharp in both eyes. Requires `vrDlssMvFix` on; disables itself for the session if the GPU cannot allocate the extra textures. |
 
 ### HUD, Menus & Dialogs
 
@@ -191,7 +190,7 @@ Settings are saved automatically to:
 <summary>More about Cab Controls & Drive Joysticks</summary>
 
 - **Loader & crane Cab Joysticks**: Squeeze the grip with a Virtual Hand at a cab joystick and tilt forward/back and left/right to drive its axes. Releasing returns it to neutral. With `vrCabControls on`, the in-cab loader stick also animates with the arm even when an attachment has no arm of its own.
-- **Drive Joysticks** *(skid steers, track loaders, feller bunchers, skidders)*: Grip the left drive stick and tilt left/right to steer. On skid steers and track loaders, tilt forward to drive forward and back to drive in reverse regardless of direction-change mode (the machine brakes to a stop before reversing). Tilting past the deadzone disengages cruise control; haptics pulse on grab and at full steering lock; releasing returns steering and pedals to the game.
+- **Drive Joysticks** *(skid steers, track loaders)*: Grip the left drive stick and tilt left/right to steer. On skid steers and track loaders, tilt forward to drive forward and back to drive in reverse regardless of direction-change mode (the machine brakes to a stop before reversing). Tilting past the deadzone disengages cruise control; haptics pulse on grab and at full steering lock; releasing returns steering and pedals to the game.
 - **Two-handed operation**: One hand can hold the Drive Joystick (or Steering Wheel) while the other operates a loader or crane Cab Joystick. Wheel Grab steps aside automatically on vehicles with a Drive Joystick.
 
 </details>
