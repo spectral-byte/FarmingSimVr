@@ -262,7 +262,7 @@ TEST_F(SubsystemSettingsTest, AnOldFileLoadsToTheSameSettingsAndTheSameVRBridgeC
     EXPECT_EQ(EvalLua(L, "differences"), "") << "the old file's values, saved again after loading it";
     EXPECT_EQ(EvalLua(L, "bridgeCalls"),
         "set2DViewActive(false)\n"
-        "handshake(nil,1.2.0.0)\n"
+        "handshake(nil," + EvalLua(L, "VRCompanion.VERSION") + ")\n"
         "setMenuVisible(false)\n"
         "resetTemporalHistory()\n"
         "setRenderingMode(SequentialDualPass)\n"
